@@ -17,7 +17,8 @@ Stop, while a run walks: what has not started never starts (stopped), and a need
 stops as its class says: signal terminates its walk at once; shorten sends it SIGUSR1,
 which pubdeploy's walk takes as "its budget is what has elapsed": the step ends unknown,
 its journal kept; continue lets it finish (runs.stop notes it), unless a person cancels
-it by name. A need left unknown ends there, and the needs after it are blocked.
+it by name. A need left unknown ends there, and a need after it walks: pubdeploy's walk
+--need says it ready when it is there and blocked when it is missing, and makes nothing.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from .approvals import detail_of
 from .runs import Need, Run, Runs
 
 GRACE = 60.0  # what a need's walk may run past its budget before it is ended
+BLOCKING = ("failed", "blocked", "stopped")  # not unknown: a need after one walks, and its walk says
 SLICE = 0.2  # how often a walk is looked at, for its deadline and a stop
 
 
@@ -127,7 +129,7 @@ class Executor:
                         self.runs.transition(run, need.name, "stopped", f"stopped by {run.stopping} before it started")
                         continue
                     before = [run.needs[a] for a in need.after if a in run.needs]
-                    if any(b.state in ("failed", "blocked", "stopped", "unknown") for b in before):
+                    if any(b.state in BLOCKING for b in before):
                         self.runs.transition(run, need.name, "blocked", "a need it comes after did not end ready")
                     elif all(b.ended for b in before) and len(active) < run.parallel:
                         active.add(need.name)

@@ -209,9 +209,19 @@ Feature: Live runs, need by need
       | the fulfil of "k8s.secret:a" runs past its budget   | ran past its budget                     |
       | the walk of "k8s.secret:a" cannot be made           | its walk could not run (RuntimeError)   |
 
-  Scenario: A need the walk cannot judge ends unknown, and the needs after it are blocked
+  Scenario: A need after one the walk cannot judge walks, and is ready when its walk finds it so
     Given the live needs "k8s.secret:a" missing, "k8s.secret:b" missing after "k8s.secret:a"
     And the check of "k8s.secret:a" finds it unknown
+    And the check of "k8s.secret:b" finds it ready
+    When a GitHub run asks for a live fulfil
+    And the person approves the run
+    Then the run ends "done" with "k8s.secret:a" unknown, "k8s.secret:b" ready
+    And the request ended "done", saying "not judged: k8s.secret:a unknown"
+
+  Scenario: A need after one the walk cannot judge is blocked when its walk says so, and is not fulfilled
+    Given the live needs "k8s.secret:a" missing, "k8s.secret:b" missing after "k8s.secret:a"
+    And the check of "k8s.secret:a" finds it unknown
+    And the check of "k8s.secret:b" finds it blocked
     When a GitHub run asks for a live fulfil
     And the person approves the run
     Then the run ends "failed" with "k8s.secret:a" unknown, "k8s.secret:b" blocked

@@ -192,13 +192,15 @@ block), and beside it a Secret of the same name holding only the run's token, wh
 owns, so both go when the Job does (`ttlSecondsAfterFinished` a day; `backoffLimit` 0;
 `activeDeadlineSeconds` the Fulfil time and 120 s more). The Job runs as the namespace's own
 ServiceAccount `pubdeploy-executor`, with the namespace's own Secret `pubdeploy-executor`, if
-there is one, as its environment (a private repository's `GITHUB_TOKEN`, a `BWS_ACCESS_TOKEN`,
-what the namespace's fulfils need): the engine hands over the run's id and token and nothing
+there is one, as its environment (a private repository's `GITHUB_TOKEN`,
+what the namespace's fulfils need; a Bitwarden token does nothing in it): the engine hands over the run's id and token and nothing
 else. The ServiceAccount and its RBAC are `k8s/admin/executor-accounts.yaml`, made from
 `secret-readers.yaml` (`python -m convergence executor-accounts`) and applied with it: in each deploy namespace but the engine's
 own (its admission policy refuses the engine's writes there, so the engine is never walked by
 a Job), the reads a walk's checks make and the writes its fulfils make, in that namespace
-alone. The Secret of credentials is the namespace's to make. In `CONVERGENCE_IMAGE` (the thin image `executor/Dockerfile` builds: Python, uv, git,
+alone. The Secret of credentials is the namespace's to make. The Job reads no Bitwarden value, so its
+`bitwarden.*` needs end unknown, and a need after one is as its own walk finds it: ready when it is
+there, blocked when it is missing. In `CONVERGENCE_IMAGE` (the thin image `executor/Dockerfile` builds: Python, uv, git,
 kubectl, kustomize, gh, bws, terraform, psql) it checks the repository out at the commit of
 main the engine's clone was at, which the run records, and runs that commit's own
 `./pubdeploy executor --engine SITE --run ID`, so the service's pins of pubdeploy and its
