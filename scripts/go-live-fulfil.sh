@@ -4,8 +4,7 @@
 #   scripts/go-live-fulfil.sh
 #
 # Each step says what it does and asks first; a step already done is answered "n".
-# It prints no secret: the write token is typed into Bitwarden's own page, and the
-# walk moves it to the cluster from memory.
+# It prints no secret: the write token goes from Bitwarden's own page to the Secret by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,12 +17,12 @@ echo "   On https://github.com/organizations/Sustenaut/settings/apps, the App's 
 echo "   save, then accept the new permissions on the installation. The rounds still mint a token that may only read."
 ask "Done?" || { echo "go-live: the App's permissions first, then run this again"; exit 1; }
 
-step "The engine's Bitwarden write token, stored in Sustenaut as convergence-bitwarden-write-token."
+step "The engine's Bitwarden write token, for Secret convergence-bitwarden-write (key write-token)."
 echo "   In Bitwarden Secrets Manager: a new access token on the engine's write machine account (read and write on"
-echo "   Sustenaut only), pasted into a new secret convergence-bitwarden-write-token in Sustenaut."
+echo "   Sustenaut only), put in that Secret by hand (README, Credentials): never in Sustenaut, which the read account sees."
 ask "Done?" || { echo "go-live: the write token first, then run this again"; exit 1; }
 
-step "The walk applies k8s/admin/write-role.yaml (the write role and its admission policy) and fills Secret convergence-bitwarden-write."
+step "The walk applies k8s/admin/write-role.yaml (the write role and its admission policy), and checks Secret convergence-bitwarden-write is there."
 if ask "Run ./with-secrets ./pubdeploy walk --fulfil --server sustenaut now?"; then
   [[ -f ../shared-infra/pubrules.json ]] || { echo "go-live: ../shared-infra is not checked out beside this repository" >&2; exit 1; }
   ./with-secrets ./pubdeploy walk --fulfil --server sustenaut --zones ../shared-infra/pubrules.json

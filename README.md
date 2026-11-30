@@ -231,11 +231,22 @@ Actions: only the read account's token can read them, and only that child holds 
 | GitHub App "Sustenaut convergence" (`github-app.json`): contents and metadata read; actions write (`deploy.rollout`, `service.health`: dispatching the deploy workflow), secrets write (`github.secret`, `github.deploy-settings`), variables write (`github.variable`, `github.gate`), environments write (`github.deploy-settings` in an environment) | Bitwarden `convergence-app-id`, `-app-key`, `-installation-id`; Secret `convergence-github-app` | the clones and `gh` in the walks: a round's token is minted with the read permissions alone (`tokens.py`), a Fulfil's with the installation's |
 | The ServiceAccount's projected token, audience storage.sustenaut.eu | `/var/run/secrets/storage/token` | principal `k8s:convergence/app`: reads and writes tenant `plane`, writes `need-states` and `calls-convergence-engine` |
 | A read-only Bitwarden machine account's token (optional) | Bitwarden `convergence-bitwarden-read-token`; Secret `convergence-bitwarden` | `./pubsec run`, so the bitwarden.* needs are checked |
-| The write machine account's token, read and write on Sustenaut (optional) | Bitwarden `convergence-bitwarden-write-token`; Secret `convergence-bitwarden-write` | a Fulfil's walk alone, as `PUBSEC_WRITE_TOKEN_FILE`: `bitwarden.generated` and the other needs that write to Bitwarden |
+| The write machine account's token, read and write on Sustenaut (optional) | Secret `convergence-bitwarden-write`, put there by hand (no item in Sustenaut, which the read account sees) | a Fulfil's walk alone, as `PUBSEC_WRITE_TOKEN_FILE`: `bitwarden.generated` and the other needs that write to Bitwarden |
 | A projected token for Google, audience `convergence-google-read` | `/var/run/secrets/google-read/token` | gcloud's credential, without a key (`google.py`): traded through shared-infra's Workload Identity pool `convergence` for `convergence-key-reader`, which views the project (accounts, keys, Workload Identity bindings); every walk, a Fulfil's too, gets it, since no walk makes a Google key |
 | The ServiceAccount itself | in-cluster | kubectl's reads; for a Fulfil, `k8s/admin/write-role.yaml`'s writes (Secrets, a Deployment's restart, a Job from a CronJob, a one-off Job and the delete of a failed one for its rerun), refused in the system namespaces and its own by an admission policy; TokenReviews (`k8s/admin/token-review.yaml`), for the requests of listed ServiceAccounts |
 | GitHub's OIDC keys (public, no credential) | `https://token.actions.githubusercontent.com/.well-known/jwks`, through the integrations library (`github.actions-oidc`) | checking a run's request; reused for an hour, fetched again for a key not seen yet |
 | A caller's bearer token | the request's `Authorization` header | checked and dropped: never stored, logged or journaled |
+
+The write token is in no Bitwarden item of Sustenaut: whatever reads that project (a round's
+token, a deploy check, a laptop) could take it and change every value there. The walk checks that
+the Secret has its key, and fills it from nothing, so after a rebuilt namespace, or a new token,
+it is put there from a laptop, the value read without echo and on no command line:
+
+```sh
+(read -rsp "engine-write token: " T; export T; jq -n '{apiVersion: "v1", kind: "Secret", type: "Opaque",
+  metadata: {name: "convergence-bitwarden-write", namespace: "convergence"},
+  data: {"write-token": (env.T | @base64)}}' | ssh root@SERVER k3s kubectl apply -f -)
+```
 
 The engine's own calls (the token mint, storage) go to its call log through the
 integrations library, into `calls_convergence_engine`. It is an always-on sender in
