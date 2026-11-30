@@ -147,12 +147,11 @@
         }
       },
       {
-        "type": "bitwarden.secret",
-        "name": "convergence-bitwarden-write-token",
-        "secret": {
-          "name": "convergence-bitwarden-write",
-          "key": "write-token"
-        }
+        "type": "k8s.secret",
+        "name": "convergence-bitwarden-write",
+        "keys": [
+          "write-token"
+        ]
       },
       {
         "type": "upstream",
