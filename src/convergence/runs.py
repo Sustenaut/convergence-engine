@@ -14,7 +14,8 @@ blocked, unknown and stopped end it too. Which move a need may make is pubdeploy
 machine's to say (pubdeploy.machine: load, send, states): each need's region is a chart
 of its own, and a move the executor reports is the event that makes it, refused (409)
 when the chart does not take it. A need starts once every need it comes after has
-ended; one after a need that failed, was blocked or stopped is blocked. The executor
+ended; one after a need that failed, was blocked or stopped is blocked, and one
+after a need left unknown walks, and is as its own walk finds it. The executor
 (executor.py) walks each need with `pubdeploy walk --need NAME`, as many at once as the
 machine's `parallel` allows, and reports each move here (transition), as a remote
 executor will through POST /runs/ID/events.

@@ -195,9 +195,9 @@ def other_need(live: Live, need: str) -> None:
     live.spawn.outcomes[(need, False)] = ("other",)
 
 
-@given(parsers.parse('the check of "{need}" finds it unknown'))
-def unknown(live: Live, need: str) -> None:
-    live.spawn.outcomes[(need, False)] = ("unknown",)
+@given(parsers.re(r'the check of "(?P<need>[^"]+)" finds it (?P<state>unknown|ready|blocked)$'))
+def finds(live: Live, need: str, state: str) -> None:
+    live.spawn.outcomes[(need, False)] = (state,)
 
 
 @given(parsers.parse('the fulfil of "{need}" runs past its budget'))
