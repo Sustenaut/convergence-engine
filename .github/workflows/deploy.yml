@@ -2,12 +2,17 @@
 # server over SSH and the tailnet, with pubdeploy's k8s-deploy.yml, where the deploy key can
 # only run sustenaut-deploy. It deploys only once DEPLOY_CONVERGENCE is "on", which the deploy
 # walk sets once every need before it is ready.
+#
+# CALL_LOG_METRIC_SECONDS (the engine's heartbeat metric; unset or empty: none) is the
+# repository variable pubrules.json declares: its value is kept in the owner's state
+# repository, and a change there sets it with `pubfleet variables --apply` and runs this
+# workflow.
 name: deploy
 
 on:
-  # Once CI (main.yml) has passed on a merge to main, never beside it; k8s-deploy's
+  # Once CI (ci.yml) has passed on a merge to main, never beside it; k8s-deploy's
   # ready job also waits for the integrations check on that commit.
-  workflow_run: { workflows: [main], types: [completed], branches: [main] }
+  workflow_run: { workflows: [ci], types: [completed], branches: [main] }
   workflow_dispatch:
 
 permissions:
@@ -17,14 +22,20 @@ permissions:
 
 jobs:
   deploy:
-    uses: Sustenaut/pubdeploy/.github/workflows/k8s-deploy.yml@9910375fde27516f8426709fcc43773f31d31c0d # v0.8.1
+    uses: Sustenaut/pubdeploy/.github/workflows/k8s-deploy.yml@0d69e8bc5813dd62992d47fff30a17182ba67439 # v0.11.0
     with:
       image: ghcr.io/sustenaut/convergence-engine
       deploys: k8s convergence DEPLOY_CONVERGENCE
+      # Its CI is ci.yml, where k8s-deploy's default waits for a workflow named main.
+      require: ci ?integrations
       # It starts as its own user, has its tools and dependencies, and serves nothing
       # without its settings.
       check: |
         docker run --rm "$IMAGE" sh -c 'test "$(id -u)" = 1000'
         docker run --rm "$IMAGE" sh -c 'dig -v && gcloud --version && kubectl version --client && kustomize version && gh --version && bws --version && uv --version && git --version'
         docker run --rm "$IMAGE" python -c 'import integrations.clients.github_app_token, integrations.storage_sink, convergence.main as m; assert m.app is None'
+      render: |
+        var() { jq -r --arg name "$1" '.[$name] // ""' <<<"$VARS"; }
+        kustomize edit add configmap settings \
+          --from-literal="CALL_LOG_METRIC_SECONDS=$(var CALL_LOG_METRIC_SECONDS)"
     secrets: inherit
