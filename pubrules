@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.45.0: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.52.1: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pubrules: the version its managed files and
@@ -7,18 +7,18 @@
 #
 #   ./pubrules sync --check
 #
-# uvx fetches that release's wheel once and keeps it in uv's cache; nothing
+# uvx fetches that release from PyPI once and keeps it in uv's cache; nothing
 # is installed into the repository or the system. pubrules runs in the
 # repository's root, where pubrules.json is, from whichever directory this is
 # called.
 #
-# With a wheel mirror in pubrules.json (mirror.wheels), the wheel is fetched
-# here instead, checked against the sha256 tests/requirements.lock pins, and
-# taken from the mirror when GitHub's release download fails.
+# With a wheel mirror in pubrules.json (mirror.wheels), the release's wheel is
+# fetched here instead, checked against the sha256 tests/requirements.lock
+# pins, and taken from the mirror when GitHub's release download fails.
 set -euo pipefail
 
 if ! command -v uvx >/dev/null 2>&1; then
-  echo "pubrules: ./pubrules runs pubrules 0.45.0 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+  echo "pubrules: ./pubrules runs pubrules 0.52.1 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
   exit 127
 fi
 
@@ -48,14 +48,14 @@ provider() {
   fetch "$1" "$2" providers deploy.providers
   with+=(--with "$fetched")
 }
-provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.8.1/pubdeploy-0.8.1-py3-none-any.whl b51b7551a0da6cc9165e3429f443a0a3b9a2a311871f759fb27d11d68501aed2
-provider https://github.com/Sustenaut/pubsec/releases/download/v0.4.0/pubsec-0.4.0-py3-none-any.whl b6e493d2b05c10ce0524a5e97397bd2a459a9ac67f6059eea7646457698bed45
+provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.11.0/pubdeploy-0.11.0-py3-none-any.whl a97329dd27f976184b435331140e141746ec1f561f7d78a93578106be0d4f3b4
+provider https://github.com/Sustenaut/pubsec/releases/download/v0.6.0/pubsec-0.6.0-py3-none-any.whl 4fbc536063c635c7cf86543ee15da625bf9f6da3114502674d4983964ff245e6
 
 # pubrules' own wheel, by the sha256 tests/requirements.lock pins, from the mirror when GitHub fails.
-from="https://github.com/Sustenaut/pubrules/releases/download/v0.45.0/pubrules-0.45.0-py3-none-any.whl"
-pin=$(sed -n "\#^pubrules @ $from#,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
+from="pubrules==0.52.1"
+pin=$(sed -n "/^pubrules==0.52.1 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
 if [ -n "$pin" ]; then
-  fetch "$from" "$pin" wheels tests/requirements.lock
+  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.52.1/pubrules-0.52.1-py3-none-any.whl" "$pin" wheels tests/requirements.lock
   from="$fetched"
 fi
 exec uvx --from "$from" "${with[@]}" pubrules "$@"

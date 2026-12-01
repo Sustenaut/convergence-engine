@@ -68,8 +68,7 @@
     {
       "plugin": "sonarcloud.scan",
       "paths": [
-        ".github/workflows/main.yml",
-        ".github/workflows/pr.yml"
+        ".github/workflows/ci.yml"
       ],
       "mode": "required"
     },
