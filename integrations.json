@@ -1,4 +1,5 @@
 {
+  "version": 2,
   "uses": [
     {
       "plugin": "bitwarden.secrets",
@@ -131,6 +132,14 @@
     {
       "name": "SUSTENAUT_DEPLOY_SSH_KEY",
       "reason": "An SSH key to our own server"
+    }
+  ],
+  "outside_caller": [
+    {
+      "path": "src/convergence/jobs.py",
+      "program": "kubectl",
+      "until": "2026-12-31",
+      "reason": "Not moved onto Caller.run yet, when the nightly moved the integrations scan"
     }
   ]
 }
