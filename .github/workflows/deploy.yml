@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   deploy:
-    uses: Sustenaut/pubdeploy/.github/workflows/k8s-deploy.yml@69abbd6516d4bc3258ac81965d138f3d883382d8 # v0.12.0
+    uses: Sustenaut/pubdeploy/.github/workflows/k8s-deploy.yml@62f85c6185f6b7232450a830581f4d94f0e46b84 # v0.13.0
     with:
       image: ghcr.io/sustenaut/convergence-engine
       deploys: k8s convergence DEPLOY_CONVERGENCE
