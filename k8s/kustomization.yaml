@@ -1,6 +1,7 @@
 # The convergence engine on the shared k3s server, namespace convergence: the engine
 # (the pages and the rounds), and its sign-in proxy.
-# Rendered by .github/workflows/deploy.yml, which sets the image it just built, and
+# Rendered by .github/workflows/deploy.yml, which sets the image it just built and makes
+# the ConfigMap settings of the repository's variables, and
 # applied by sustenaut-deploy on the server. k8s/admin/ is applied by the deploy walk
 # over the admin channel (pubrules.json's k8s.manifests needs): the deploy identity may
 # not make cluster roles or network policies.
@@ -9,6 +10,7 @@ kind: Kustomization
 namespace: convergence
 resources:
   - service-accounts.yaml
+  - heartbeat-credential.yaml
   - engine.yaml
   - oauth2-proxy.yaml
   - ingress.yaml

@@ -2,6 +2,11 @@
 # server over SSH and the tailnet, with pubdeploy's k8s-deploy.yml, where the deploy key can
 # only run sustenaut-deploy. It deploys only once DEPLOY_CONVERGENCE is "on", which the deploy
 # walk sets once every need before it is ready.
+#
+# CALL_LOG_METRIC_SECONDS (the engine's heartbeat metric; unset or empty: none) is the
+# repository variable pubrules.json declares: its value is kept in the owner's state
+# repository, and a change there sets it with `pubfleet variables --apply` and runs this
+# workflow.
 name: deploy
 
 on:
@@ -27,4 +32,8 @@ jobs:
         docker run --rm "$IMAGE" sh -c 'test "$(id -u)" = 1000'
         docker run --rm "$IMAGE" sh -c 'dig -v && gcloud --version && kubectl version --client && kustomize version && gh --version && bws --version && uv --version && git --version'
         docker run --rm "$IMAGE" python -c 'import integrations.clients.github_app_token, integrations.storage_sink, convergence.main as m; assert m.app is None'
+      render: |
+        var() { jq -r --arg name "$1" '.[$name] // ""' <<<"$VARS"; }
+        kustomize edit add configmap settings \
+          --from-literal="CALL_LOG_METRIC_SECONDS=$(var CALL_LOG_METRIC_SECONDS)"
     secrets: inherit

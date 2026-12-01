@@ -4,18 +4,30 @@ Its own calls (GitHub's token mint, storage) go through the integrations library
 Caller to its call log: storage's `calls-convergence-engine` buffer, loaded into
 BigQuery's `calls_convergence_engine`, as every sender's are. The walks' own calls
 are the walked repository's pubdeploy's.
+
+With CALL_LOG_METRIC_SECONDS, the sink also writes the engine's heartbeat metric to Cloud
+Monitoring (integrations.heartbeat), from a thread of its own.
 """
 
 from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Mapping
+
+from .walker import PASSED
 
 REPO = "Sustenaut/convergence-engine"
 DATASET = "calls_convergence_engine"
 # Its reports name it "engine", as observability expects it (OBSERVABILITY_SENDERS
 # convergence_engine/engine), and as its calls do (the Caller's app).
 SENDER = "engine"
+
+
+def base_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """What of the pod's environment git, kubectl and the walks start from: never the rest,
+    such as the heartbeat metric's CALL_LOG_METRIC_* variables."""
+    return {k: environ[k] for k in PASSED if k in environ}
 
 
 def build():  # pragma: no cover - the pod's wiring, with real files and the network
@@ -42,8 +54,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                     read_secret(s.github_app / "installation-id"))
     plane = Storage(caller, journals.TENANT, base_url=s.storage_url, token_file=s.storage_token,
                     user_agent="convergence-engine")
-    base = {k: os.environ[k] for k in ("PATH", "HOME", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT")
-            if k in os.environ}
+    base = base_env(os.environ)
     engine = Engine(s, Clones(s.work, base_env=base), tokens.read, plane.for_tenant(facts.TENANT), base_env=base,
                     fulfil_token=tokens.write)
     # Fail closed: a head storage will not read stops the start, so no request is lost.

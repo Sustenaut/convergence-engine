@@ -82,11 +82,18 @@ spec:
               value: projects/948171295184/locations/global/workloadIdentityPools/convergence
             - name: CONVERGENCE_GOOGLE_READER
               value: convergence-key-reader@sustenaut.iam.gserviceaccount.com
+            # The heartbeat metric's own credential (heartbeat-credential.yaml), never a walk's.
+            # CALL_LOG_METRIC_SECONDS, from the ConfigMap settings, turns it on.
+            - name: CALL_LOG_METRIC_CREDENTIAL_FILE
+              value: /etc/google-heartbeat/credential.json
             # Requests (approvals.py): the ServiceAccounts that may ask for a gate, checked
             # with the cluster's TokenReview (admin/token-review.yaml). GitHub runs of
             # CONVERGENCE_REQUEST_OWNERS' repositories (Sustenaut) need no setting.
             - name: CONVERGENCE_REQUESTERS
               value: integrations:app
+          envFrom:
+            - configMapRef:
+                name: settings
           volumeMounts:
             - name: work
               mountPath: /work
@@ -106,6 +113,12 @@ spec:
               readOnly: true
             - name: google-read
               mountPath: /var/run/secrets/google-read
+              readOnly: true
+            - name: google-heartbeat
+              mountPath: /var/run/secrets/google-heartbeat
+              readOnly: true
+            - name: heartbeat-credential
+              mountPath: /etc/google-heartbeat
               readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
@@ -159,3 +172,14 @@ spec:
                   audience: convergence-google-read
                   path: token
                   expirationSeconds: 3600
+        # Only for the heartbeat metric: traded for sustenaut-heartbeat's token.
+        - name: google-heartbeat
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: "//iam.googleapis.com/projects/948171295184/locations/global/workloadIdentityPools/services/providers/sustenaut-k3s"
+                  path: token
+                  expirationSeconds: 3600
+        - name: heartbeat-credential
+          configMap:
+            name: heartbeat-credential

@@ -235,6 +235,7 @@ Actions: only the read account's token can read them, and only that child holds 
 | A read-only Bitwarden machine account's token (optional) | Bitwarden `convergence-bitwarden-read-token`; Secret `convergence-bitwarden` | `./pubsec run`, so the bitwarden.* needs are checked |
 | The write machine account's token, read and write on Sustenaut (optional) | Secret `convergence-bitwarden-write`, put there by hand (no item in Sustenaut, which the read account sees) | a Fulfil's walk alone, as `PUBSEC_WRITE_TOKEN_FILE`: `bitwarden.generated` and the other needs that write to Bitwarden |
 | A projected token for Google, audience `convergence-google-read` | `/var/run/secrets/google-read/token` | gcloud's credential, without a key (`google.py`): traded through shared-infra's Workload Identity pool `convergence` for `convergence-key-reader`, which views the project (accounts, keys, Workload Identity bindings); every walk, a Fulfil's too, gets it, since no walk makes a Google key |
+| A projected token for Google, audience the `services` pool's provider | `/var/run/secrets/google-heartbeat/token` | the engine's heartbeat metric alone (`CALL_LOG_METRIC_CREDENTIAL_FILE`, `k8s/heartbeat-credential.yaml`): traded through shared-infra's Workload Identity pool `services` for `sustenaut-heartbeat`, which may only write metrics; no walk's environment has it |
 | The ServiceAccount itself | in-cluster | kubectl's reads; for a Fulfil, `k8s/admin/write-role.yaml`'s writes (Secrets, a Deployment's restart, a Job from a CronJob, a one-off Job and the delete of a failed one for its rerun), refused in the system namespaces and its own by an admission policy; TokenReviews (`k8s/admin/token-review.yaml`), for the requests of listed ServiceAccounts |
 | GitHub's OIDC keys (public, no credential) | `https://token.actions.githubusercontent.com/.well-known/jwks`, through the integrations library (`github.actions-oidc`) | checking a run's request; reused for an hour, fetched again for a key not seen yet |
 | A caller's bearer token | the request's `Authorization` header | checked and dropped: never stored, logged or journaled |
@@ -254,6 +255,12 @@ The engine's own calls (the token mint, storage) go to its call log through the
 integrations library, into `calls_convergence_engine`. It is an always-on sender in
 observability's `OBSERVABILITY_SENDERS`, so rounds that stop show as `sender_silent`.
 
+With `CALL_LOG_METRIC_SECONDS` set, the process also writes a heartbeat to Cloud Monitoring
+that often (`integrations.heartbeat`: `custom.googleapis.com/sustenaut/heartbeat`, `project`
+`convergence_engine`, `sender` and `instance` `engine`), from its own thread, and shared-infra
+alerts when it goes missing. It says the process is alive, not that rounds end. A beat that
+does not go is counted and logged, and stops nothing.
+
 ## Settings
 
 | Variable | Default | What |
@@ -271,6 +278,8 @@ observability's `OBSERVABILITY_SENDERS`, so rounds that stop show as `sender_sil
 | `CONVERGENCE_RUN_POLL_MS` | `2000` | how often a live run's page asks for its state |
 | `CONVERGENCE_IMAGE` | none | the image a live run names as the one its needs were walked in; with the Job executor, the Job's image |
 | `CONVERGENCE_EXECUTOR` | `inline` | who walks an approved live run: `inline`, the engine's own threads, or `job`, a Job in the service's namespace (needs `CONVERGENCE_IMAGE`) |
+| `CALL_LOG_METRIC_SECONDS` | none (pubrules.json's default `null`: no heartbeat) | how often the heartbeat metric is written, at least 10: this repository's variable, which `pubfleet variables` sets from the state's SLA block and `deploy.yml` renders into the ConfigMap `settings`; any other value stops the start |
+| `CALL_LOG_METRIC_CREDENTIAL_FILE` | as `k8s/engine.yaml` sets it | the credential the heartbeat is written with |
 | `CONVERGENCE_*_FILE`, `CONVERGENCE_GITHUB_APP_DIR` | as `k8s/engine.yaml` mounts them | the credentials |
 
 `python -m convergence services state.json` prints the services a state file lists.
@@ -282,6 +291,10 @@ itself, from David's laptop: the GitHub App, its installation, the read-only mac
 account, then `./with-secrets ./pubdeploy walk --fulfil --server sustenaut` (the admin channel), which applies `k8s/admin/`,
 fills the Secrets, registers the sign-in client and opens the gate. After that the
 engine walks itself too.
+
+The need `gcp.workload-identity` is that the engine's ServiceAccount may act as
+`sustenaut-heartbeat`. Both the account and the grant are shared-infra's
+(`infra/services-identity.tf`), so a missing one is proposed, not made.
 
 The image installs its lock from GitHub's releases and PyPI, and when that fails,
 from storage's mirrors of the same files (`scripts/mirrored-lock.py`), with the same

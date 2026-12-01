@@ -119,11 +119,11 @@
     },
     {
       "host": "sts.googleapis.com",
-      "reason": "gcloud trades the pod's projected token for a Google credential there (Workload Identity Federation)"
+      "reason": "gcloud trades the pod's projected token for a Google credential there (Workload Identity Federation), and so does the engine's heartbeat metric"
     },
     {
       "host": "iamcredentials.googleapis.com",
-      "reason": "gcloud impersonates the key reader or key admin account there"
+      "reason": "gcloud impersonates the key reader or key admin account there, and the engine's heartbeat metric sustenaut-heartbeat"
     }
   ],
   "other_secrets": [
