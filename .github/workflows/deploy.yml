@@ -26,6 +26,8 @@ jobs:
     with:
       image: ghcr.io/sustenaut/convergence-engine
       deploys: k8s convergence DEPLOY_CONVERGENCE
+      # Its CI is ci.yml, where k8s-deploy's default waits for a workflow named main.
+      require: ci ?integrations
       # It starts as its own user, has its tools and dependencies, and serves nothing
       # without its settings.
       check: |

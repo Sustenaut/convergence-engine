@@ -53,6 +53,7 @@
       "plugin": "google.cloud",
       "paths": [
         ".github/workflows/deploy.yml",
+        "k8s/heartbeat-credential.yaml",
         "src/convergence/engine.py",
         "src/convergence/google.py"
       ],
