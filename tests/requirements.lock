@@ -443,8 +443,6 @@ idna==3.20 \
 iniconfig==2.3.1 \
     --hash=sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960 \
     --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
-integrations @ https://github.com/Sustenaut/integrations/releases/download/v0.19.0/integrations-0.19.0-py3-none-any.whl \
-    --hash=sha256:a5d86915a9a1ac43dc3f72ea793c6231e6a4aab21371ab48533ee2b08576b0f0
 Mako==1.4.3 \
     --hash=sha256:723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f \
     --hash=sha256:cd6537fe88d5fec315c55c2f8529bc4ce7a9a352ad7db3eeaa6a66e2dd4ec37a
@@ -615,10 +613,12 @@ parse_type==0.6.6 \
 pluggy==1.7.0 \
     --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
     --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
-pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.11.0/pubdeploy-0.11.0-py3-none-any.whl \
-    --hash=sha256:a97329dd27f976184b435331140e141746ec1f561f7d78a93578106be0d4f3b4
-pubrules==0.52.1 \
-    --hash=sha256:8279b6a3dbeac75b7df73bb86591a4f48ce4e1ea930d6feaa0996002796204a4
+pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.12.0/pubdeploy-0.12.0-py3-none-any.whl \
+    --hash=sha256:6a3d9995e370b1117a1877114fb0d25e2fe922f8118667d689d9d0ac87b67c74
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.20.0/pubint-0.20.0-py3-none-any.whl \
+    --hash=sha256:1a637bd57bcfc54c01b974d45eb78939112b709b725cb93e83b985e7e9f67d07
+pubrules==0.54.0 \
+    --hash=sha256:8619cf5d70e113bed4a862a2a3bbb93c3c0d6af165abeca854ef03ef7bb13db3
 pubsec @ https://github.com/Sustenaut/pubsec/releases/download/v0.6.0/pubsec-0.6.0-py3-none-any.whl \
     --hash=sha256:4fbc536063c635c7cf86543ee15da625bf9f6da3114502674d4983964ff245e6
 pubtestrules==0.4.0 \
