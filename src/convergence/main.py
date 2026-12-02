@@ -19,8 +19,8 @@ from .walker import PASSED
 
 REPO = "Sustenaut/convergence-engine"
 DATASET = "calls_convergence_engine"
-# Its reports name it "engine", as observability expects it (OBSERVABILITY_SENDERS
-# convergence_engine/engine), and as its calls do (the Caller's app).
+# Its reports name it "engine", as release-state's SLA block and so observability's
+# OBSERVABILITY_SENDERS name it (convergence_engine/engine), and as its calls do (the Caller's app).
 SENDER = "engine"
 
 
