@@ -252,8 +252,9 @@ it is put there from a laptop, the value read without echo and on no command lin
 ```
 
 The engine's own calls (the token mint, storage) go to its call log through the
-integrations library, into `calls_convergence_engine`. It is an always-on sender in
-observability's `OBSERVABILITY_SENDERS`, so rounds that stop show as `sender_silent`.
+integrations library, into `calls_convergence_engine`. Its sender `engine` is in
+release-state's SLA block (tier tight), which `pubfleet variables` sets in observability's
+`OBSERVABILITY_SENDERS`, so rounds that stop show as `sender_silent`.
 
 With `CALL_LOG_METRIC_SECONDS` set, the process also writes a heartbeat to Cloud Monitoring
 that often (`integrations.heartbeat`: `custom.googleapis.com/sustenaut/heartbeat`, `project`

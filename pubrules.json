@@ -239,13 +239,6 @@
         "value": "convergence"
       },
       {
-        "type": "github.variable-entry",
-        "repository": "Sustenaut/observability",
-        "variable": "OBSERVABILITY_SENDERS",
-        "path": "/convergence_engine/engine",
-        "value": "always"
-      },
-      {
         "type": "service.health",
         "path": "/healthz"
       },
