@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   integrations:
-    uses: Sustenaut/integrations/.github/workflows/scan.yml@3ffee02b23809274ec11f87474477dd37f455284 # v0.20.0
+    uses: Sustenaut/integrations/.github/workflows/scan.yml@4caa4076590ac832abe8fd0218f196c1b41dffaf # v0.21.1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.54.1: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.54.2: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pubrules: the version its managed files and
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 if ! command -v uvx >/dev/null 2>&1; then
-  echo "pubrules: ./pubrules runs pubrules 0.54.1 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+  echo "pubrules: ./pubrules runs pubrules 0.54.2 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
   exit 127
 fi
 
@@ -52,10 +52,10 @@ provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.13.0/pubdep
 provider https://github.com/Sustenaut/pubsec/releases/download/v0.6.0/pubsec-0.6.0-py3-none-any.whl 4fbc536063c635c7cf86543ee15da625bf9f6da3114502674d4983964ff245e6
 
 # pubrules' own wheel, by the sha256 tests/requirements.lock pins, from the mirror when GitHub fails.
-from="pubrules==0.54.1"
-pin=$(sed -n "/^pubrules==0.54.1 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
+from="pubrules==0.54.2"
+pin=$(sed -n "/^pubrules==0.54.2 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
 if [ -n "$pin" ]; then
-  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.54.1/pubrules-0.54.1-py3-none-any.whl" "$pin" wheels tests/requirements.lock
+  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.54.2/pubrules-0.54.2-py3-none-any.whl" "$pin" wheels tests/requirements.lock
   from="$fetched"
 fi
 exec uvx --from "$from" "${with[@]}" pubrules "$@"
