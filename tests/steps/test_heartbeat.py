@@ -75,6 +75,20 @@ def read_metric_default(ctx) -> None:
     ctx.attempt(facts)
 
 
+@when("I read the default of CALL_LOG_DEADLINE_SECONDS and what the code does without it")
+def read_deadline_default(ctx) -> None:
+    from integrations.storage_sink import DEADLINE_VARIABLE, seconds  # noqa: PLC0415
+
+    def facts() -> dict:
+        block = settings_file()["variables"]
+        deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        return {"declared": DEADLINE_VARIABLE in block["names"],
+                "default": block["defaults"].get(DEADLINE_VARIABLE, "none"),
+                "unset gives": seconds(DEADLINE_VARIABLE, {}), "empty gives": seconds(DEADLINE_VARIABLE, {DEADLINE_VARIABLE: ""}),
+                "deploy.yml renders it": f'"{DEADLINE_VARIABLE}=$(var {DEADLINE_VARIABLE})"' in deploy}
+    ctx.attempt(facts)
+
+
 @when("I read pubrules.json's variables block")
 def read_block(ctx) -> None:
     def facts() -> dict:
