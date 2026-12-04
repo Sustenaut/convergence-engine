@@ -940,3 +940,16 @@ def links_only(world: World, url: str) -> None:
     assert re.findall(r'<a href="([^"]+)" rel="noopener noreferrer">', text) == [url]
     assert "&lt;b&gt;bold&lt;/b&gt;" in text and "<b>bold" not in text
     assert 'href="javascript' not in text and 'href="http://plain' not in text
+
+
+@then(parsers.re(r'deciding it for the group "(?P<group>[^"]+)" is refused, saying "(?P<why>[^"]+)"'))
+def decided_for_other_group(world: World, group: str, why: str) -> None:
+    assert world.approvals.decide(world.ask.id, WHO, True, subject="s", group=group) == why
+
+
+@when(parsers.re(r'the person in the group "(?P<group>[^"]+)" approves it with an access token that is not JSON'))
+def approves_bad_token(world: World, group: str) -> None:
+    headers = {**in_group(group), "X-Forwarded-Access-Token": "e30.bm90IGpzb24.signature"}  # "not json"
+    page = world.client.get(f"/approvals/{world.ask.id}", headers=headers).text
+    form = dict(re.findall(r'name="(token|plan)" value="([^"]+)"', page))
+    _decide(world, "approve", headers=headers, form=form)

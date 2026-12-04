@@ -520,3 +520,14 @@ Feature: Requests a person approves first
       | a gate for longer than a week        | bad-hours                    |
       | a gate whose hours are not a number  | bad-hours                    |
       | a fulfil for a group                 | group-and-hours-are-a-gates  |
+
+  Scenario: A group's gate decided for another group is refused, even past the page
+    When a GitHub run asks for a gate for the group "docs-reviewers" for 24 hours with the plan "x"
+    Then deciding it for the group "convergence" is refused, saying "this request is for the group docs-reviewers"
+    And the journal holds 1 event, "awaiting"
+
+  Scenario: An access token the engine cannot read records no subject, and the decision still counts
+    When a GitHub run asks for a gate for the group "docs-reviewers" for 24 hours with the plan "x"
+    And the person in the group "docs-reviewers" approves it with an access token that is not JSON
+    Then the run's poll says "approved"
+    And the poll answer says it was decided by the subject "" for the group "docs-reviewers"
