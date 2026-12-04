@@ -18,7 +18,9 @@ and change nothing.
 A person's Fulfil, Approve and Decline are the things a page does. The person is
 oauth2-proxy's X-Forwarded-Email, which only the proxy can set (admin/network-policy.yaml
 lets nothing else reach the engine), holding the role `convergence`
-(X-Forwarded-Groups). The form carries a token made from that person and what the
+(X-Forwarded-Groups). Their realm subject id is the `sub` of the access token the proxy
+passes (X-Forwarded-Access-Token), recorded with each decision. A gate that names a group
+is shown, and decided, only for its members. The form carries a token made from that person and what the
 button is for (the service and the unit, or the request and its plan's hash), and the
 request must come from this site's own page (Origin), so another site cannot make a
 signed-in browser press a button.
@@ -30,9 +32,11 @@ X-Forwarded-* header, only a bearer token (callers.py's, or the run's own).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from html import escape
@@ -231,9 +235,23 @@ def _requester(ask: Ask) -> str:
     return escape(r.name) + (" (ServiceAccount)" if r.kind == "kubernetes" else "")
 
 
+WEB_LINK = re.compile(r"https://[^\s<>\"']+[^\s<>\"'.,;:!?)\]]")
+
+
+def linked(text: str) -> str:
+    """`text` escaped, each https link in it a link (a gate's plan names its drafts by them)."""
+    out, at = [], 0
+    for found in WEB_LINK.finditer(text):
+        out += [escape(text[at:found.start()]),
+                f'<a href="{escape(found.group())}" rel="noopener noreferrer">{escape(found.group())}</a>']
+        at = found.end()
+    return "".join(out) + escape(text[at:])
+
+
 def _plan_table(ask: Ask) -> str:
     if ask.kind == "gate":
-        return f"<h2>Plan</h2><pre>{escape(ask.text)}</pre>"
+        group = f"<p>For the group <b>{escape(ask.group)}</b> to decide.</p>" if ask.group else ""
+        return f"<h2>Plan</h2>{group}<pre>{linked(ask.text)}</pre>"
     if ask.plan is None:
         return "<h2>Plan</h2><p>The unit is being walked read-only for its plan.</p>"
     rows = [[f"<code>{escape(n['need'])}</code>", escape(n["type"]), escape(n["grade"]), _state(n["state"]),
@@ -251,12 +269,29 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
 
+    def groups_of(request: Request) -> set[str]:
+        """oauth2-proxy adds one X-Forwarded-Groups line per group, each maybe a list."""
+        return {g.strip() for line in request.headers.getlist("x-forwarded-groups") for g in line.split(",")
+                if g.strip()}
+
+    def subject_of(request: Request) -> str:
+        """The signed-in person's realm subject id: the `sub` of the access token oauth2-proxy
+        passes, which only the proxy can set (the proxy checked its signature), or ""."""
+        parts = request.headers.get("x-forwarded-access-token", "").split(".")
+        if len(parts) != 3:
+            return ""
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+        except ValueError:
+            return ""
+        sub = claims.get("sub") if isinstance(claims, dict) else None
+        return sub if isinstance(sub, str) and len(sub) <= 128 else ""
+
     def person(request: Request) -> str:
         """The signed-in person holding the role, or "". oauth2-proxy adds one
         X-Forwarded-Groups line per group, so every line counts, each maybe a list."""
         actor = request.headers.get("x-forwarded-email", "").strip()
-        groups = {g.strip() for line in request.headers.getlist("x-forwarded-groups") for g in line.split(",")}
-        return actor if actor and ROLE in groups else ""
+        return actor if actor and ROLE in groups_of(request) else ""
 
     def why_not_fulfil(actor: str, repository: str, document: dict[str, Any]) -> str:
         """Why the unit's Fulfil cannot be pressed now, or ""."""
@@ -403,9 +438,10 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return RedirectResponse(f"/approvals/{id_}", status_code=303)
 
     @app.get("/approvals")
-    def listed() -> HTMLResponse:
+    def listed(request: Request) -> HTMLResponse:
         now = clock()
-        opened, ended = approvals.listed()
+        groups = groups_of(request)
+        opened, ended = ([a for a in asks if a.visible_to(groups)] for asks in approvals.listed())
 
         def rows(asks: list[Ask]) -> list[list[str]]:
             return [[f'<a href="/approvals/{escape(a.id)}">{escape(a.kind)}</a>', _source(a), _requester(a),
@@ -417,7 +453,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     @app.get("/approvals/{id_}")
     def approval(id_: str, request: Request) -> HTMLResponse:
         ask = approvals.get(id_)
-        if ask is None:
+        if ask is None or not ask.visible_to(groups_of(request)):
             raise HTTPException(404, "no such request")
         run = f' (<a href="{escape(ask.run_url)}">the run</a>)' if ask.run_url else ""
         sha = f" at <code>{escape(ask.requester.sha[:12])}</code>" if ask.requester.sha else ""
@@ -464,7 +500,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     async def decide(id_: str, request: Request):
         actor = actor_of(request)
         ask = approvals.get(id_)
-        if ask is None:
+        if ask is None or not ask.visible_to(groups_of(request)):
             raise HTTPException(404, "no such request")
         form = await form_of(request)
         if form.get("plan", "") != ask.plan_sha256 or not hmac.compare_digest(
@@ -473,7 +509,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if form.get("decision") not in ("approve", "decline"):
             raise HTTPException(400, "approve or decline")
         wanted = "approved" if form["decision"] == "approve" else "declined"
-        refused = approvals.decide(ask.id, actor, wanted == "approved")
+        refused = approvals.decide(ask.id, actor, wanted == "approved", subject=subject_of(request),
+                                   group=ask.group or ROLE)
         if refused and any(c["state"] == wanted and c["by"] == actor for c in ask.changes):
             refused = ""  # their own decision already counted (a second press, or their Fulfil's own)
         if refused:

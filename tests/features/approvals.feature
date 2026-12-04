@@ -473,3 +473,50 @@ Feature: Requests a person approves first
     Given a GitHub run asked for a gate with the plan "x"
     When the run polls it
     Then its poll answer says it expires 24 hours after it was asked
+
+  Scenario: A gate for a group is seen and decided only by its members, and waits up to a week
+    When a GitHub run asks for a gate for the group "docs-reviewers" for 168 hours with the plan "Drafts: https://storage.sustenaut.eu/documents/f/abc/letter.pdf, then sign."
+    Then the answer is 201 and the request is "awaiting"
+    And the request expires 168 hours after it was asked, and its poll says its group
+    When a person with the role but not in the group lists the approvals
+    Then the request is not listed
+    When a person with the role but not in the group opens the request's page
+    Then the answer is 404
+    When a person with the role but not in the group decides it with a form made for them
+    Then the answer is 404
+    And the journal holds 1 event, "awaiting"
+    When a person in the group "docs-reviewers" opens the request's page
+    Then the page says the group "docs-reviewers" and links "https://storage.sustenaut.eu/documents/f/abc/letter.pdf"
+    When the person in the group "docs-reviewers" approves it
+    Then the run's poll says "approved"
+    And the poll answer says it was decided by the subject "sub-of-someone" for the group "docs-reviewers"
+    And the poll answer holds no email
+    And the journal's last event records it was decided by "someone@example.org", the subject "sub-of-someone", for the group "docs-reviewers"
+
+  Scenario: A gate without a group is decided for the role convergence and waits the default
+    Given a GitHub run asked for a gate with the plan "x"
+    When the person approves it
+    Then the run's poll says "approved"
+    And the request expires 24 hours after it was asked, and its poll says its group
+    And the journal's last event records it was decided by "someone@example.org", the subject "", for the group "convergence"
+
+  Scenario: Only https links in a gate's plan are links, and the plan stays escaped
+    Given a GitHub run asked for a gate with the plan "see https://a.example/x?b=1&c=2. <b>bold</b> javascript:alert(1) http://plain.example"
+    When the person opens the request's page
+    Then the page links "https://a.example/x?b=1&amp;c=2" only, and the rest is escaped
+
+  Scenario Outline: A group or an expiry a gate may not have is refused
+    When a GitHub run posts <body>
+    Then the answer is 400
+    And the answer is the JSON:
+      """
+      {"refused": "<reason>"}
+      """
+    And no request is stored and the journal holds 0 events
+
+    Examples:
+      | body                                 | reason                       |
+      | a gate whose group is not a name     | bad-group                    |
+      | a gate for longer than a week        | bad-hours                    |
+      | a gate whose hours are not a number  | bad-hours                    |
+      | a fulfil for a group                 | group-and-hours-are-a-gates  |

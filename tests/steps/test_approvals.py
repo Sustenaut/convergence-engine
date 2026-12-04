@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from html import unescape
 from pathlib import Path
 
@@ -247,7 +248,11 @@ BODIES = {"a request of another kind": {"kind": "deploy"},
           "a gate whose plan is over 8 KB": {"kind": "gate", "plan": "x" * 8193},
           "a fulfil of another repository": {"kind": "fulfil", "repository": "Sustenaut/other", "unit": "notifier"},
           "a fulfil of a unit not there": {"kind": "fulfil", "unit": "x"},
-          "a check of another repository": {"kind": "check", "repository": "Sustenaut/other", "unit": "notifier"}}
+          "a check of another repository": {"kind": "check", "repository": "Sustenaut/other", "unit": "notifier"},
+          "a gate whose group is not a name": {"kind": "gate", "plan": "x", "group": "docs reviewers"},
+          "a gate for longer than a week": {"kind": "gate", "plan": "x", "hours": 169},
+          "a gate whose hours are not a number": {"kind": "gate", "plan": "x", "hours": "168"},
+          "a fulfil for a group": {"kind": "fulfil", "unit": "notifier", "group": "docs-reviewers"}}
 RAW = {"a body that is not JSON": b"nope", "a body over 16 KB": json.dumps({"plan": "x" * 17000}).encode()}
 
 
@@ -835,3 +840,103 @@ def poll_expires(world: World) -> None:
     import time as clock  # noqa: PLC0415
     expected = clock.strftime("%Y-%m-%dT%H:%M:%SZ", clock.gmtime(world.ask.created_at + 24 * 3600))
     assert world.answer.json()["expires_at"] == expected
+
+
+# --- Gates for a group
+
+
+def _token_with_sub(sub: str) -> str:
+    """An access token shaped as the proxy passes it; the engine reads only its `sub`."""
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": sub}).encode()).rstrip(b"=").decode()
+    return f"e30.{payload}.signature"
+
+
+def in_group(group: str, sub: str = "sub-of-someone") -> dict[str, str]:
+    """A signed-in person with the role, in `group`, whose access token names `sub`."""
+    return {**person(), "X-Forwarded-Groups": f"people,convergence,{group}",
+            "X-Forwarded-Access-Token": _token_with_sub(sub)}
+
+
+@when(parsers.re(r'a GitHub run asks for a gate for the group "(?P<group>[^"]+)" for (?P<hours>\d+) hours '
+                 r'with the plan "(?P<text>.*)"'))
+def run_asks_group_gate(world: World, group: str, hours: str, text: str) -> None:
+    _post(world, world.token(), {"kind": "gate", "plan": text, "group": group, "hours": int(hours)})
+
+
+@then(parsers.re(r"the request expires (?P<hours>\d+) hours after it was asked, and its poll says its group"))
+def expires_after(world: World, hours: str) -> None:
+    assert world.ask.expires_at - world.ask.created_at == int(hours) * 3600
+    _poll(world, world.token())
+    answer = world.answer.json()
+    assert answer["group"] == world.ask.group
+    assert answer["expires_at"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(world.ask.expires_at))
+
+
+@when("a person with the role but not in the group lists the approvals")
+def lists_not_in_group(world: World) -> None:
+    world.answer = answered(world.ctx, world.client.get("/approvals", headers=person()))
+
+
+@then("the request is not listed")
+def not_listed(world: World) -> None:
+    assert world.answer.status_code == 200 and world.ask.id not in world.answer.text
+
+
+@when("a person with the role but not in the group opens the request's page")
+def opens_not_in_group(world: World) -> None:
+    _page(world, person())
+
+
+@when("a person with the role but not in the group decides it with a form made for them")
+def decides_not_in_group(world: World) -> None:
+    # The form a member's page would carry, as this person would make it: the engine still says no.
+    form = {"token": _form_token(world, WHO), "plan": world.ask.plan_sha256}
+    _decide(world, "approve", headers=person(), form=form)
+
+
+def _form_token(world: World, actor: str) -> str:
+    page = world.client.get(f"/approvals/{world.ask.id}", headers=in_group(world.ask.group)).text
+    return re.search(r'name="token" value="([^"]+)"', page).group(1)
+
+
+@when(parsers.re(r'a person in the group "(?P<group>[^"]+)" opens the request\'s page'))
+def opens_in_group(world: World, group: str) -> None:
+    _page(world, in_group(group))
+
+
+@then(parsers.re(r'the page says the group "(?P<group>[^"]+)" and links "(?P<url>[^"]+)"'))
+def page_links(world: World, group: str, url: str) -> None:
+    text = world.answer.text
+    assert world.answer.status_code == 200
+    assert f"For the group <b>{group}</b> to decide." in text
+    assert f'<a href="{url}" rel="noopener noreferrer">{url}</a>' in text
+
+
+@when(parsers.re(r'the person in the group "(?P<group>[^"]+)" approves it'))
+def approves_in_group(world: World, group: str) -> None:
+    headers = in_group(group)
+    page = world.client.get(f"/approvals/{world.ask.id}", headers=headers).text
+    form = dict(re.findall(r'name="(token|plan)" value="([^"]+)"', page))
+    _decide(world, "approve", headers=headers, form=form)
+
+
+@then(parsers.re(r'the poll answer says it was decided by the subject "(?P<sub>[^"]*)" for the group "(?P<group>[^"]+)"'))
+def poll_decided_by(world: World, sub: str, group: str) -> None:
+    _poll(world, world.token())
+    assert world.answer.json()["decided_by"] == {"subject": sub, "group": group}
+
+
+@then(parsers.re(r'the journal\'s last event records it was decided by "(?P<email>[^"]+)", the subject "(?P<sub>[^"]*)", '
+                 r'for the group "(?P<group>[^"]+)"'))
+def journal_decided_by(world: World, email: str, sub: str, group: str) -> None:
+    last = world.storage.events()[-1]
+    record = next(a for a in last["open"] + last["ended"] if a["id"] == world.ask.id)
+    assert record["decided_by"] == {"email": email, "subject": sub, "group": group}
+
+
+@then(parsers.re(r'the page links "(?P<url>[^"]+)" only, and the rest is escaped'))
+def links_only(world: World, url: str) -> None:
+    text = world.answer.text
+    assert re.findall(r'<a href="([^"]+)" rel="noopener noreferrer">', text) == [url]
+    assert "&lt;b&gt;bold&lt;/b&gt;" in text and "<b>bold" not in text
+    assert 'href="javascript' not in text and 'href="http://plain' not in text

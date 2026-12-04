@@ -24,7 +24,14 @@ fulfil changes. Names and states only, never a value. The approval is bound to t
 plan's sha256: the unit is walked read-only again just before the Fulfil, and when
 that plan's hash differs, the request ends `failed`, "plan changed since approval",
 and nothing is fulfilled. A unit with nothing to do ends `done` at once. A gate's
-plan is the caller's text (8 KB at most), shown escaped.
+plan is the caller's text (8 KB at most), shown escaped, its https links as links.
+
+A gate may name a `group`: only a person in that team-realm group sees it, on the list or
+its page, and only they may decide it (a docs gate names docs-reviewers). It may name
+`hours`, up to 168 (7 days), for its expiry, else CONVERGENCE_REQUEST_HOURS. A decision
+records who made it: their email, their realm subject id and the group they satisfied
+(the gate's, or the role convergence). The journal keeps all three; a poll answer, which
+a public Actions log may print, gives the subject id and the group, never the email.
 
 Every state change appends one event to storage's tenant `plane`, head
 `convergence.approvals` (the Ledger), before it counts: a change the journal refuses
@@ -54,6 +61,8 @@ OPEN = ("planning", "awaiting", "approved", "running")
 ENDED = ("declined", "expired", "done", "failed", "stopped")  # stopped: a live run a person stopped
 MODES = ("inline", "live")  # a fulfil's or check's walk: the unit in one go, or need by need (runs.py)
 PLAN_BYTES = 8192
+MAX_HOURS = 24 * 7  # a gate's own expiry, at most (a docs sign-off waits up to a week)
+GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a team-realm group's name
 KEEP_ENDED = 50
 CHANGED = "plan changed since approval"
 # Why a fulfil cannot be asked for (Engine.can_fulfil's names), as said on a page.
@@ -203,6 +212,12 @@ class Ask:
     approve_on_plan: str = ""  # a person's press: approved by them once planned
     mode: str = "inline"  # live: walked need by need, as a run (runs.py)
     modes: dict[str, str] = field(default_factory=dict)  # a live run's modes by need, as asked
+    group: str = ""  # a gate's: the team-realm group whose members alone see and decide it
+    decided_by: dict[str, str] = field(default_factory=dict)  # email, subject and group of who decided
+
+    def visible_to(self, groups: set[str] | frozenset[str]) -> bool:
+        """Whether a signed-in person in `groups` may see and decide it."""
+        return not self.group or self.group in groups
 
     @property
     def ended(self) -> bool:
@@ -219,7 +234,7 @@ class Ask:
                 "expires_at": self.expires_at, "state": self.state, "plan": self.plan, "text": self.text,
                 "plan_sha256": self.plan_sha256, "changes": self.changes, "approver": self.approver,
                 "error": self.error, "note": self.note, "said": self.said[-60:], "needs": self.needs,
-                "mode": self.mode, "modes": self.modes}
+                "mode": self.mode, "modes": self.modes, "group": self.group, "decided_by": self.decided_by}
 
     @classmethod
     def from_record(cls, data: dict[str, Any]) -> Ask:
@@ -328,7 +343,17 @@ class Approvals:
         now = self.clock()
         new = Ask(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", body["kind"],
                   requester, requester.repository, "", now, now + self.seconds)
+        if new.kind != "gate" and ("group" in body or "hours" in body):
+            raise Refused(400, "group-and-hours-are-a-gates")
         if new.kind == "gate":
+            group, hours = body.get("group", ""), body.get("hours", None)
+            if group and not (isinstance(group, str) and GROUP.fullmatch(group)):
+                raise Refused(400, "bad-group")
+            if hours is not None:
+                if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= MAX_HOURS:
+                    raise Refused(400, "bad-hours")
+                new.expires_at = now + hours * 3600
+            new.group = group
             text = body.get("plan")
             if not isinstance(text, str) or not text.strip():
                 raise Refused(400, "no-plan")
@@ -496,8 +521,9 @@ class Approvals:
         self.expire_due()
         return self.asks.get(id_)
 
-    def decide(self, id_: str, actor: str, approve: bool) -> str:
-        """A person's Approve or Decline of an awaiting request; "" when it counted, else why not."""
+    def decide(self, id_: str, actor: str, approve: bool, *, subject: str = "", group: str = "") -> str:
+        """A person's Approve or Decline of an awaiting request; "" when it counted, else why not.
+        `subject` is their realm subject id and `group` the one they satisfied, both recorded."""
         self.expire_due()
         with self._lock:
             ask = self.asks.get(id_)
@@ -506,9 +532,12 @@ class Approvals:
             if ask.state != "awaiting":
                 last = ask.changes[-1]
                 return f"that request is {ask.state} ({last['by']}, {last['at']}), not awaiting a decision"
+            if ask.group and group != ask.group:
+                return f"this request is for the group {ask.group}"
             try:
                 self._move(ask, "approved" if approve else "declined", actor,
-                           approver=actor if approve else "")
+                           approver=actor if approve else "",
+                           decided_by={"email": actor, "subject": subject, "group": group})
             except JournalRefused:
                 return "the journal refused it: nothing changed"
         if ask.mode == "live":
@@ -544,12 +573,17 @@ class Approvals:
                 sorted((a for a in asks if a.ended), key=lambda a: a.changes[-1]["at"], reverse=True)[:KEEP_ENDED])
 
     def answer(self, ask: Ask, site: str) -> dict[str, Any]:
-        """What a polling caller is told: the state and the result's summary, names only. Never
-        who approved it: a workflow prints this in its run's log, public on a public repository,
-        and an email stays on the page and in the journal."""
+        """What a polling caller is told: the state and the result's summary, names only, and
+        who decided by realm subject id and group. Never their email: a workflow prints this in
+        its run's log, public on a public repository, and an email stays on the page and in the
+        journal."""
         return {"id": ask.id, "kind": ask.kind, "state": ask.state, "repository": ask.repository, "unit": ask.unit,
                 "plan_sha256": ask.plan_sha256, "url": f"{site}/approvals/{ask.id}",
-                "expires_at": _iso(ask.expires_at), "mode": ask.mode,
+                "expires_at": _iso(ask.expires_at), "mode": ask.mode, "group": ask.group,
+                # Who decided, as a public log may print it: their realm subject id and the group
+                # they satisfied, never their email.
+                "decided_by": ({"subject": ask.decided_by.get("subject", ""), "group": ask.decided_by.get("group", "")}
+                               if ask.decided_by else {}),
                 **({"run": f"{site}/runs/{ask.id}"} if ask.mode == "live" else {}),  # when an awaiting request expires undecided
                 # The plan's needs by name, state and what the fulfil changes, so a caller can say
                 # what awaits approval; a gate's plan text stays on the page. What may leave the
