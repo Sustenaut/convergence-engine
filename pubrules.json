@@ -50,10 +50,12 @@
   "variables": {
     "version": 2,
     "names": [
-      "CALL_LOG_METRIC_SECONDS"
+      "CALL_LOG_METRIC_SECONDS",
+      "CALL_LOG_DEADLINE_SECONDS"
     ],
     "defaults": {
-      "CALL_LOG_METRIC_SECONDS": null
+      "CALL_LOG_METRIC_SECONDS": null,
+      "CALL_LOG_DEADLINE_SECONDS": null
     },
     "deploy": "deploy.yml"
   },

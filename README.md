@@ -253,8 +253,8 @@ it is put there from a laptop, the value read without echo and on no command lin
 
 The engine's own calls (the token mint, storage) go to its call log through the
 integrations library, into `calls_convergence_engine`. Its sender `engine` is in
-release-state's SLA block (tier tight), which `pubfleet variables` sets in observability's
-`OBSERVABILITY_SENDERS`, so rounds that stop show as `sender_silent`.
+release-state's SLA block (tier tight), and Cloud Monitoring's absence alert finds
+the process silent from its heartbeat metric (below).
 
 With `CALL_LOG_METRIC_SECONDS` set, the process also writes a heartbeat to Cloud Monitoring
 that often (`integrations.heartbeat`: `custom.googleapis.com/sustenaut/heartbeat`, `project`
@@ -280,6 +280,7 @@ does not go is counted and logged, and stops nothing.
 | `CONVERGENCE_IMAGE` | none | the image a live run names as the one its needs were walked in; with the Job executor, the Job's image |
 | `CONVERGENCE_EXECUTOR` | `inline` | who walks an approved live run: `inline`, the engine's own threads, or `job`, a Job in the service's namespace (needs `CONVERGENCE_IMAGE`) |
 | `CALL_LOG_METRIC_SECONDS` | none (pubrules.json's default `null`: no heartbeat) | how often the heartbeat metric is written, at least 10: this repository's variable, which `pubfleet variables` sets from the state's SLA block and `deploy.yml` renders into the ConfigMap `settings`; any other value stops the start |
+| `CALL_LOG_DEADLINE_SECONDS` | none (pubrules.json's default `null`: a call log file every two minutes) | how long a call may wait before its file goes (the integrations library's `StorageSink`): set, a file goes only when there are calls, since the heartbeat metric says the process is alive. This repository's variable, from the state's SLA block (30 for tight), rendered into `settings` |
 | `CALL_LOG_METRIC_CREDENTIAL_FILE` | as `k8s/engine.yaml` sets it | the credential the heartbeat is written with |
 | `CONVERGENCE_*_FILE`, `CONVERGENCE_GITHUB_APP_DIR` | as `k8s/engine.yaml` mounts them | the credentials |
 

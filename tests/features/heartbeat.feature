@@ -13,11 +13,18 @@ Feature: The engine's heartbeat metric
       {"declared": true, "default": null, "unset gives": null, "empty gives": null, "deploy.yml renders it": true}
       """
 
-  Scenario: The block is version 2, and declares and defaults only that one
+  Scenario: Without CALL_LOG_DEADLINE_SECONDS the call log keeps its two-minute cycle, unset or empty
+    When I read the default of CALL_LOG_DEADLINE_SECONDS and what the code does without it
+    Then the result is:
+      """
+      {"declared": true, "default": null, "unset gives": null, "empty gives": null, "deploy.yml renders it": true}
+      """
+
+  Scenario: The block is version 2, and declares and defaults only those two
     When I read pubrules.json's variables block
     Then the result is:
       """
-      {"version": 2, "names": ["CALL_LOG_METRIC_SECONDS"], "defaulted": ["CALL_LOG_METRIC_SECONDS"],
+      {"version": 2, "names": ["CALL_LOG_METRIC_SECONDS", "CALL_LOG_DEADLINE_SECONDS"], "defaulted": ["CALL_LOG_DEADLINE_SECONDS", "CALL_LOG_METRIC_SECONDS"],
        "deploy": "deploy.yml", "problems": []}
       """
 
