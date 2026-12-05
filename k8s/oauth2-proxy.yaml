@@ -59,6 +59,9 @@ spec:
             - --trusted-proxy-ip=10.42.0.0/16
             - --email-domain=*
             - --oidc-groups-claim=access
+            # The access token, as X-Forwarded-Access-Token: its `sub`, the person's realm
+            # subject id, is recorded with each decision (page.py's subject_of).
+            - --pass-access-token=true
             - --allowed-group=convergence
             - --cookie-refresh=4m
             - --cookie-name=_convergence
