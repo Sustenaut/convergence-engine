@@ -1,4 +1,4 @@
-# Managed by pubrules 0.54.2: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.54.3: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs. Add your own requirements to
 # requirements.txt, which includes this one; `pubrules lock` then pins the lot
 # with hashes in requirements.lock.
@@ -13,7 +13,7 @@ hypothesis==6.170.5
 # whose steps pubrules' own files use.
 # pubtest floor: 0.4.0
 pubtestrules>=0.4.0
-pubrules==0.54.2
+pubrules==0.54.3
 # deploy.providers' packages, whose need types `pubrules sync --check` reads:
 pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.13.0/pubdeploy-0.13.0-py3-none-any.whl
-pubsec @ https://github.com/Sustenaut/pubsec/releases/download/v0.6.0/pubsec-0.6.0-py3-none-any.whl
+pubsec @ https://github.com/Sustenaut/pubsec/releases/download/v0.6.1/pubsec-0.6.1-py3-none-any.whl
