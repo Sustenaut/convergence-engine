@@ -15,7 +15,7 @@ from pubtest.core import Result
 from pubtest.http import Answer
 
 from convergence.approvals import Approvals, Ledger
-from convergence.callers import Callers, GitHubOIDC, TokenReview
+from convergence.callers import TEAM_ISSUER, Callers, GitHubOIDC, TeamRealm, TokenReview
 from convergence.clones import Clones
 from convergence.config import settings
 from convergence.engine import Engine
@@ -117,10 +117,11 @@ class World:
         self.engine = Engine(settings(self.env), Clones(tmp, self.runner, {"PATH": "/bin"}), lambda: "ghs_read",
                              None, base_env={"PATH": "/bin"}, walker=walker, log=self.lines.append,
                              fulfil_token=(lambda: "ghs_write") if fulfil else None)
-        self.keys, self.cluster = Keys(), Cluster()
+        self.keys, self.cluster, self.team_keys = Keys(), Cluster(), Keys("team-key")
         self.approvals = self.new_approvals()
         self.callers = Callers(GitHubOIDC(self.keys.fetch, SITE, ("Sustenaut",), clock=lambda: self.now),
-                               TokenReview(self.cluster.post, SITE, ("integrations:app",)))
+                               TokenReview(self.cluster.post, SITE, ("integrations:app",)),
+                               team=TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now))
         self.client = TestClient(create_app(self.engine, Journals(self.storage), self.approvals, self.callers,
                                             site=SITE, key=b"k" * 32, clock=lambda: self.now))
         self.answer = None
@@ -138,6 +139,13 @@ class World:
 
     def token(self, **changed) -> str:
         return self.keys.mint(self.keys.claims(self.now, **changed))
+
+    def person_token(self, groups: list[str], **changed) -> str:
+        """A team-realm access token for this site, as a person's CLI gets one."""
+        claims = {"iss": TEAM_ISSUER, "aud": SITE, "exp": int(self.now) + 300, "iat": int(self.now) - 10,
+                  "sub": "sub-of-someone", "email": "someone@example.org", "email_verified": True,
+                  "access": groups, **changed}
+        return self.team_keys.mint({k: v for k, v in claims.items() if v is not None})
 
 
 def person(who: str = WHO, role: bool = True, origin: str | None = SITE) -> dict[str, str]:

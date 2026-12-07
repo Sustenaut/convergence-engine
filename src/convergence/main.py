@@ -37,7 +37,15 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
 
     from . import facts, journals
     from .approvals import Approvals, Ledger
-    from .callers import Callers, GitHubOIDC, TokenReview, jwks_from, review_post
+    from .callers import (
+        Callers,
+        GitHubOIDC,
+        TeamRealm,
+        TokenReview,
+        jwks_from,
+        review_post,
+        team_jwks_from,
+    )
     from .clones import Clones
     from .config import settings
     from .engine import Engine, prepare, read_secret
@@ -72,7 +80,8 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     cluster = TokenReview(review_post(os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"],
                                       f"{account}/token", f"{account}/ca.crt"), s.site, s.requesters) \
         if s.requesters and "KUBERNETES_SERVICE_HOST" in os.environ else None
-    callers = Callers(GitHubOIDC(jwks_from(caller), s.site, s.request_owners), cluster)
+    callers = Callers(GitHubOIDC(jwks_from(caller), s.site, s.request_owners), cluster,
+                      team=TeamRealm(team_jwks_from(caller), s.site))
     stop = threading.Event()
     threading.Thread(target=engine.loop, args=(stop,), daemon=True, name="rounds").start()
     threading.Thread(target=approvals.loop, args=(stop,), daemon=True, name="expiry").start()

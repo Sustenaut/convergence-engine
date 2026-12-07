@@ -69,6 +69,35 @@ Feature: Requests a person approves first
     Then it is refused, saying "keys-unavailable"
     And the refusal's "status" is "503"
 
+  Scenario: The team realm's keys come through the engine's call log
+    Given the team realm's keys come through the engine's caller
+    When a person's token is verified
+    Then the result's "subject" is "sub-of-someone"
+    And the result's "name" is "someone@example.org"
+    And the caller was asked once, for "auth.sign-in keys https://auth.sustenaut.eu/realms/team/protocol/openid-connect/certs"
+
+  Scenario: The team realm's keys the caller cannot fetch let no one in
+    Given the team realm's keys come through the engine's caller, which is refused
+    When a person's token is verified
+    Then it is refused, saying "keys-unavailable"
+
+  Scenario Outline: A person's token is refused <what>
+    Given the team realm's keys come through the engine's caller
+    When a person's token <what> is verified
+    Then it is refused, saying "<refused>"
+
+    Examples:
+      | what                                       | refused       |
+      | of the issuer "https://elsewhere.example"  | wrong-issuer  |
+      | that has expired                           | expired       |
+      | not yet valid                              | not-yet-valid |
+      | with no subject                            | no-subject    |
+
+  Scenario: A person's access that is not a list names no group
+    Given the team realm's keys come through the engine's caller
+    When a person's token whose access is not a list is verified
+    Then the person it names is in no group
+
   Scenario Outline: A request that is not well formed is refused
     When a GitHub run posts <body>
     Then the answer is <status>
@@ -520,6 +549,43 @@ Feature: Requests a person approves first
       | a gate for longer than a week        | bad-hours                    |
       | a gate whose hours are not a number  | bad-hours                    |
       | a fulfil for a group                 | group-and-hours-are-a-gates  |
+
+  Scenario: A member of a gate's group reads it, and who decided it, with their own token
+    When a GitHub run asks for a gate for the group "docs-reviewers" for 168 hours with the plan "Drafts: https://storage.sustenaut.eu/documents-drafts/f/abc/letter.pdf"
+    And a person in the group "docs-reviewers" reads it with their own token
+    Then the member is told it awaits, with the plan "Drafts: https://storage.sustenaut.eu/documents-drafts/f/abc/letter.pdf" and no decision
+    When the person in the group "docs-reviewers" approves it
+    And a person in the group "docs-reviewers" reads it with their own token
+    Then the member is told the plan "Drafts: https://storage.sustenaut.eu/documents-drafts/f/abc/letter.pdf", and that it was "approved" by "someone@example.org", the subject "sub-of-someone", for the group "docs-reviewers"
+    And the poll answer says it was decided by the subject "sub-of-someone" for the group "docs-reviewers"
+
+  Scenario Outline: A person's token reads only a gate of a group it names: <what>
+    When a GitHub run asks for a gate for the group "docs-reviewers" for 24 hours with the plan "x"
+    And a person reads it with a token <what>
+    Then the answer is <status>
+    And the answer is the JSON:
+      """
+      {"refused": "<refused>"}
+      """
+
+    Examples:
+      | what                        | status | refused           |
+      | in no group                 | 403    | not-your-request  |
+      | for another audience        | 401    | wrong-audience    |
+      | whose email is not verified | 403    | no-verified-email |
+
+  Scenario: A gate without a group is not a person's to read with a token
+    When a GitHub run asks for a gate with the plan "x"
+    And a person in the group "convergence" reads it with their own token
+    Then the answer is 403
+
+  Scenario: A person's token asks for nothing
+    When a person in the group "docs-reviewers" asks for a gate with their own token
+    Then the answer is 403
+    And the answer is the JSON:
+      """
+      {"refused": "people-read-gates"}
+      """
 
   Scenario: A group's gate decided for another group is refused, even past the page
     When a GitHub run asks for a gate for the group "docs-reviewers" for 24 hours with the plan "x"
