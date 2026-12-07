@@ -684,6 +684,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         try:
             requester = requester_of(request)
             ask = approvals.get(id_)
+            if ask is not None and ask.kind == "gate" and requester.reads(ask.group):
+                return JSONResponse(approvals.member_answer(ask, site), headers=HEADERS)
             if ask is None or not ask.requester.same(requester):
                 raise Refused(403, "not-your-request")
         except Refused as e:

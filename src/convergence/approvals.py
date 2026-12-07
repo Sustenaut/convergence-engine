@@ -338,6 +338,8 @@ class Approvals:
 
     def ask(self, requester: Requester, body: Any) -> Ask:
         """A caller's request, taken once its first event is journaled; a Refused says why not."""
+        if requester.kind == "person":
+            raise Refused(403, "people-read-gates")  # a person asks on the page; a bearer token only reads
         if not isinstance(body, dict) or body.get("kind") not in KINDS:
             raise Refused(400, "bad-kind")
         now = self.clock()
@@ -571,6 +573,16 @@ class Approvals:
         asks = list(self.asks.values())
         return (sorted((a for a in asks if not a.ended), key=lambda a: a.created_at),
                 sorted((a for a in asks if a.ended), key=lambda a: a.changes[-1]["at"], reverse=True)[:KEEP_ENDED])
+
+    def member_answer(self, ask: Ask, site: str) -> dict[str, Any]:
+        """What a member of a gate's group reads with their own bearer token: what its asker
+        is told, and what the page shows them besides, so a tool of theirs can copy the decision
+        into what it signs: the plan's text, and who decided (email, subject, group) and when.
+        A member's answer is theirs, never printed in a public log."""
+        decided = next((c for c in reversed(ask.changes) if c.get("state") in ("approved", "declined")), None)
+        return {**self.answer(ask, site), "plan_text": ask.text,
+                "decided_by": dict(ask.decided_by) if ask.decided_by else {},
+                "decided_at": decided["at"] if decided else ""}
 
     def answer(self, ask: Ask, site: str) -> dict[str, Any]:
         """What a polling caller is told: the state and the result's summary, names only, and

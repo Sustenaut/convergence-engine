@@ -14,7 +14,13 @@ from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Approvals, Ask, Ledger
-from convergence.callers import GitHubOIDC, Requester, jwks_from
+from convergence.callers import (
+    GitHubOIDC,
+    Requester,
+    TeamRealm,
+    jwks_from,
+    team_jwks_from,
+)
 from convergence.clones import Ran
 from convergence.journals import Journals
 from convergence.page import create_app
@@ -199,8 +205,8 @@ def keys_down(world: World) -> None:
 class KeysCaller:
     """The engine's Caller, as GitHub's keys come through it: what it was asked, and its answer."""
 
-    def __init__(self, world: World, ok: bool) -> None:
-        self.world, self.ok, self.asked = world, ok, []
+    def __init__(self, world: World, ok: bool, team: bool = False) -> None:
+        self.world, self.ok, self.asked, self.team = world, ok, [], team
 
     def call(self, plugin, operation, request):
         self.asked.append(f"{plugin} {operation} {request.url}")
@@ -211,7 +217,7 @@ class KeysCaller:
             ok = caller.ok
 
             def json(self):
-                return caller.world.keys.jwks
+                return (caller.world.team_keys if caller.team else caller.world.keys).jwks
         return Answer()
 
 
@@ -953,3 +959,69 @@ def approves_bad_token(world: World, group: str) -> None:
     page = world.client.get(f"/approvals/{world.ask.id}", headers=headers).text
     form = dict(re.findall(r'name="(token|plan)" value="([^"]+)"', page))
     _decide(world, "approve", headers=headers, form=form)
+
+
+# --- A member of a gate's group, reading it with their own token
+
+
+@when(parsers.re(r'a person in the group "(?P<group>[^"]+)" reads it with their own token'))
+def member_reads(world: World, group: str) -> None:
+    _poll(world, world.person_token(["people", group]))
+
+
+@when(parsers.re(r'a person reads it with a token (?P<what>.+)'))
+def person_reads_with(world: World, what: str) -> None:
+    changed = {"in no group": {"access": ["people"]},
+               "for another audience": {"aud": "storage.sustenaut.eu", "access": ["docs-reviewers"]},
+               "whose email is not verified": {"email_verified": False, "access": ["docs-reviewers"]}}[what]
+    _poll(world, world.person_token([], **changed))
+
+
+@when(parsers.re(r'a person in the group "(?P<group>[^"]+)" asks for a gate with their own token'))
+def member_asks(world: World, group: str) -> None:
+    world.answer = answered(world.ctx, world.client.post(
+        "/requests", json={"kind": "gate", "plan": "x", "group": group},
+        headers={"Authorization": f"Bearer {world.person_token([group])}"}))
+
+
+@then(parsers.re(r'the member is told the plan "(?P<text>.*)", and that it was "(?P<state>[^"]+)" by '
+                 r'"(?P<email>[^"]+)", the subject "(?P<sub>[^"]*)", for the group "(?P<group>[^"]+)"'))
+def member_told(world: World, text: str, state: str, email: str, sub: str, group: str) -> None:
+    answer = world.answer.json()
+    assert world.answer.status_code == 200, answer
+    assert answer["state"] == state and answer["plan_text"] == text, answer
+    assert answer["decided_by"] == {"email": email, "subject": sub, "group": group}, answer
+    assert answer["decided_at"], answer
+    assert answer["plan_sha256"] == world.ask.plan_sha256
+
+
+@then(parsers.re(r'the member is told it awaits, with the plan "(?P<text>.*)" and no decision'))
+def member_told_awaiting(world: World, text: str) -> None:
+    answer = world.answer.json()
+    assert world.answer.status_code == 200, answer
+    assert (answer["state"], answer["plan_text"], answer["decided_by"], answer["decided_at"]) == \
+        ("awaiting", text, {}, ""), answer
+
+
+@given(parsers.re(r"the team realm's keys come through the engine's caller(?P<refused>, which is refused)?"))
+def team_keys_caller(world: World, refused: str | None) -> None:
+    world.keys_caller = KeysCaller(world, not refused, team=True)
+
+
+@when(parsers.re(r"a person's token(?P<what> .+)? is verified"))
+def person_token_verified(ctx, world: World, what: str | None) -> None:
+    team = TeamRealm(team_jwks_from(world.keys_caller), SITE, clock=lambda: world.now)
+    changed = {None: {}, " of the issuer \"https://elsewhere.example\"": {"iss": "https://elsewhere.example"},
+               " that has expired": {"exp": int(world.now) - 3600},
+               " from another client": {"azp": "storage-cli"},
+               " from no client": {"azp": None},
+               " not yet valid": {"nbf": int(world.now) + 3600},
+               " with no subject": {"sub": ""},
+               " whose access is not a list": {"access": "docs-reviewers"}}[what]
+    token = world.person_token(["docs-reviewers"], **changed)
+    ctx.attempt(lambda: team.verify(token))
+
+
+@then("the person it names is in no group")
+def in_no_group(ctx) -> None:
+    assert ctx.result.kind == "person" and ctx.result.groups == (), ctx.result

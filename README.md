@@ -93,7 +93,7 @@ Open without the sign-in, for callers with a bearer token (oauth2-proxy's
 | `GET /runs/ID/executor` | the run as its remote executor (`pubdeploy executor`) reads it, with the run's own bearer token (403 otherwise): what `GET /runs/ID` answers, with `stopping` and `cancelled`, the needs a person cancelled by name |
 | `POST /runs/ID/events` | a remote executor's event, `{seq, need, from, to, result?, at}`, with the run's own bearer token: `seq` is the need's own, one more than its last, and `from` its state (409 otherwise); idempotent on the need and its seq. Its last, `{"executor_exit": CODE, "result": "..."}`, ends the run as its needs are: one it left walking fails and one left waiting stops ("executor lost"); an exit after the run ended changes nothing |
 | `POST /requests` | a caller's request, JSON: `{"kind": "fulfil", "unit": "U"}` (with `"mode": "live"` and maybe `"modes": {NEED: "check"\|"fulfil"}`, a live run), `{"kind": "check", "unit": "U"}` (read-only: the plan walk, then done with each need's state, asking no one) or `{"kind": "gate", "plan": "text"}` (with maybe `"group": "docs-reviewers"`, a team-realm group whose members alone see and decide it, and `"hours": 1..168`, its own expiry); 201 with the request, or 4xx/503 with `{"refused": "<reason>"}` and nothing stored |
-| `GET /requests/ID` | the request's state, its plan (each need's name, state and what the fulfil changes) and result (every need's name, type, grade, state and what the walk found, the error, or a note), for the identity that asked: the same run, or the same ServiceAccount; poll every 15 s. It names who decided only by their realm subject id and the group they satisfied (`decided_by`), never their email (a run's log may be public): the page and the journal do |
+| `GET /requests/ID` | the request's state, its plan (each need's name, state and what the fulfil changes) and result (every need's name, type, grade, state and what the walk found, the error, or a note), for the identity that asked: the same run, or the same ServiceAccount; poll every 15 s. It names who decided only by their realm subject id and the group they satisfied (`decided_by`), never their email (a run's log may be public): the page and the journal do. A **member of a gate's group** may read that gate with their own team-realm access token (below): what its asker is told, and besides it the plan's text and who decided it (`decided_by` with their email, subject and group) and when (`decided_at`), as the page shows them; a tool of theirs copies that into what it signs (`pubdoc approve`) |
 
 The pages are plain HTML with no script, `Cache-Control: private, no-store`, and every
 string from a walk or a caller escaped. They wear Sustenaut's theme
@@ -144,6 +144,14 @@ Who may ask (`callers.py`), with `Authorization: Bearer`:
   (`https://kubernetes.default.svc.cluster.local`) is sent to the TokenReview; any
   other token is refused without asking;
 - a **person**: the Fulfil button is their request and their approval in one.
+
+A person may also read, never ask, with a **team-realm access token** for this site
+(issuer `https://auth.sustenaut.eu/realms/team`, audience the site, from the client `convergence-cli`
+(its `azp`), checked against the realm's
+JWKS through the integrations library's `auth.sign-in keys`): `GET /requests/ID` of a gate whose
+group the token's `access` claim names, for a person with a verified email. Any other request with
+such a token is refused (`people-read-gates`), and so is a gate of a group it does not name, or of
+no group (`not-your-request`).
 
 **Approve and Decline** are for a person with the role `convergence` (oauth2-proxy's
 `X-Forwarded-Email` and `X-Forwarded-Groups`, which only the proxy can set: the network

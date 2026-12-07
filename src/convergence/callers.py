@@ -63,6 +63,10 @@ class Requester:
     workflow_ref: str = ""
     run_id: str = ""
     actor: str = ""
+    # A person's bearer token (TeamRealm): their realm subject id and the roles its
+    # access claim carries, which say the groups whose gates they may read.
+    subject: str = ""
+    groups: tuple[str, ...] = ()
 
     @property
     def run_url(self) -> str:
@@ -77,8 +81,14 @@ class Requester:
             return (self.repository_id, self.run_id) == (other.repository_id, other.run_id)
         return self.name == other.name
 
+    def reads(self, group: str) -> bool:
+        """Whether this is a person in `group`, who may read that group's gates and how they
+        were decided, as its members may see them on the page."""
+        return self.kind == "person" and bool(group) and group in self.groups
+
     def record(self) -> dict[str, str]:
-        return {k: v for k, v in (("kind", self.kind), ("name", self.name), ("repository", self.repository),
+        return {k: v for k, v in (("kind", self.kind), ("name", self.name), ("subject", self.subject),
+                                  ("repository", self.repository),
                                   ("repository_id", self.repository_id), ("sha", self.sha),
                                   ("workflow_ref", self.workflow_ref), ("run_id", self.run_id),
                                   ("actor", self.actor)) if v}
@@ -176,6 +186,59 @@ class GitHubOIDC:
                          actor=str(claims.get("actor", "")))
 
 
+# The team realm, whose people sign in to the engine's page: a person's bearer token from it
+# (a CLI's, for this site's audience) reads a gate of a group its access claim names.
+TEAM_ISSUER = "https://auth.sustenaut.eu/realms/team"
+TEAM_PLUGIN = "auth.sign-in"
+# The realm's public client whose tokens are for this site (auth's realm/team.json): a token the
+# realm gave any other client, whatever its audience says, reads nothing here.
+TEAM_CLIENT = "convergence-cli"
+
+
+def team_jwks_from(caller: Any, issuer: str = TEAM_ISSUER) -> Callable[[], dict]:
+    """The team realm's JWKS, through the integrations library's Caller."""
+    def fetch() -> dict:
+        from integrations.calls import Request
+        response = caller.call(TEAM_PLUGIN, "keys", Request("GET", f"{issuer}/protocol/openid-connect/certs",
+                                                            {"Accept": "application/json"}))
+        if not response.ok:
+            raise Refused(503, "keys-unavailable")
+        return response.json()
+    return fetch
+
+
+class TeamRealm(GitHubOIDC):
+    """Checks a team-realm access token for this site: the person's verified email, their
+    subject id, and the roles of its `access` claim, the groups whose gates they may read."""
+
+    def __init__(self, fetch: Callable[[], dict], audience: str, issuer: str = TEAM_ISSUER,
+                 clock: Callable[[], float] = time.time, client: str = TEAM_CLIENT):
+        super().__init__(fetch, audience, (), clock)
+        self.issuer, self.client = issuer, client
+
+    def _claims(self, claims: dict) -> Requester:
+        now = self.clock()
+        if claims.get("iss") != self.issuer:
+            raise Refused(401, "wrong-issuer")
+        audience = claims.get("aud")
+        if self.audience not in (audience if isinstance(audience, list) else [audience]):
+            raise Refused(401, "wrong-audience")
+        if claims.get("azp") != self.client:
+            raise Refused(401, "wrong-client")
+        if not isinstance(claims.get("exp"), (int, float)) or claims["exp"] + LEEWAY < now:
+            raise Refused(401, "expired")
+        if isinstance(claims.get("nbf"), (int, float)) and claims["nbf"] - LEEWAY > now:
+            raise Refused(401, "not-yet-valid")
+        email, subject = claims.get("email"), claims.get("sub")
+        if not isinstance(email, str) or not email or claims.get("email_verified") is not True:
+            raise Refused(403, "no-verified-email")
+        if not isinstance(subject, str) or not subject:
+            raise Refused(401, "no-subject")
+        access = claims.get("access")
+        groups = tuple(g for g in access if isinstance(g, str)) if isinstance(access, list) else ()
+        return Requester("person", email, subject=subject, groups=groups)
+
+
 class TokenReview:
     """Checks a ServiceAccount's token with the cluster's TokenReview."""
 
@@ -226,8 +289,9 @@ class Callers:
     the cluster's goes to the cluster's TokenReview (when there is one), and anything else
     is refused without asking anyone."""
 
-    def __init__(self, github: GitHubOIDC, cluster: TokenReview | None, cluster_issuer: str = CLUSTER_ISSUER):
-        self.github, self.cluster, self.cluster_issuer = github, cluster, cluster_issuer
+    def __init__(self, github: GitHubOIDC, cluster: TokenReview | None, cluster_issuer: str = CLUSTER_ISSUER,
+                 team: TeamRealm | None = None):
+        self.github, self.cluster, self.cluster_issuer, self.team = github, cluster, cluster_issuer, team
 
     def verify(self, authorization: str) -> Requester:
         scheme, _, token = authorization.strip().partition(" ")
@@ -237,6 +301,8 @@ class Callers:
         issuer = self._issuer(token)
         if issuer == ISSUER:
             return self.github.verify(token)
+        if self.team is not None and issuer == self.team.issuer:
+            return self.team.verify(token)
         if self.cluster is None or issuer != self.cluster_issuer:
             raise Refused(401, "bad-token")
         return self.cluster.verify(token)
