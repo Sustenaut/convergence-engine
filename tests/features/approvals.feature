@@ -89,6 +89,8 @@ Feature: Requests a person approves first
     Examples:
       | what                                       | refused       |
       | of the issuer "https://elsewhere.example"  | wrong-issuer  |
+      | from another client                        | wrong-client  |
+      | from no client                             | wrong-client  |
       | that has expired                           | expired       |
       | not yet valid                              | not-yet-valid |
       | with no subject                            | no-subject    |

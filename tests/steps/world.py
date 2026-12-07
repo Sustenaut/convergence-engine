@@ -143,7 +143,7 @@ class World:
     def person_token(self, groups: list[str], **changed) -> str:
         """A team-realm access token for this site, as a person's CLI gets one."""
         claims = {"iss": TEAM_ISSUER, "aud": SITE, "exp": int(self.now) + 300, "iat": int(self.now) - 10,
-                  "sub": "sub-of-someone", "email": "someone@example.org", "email_verified": True,
+                  "azp": "convergence-cli", "sub": "sub-of-someone", "email": "someone@example.org", "email_verified": True,
                   "access": groups, **changed}
         return self.team_keys.mint({k: v for k, v in claims.items() if v is not None})
 

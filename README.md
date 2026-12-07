@@ -146,7 +146,8 @@ Who may ask (`callers.py`), with `Authorization: Bearer`:
 - a **person**: the Fulfil button is their request and their approval in one.
 
 A person may also read, never ask, with a **team-realm access token** for this site
-(issuer `https://auth.sustenaut.eu/realms/team`, audience the site, checked against the realm's
+(issuer `https://auth.sustenaut.eu/realms/team`, audience the site, from the client `convergence-cli`
+(its `azp`), checked against the realm's
 JWKS through the integrations library's `auth.sign-in keys`): `GET /requests/ID` of a gate whose
 group the token's `access` claim names, for a person with a verified email. Any other request with
 such a token is refused (`people-read-gates`), and so is a gate of a group it does not name, or of

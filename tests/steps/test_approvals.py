@@ -1013,6 +1013,8 @@ def person_token_verified(ctx, world: World, what: str | None) -> None:
     team = TeamRealm(team_jwks_from(world.keys_caller), SITE, clock=lambda: world.now)
     changed = {None: {}, " of the issuer \"https://elsewhere.example\"": {"iss": "https://elsewhere.example"},
                " that has expired": {"exp": int(world.now) - 3600},
+               " from another client": {"azp": "storage-cli"},
+               " from no client": {"azp": None},
                " not yet valid": {"nbf": int(world.now) + 3600},
                " with no subject": {"sub": ""},
                " whose access is not a list": {"access": "docs-reviewers"}}[what]

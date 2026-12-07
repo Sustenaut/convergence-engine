@@ -190,6 +190,9 @@ class GitHubOIDC:
 # (a CLI's, for this site's audience) reads a gate of a group its access claim names.
 TEAM_ISSUER = "https://auth.sustenaut.eu/realms/team"
 TEAM_PLUGIN = "auth.sign-in"
+# The realm's public client whose tokens are for this site (auth's realm/team.json): a token the
+# realm gave any other client, whatever its audience says, reads nothing here.
+TEAM_CLIENT = "convergence-cli"
 
 
 def team_jwks_from(caller: Any, issuer: str = TEAM_ISSUER) -> Callable[[], dict]:
@@ -209,9 +212,9 @@ class TeamRealm(GitHubOIDC):
     subject id, and the roles of its `access` claim, the groups whose gates they may read."""
 
     def __init__(self, fetch: Callable[[], dict], audience: str, issuer: str = TEAM_ISSUER,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, client: str = TEAM_CLIENT):
         super().__init__(fetch, audience, (), clock)
-        self.issuer = issuer
+        self.issuer, self.client = issuer, client
 
     def _claims(self, claims: dict) -> Requester:
         now = self.clock()
@@ -220,6 +223,8 @@ class TeamRealm(GitHubOIDC):
         audience = claims.get("aud")
         if self.audience not in (audience if isinstance(audience, list) else [audience]):
             raise Refused(401, "wrong-audience")
+        if claims.get("azp") != self.client:
+            raise Refused(401, "wrong-client")
         if not isinstance(claims.get("exp"), (int, float)) or claims["exp"] + LEEWAY < now:
             raise Refused(401, "expired")
         if isinstance(claims.get("nbf"), (int, float)) and claims["nbf"] - LEEWAY > now:
