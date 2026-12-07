@@ -60,16 +60,17 @@
     "deploy": "deploy.yml"
   },
   "deploy": {
+    "version": 2,
     "providers": [
       {
         "distribution": "pubdeploy",
-        "wheel": "https://github.com/Sustenaut/pubdeploy/releases/download/v0.13.0/pubdeploy-0.13.0-py3-none-any.whl",
-        "sha256": "ccc392905032f2ed68d7771a9a26001c4db344f4bc6704f4b5362233f989509a"
+        "wheel": "https://github.com/Sustenaut/pubdeploy/releases/download/v0.14.0/pubdeploy-0.14.0-py3-none-any.whl",
+        "sha256": "ab2d4fdab1057ccfbc82c63cb0ba647f13b95731cbc55cd174871998c117ccb5"
       },
       {
         "distribution": "pubsec",
-        "wheel": "https://github.com/Sustenaut/pubsec/releases/download/v0.6.0/pubsec-0.6.0-py3-none-any.whl",
-        "sha256": "4fbc536063c635c7cf86543ee15da625bf9f6da3114502674d4983964ff245e6"
+        "wheel": "https://github.com/Sustenaut/pubsec/releases/download/v0.6.1/pubsec-0.6.1-py3-none-any.whl",
+        "sha256": "e4864da64905775bc426483c6a8c723df0a315a8c3283ab4f2e6190fa6b93c96"
       }
     ],
     "namespace": "convergence",
@@ -113,7 +114,10 @@
       {
         "type": "auth.sign-in-client",
         "realm": "team",
-        "role": "convergence",
+        "roles": [
+          {"name": "convergence", "description": "Use the convergence engine: runs, approvals, live run pages", "set": "convergence"},
+          {"name": "docs-reviewers", "description": "Sign off docs on the engine's approvals page", "set": "docs-reviewers"}
+        ],
         "auth": "https://auth.sustenaut.eu/realms/team",
         "domain": "sustenaut.eu",
         "host": "convergence.sustenaut.eu",
