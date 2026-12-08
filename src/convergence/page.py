@@ -456,9 +456,10 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if ask is None or not ask.visible_to(groups_of(request)):
             raise HTTPException(404, "no such request")
         run = f' (<a href="{escape(ask.run_url)}">the run</a>)' if ask.run_url else ""
+        live = f'<p>Its needs walk on <a href="/runs/{escape(ask.id)}">the run page</a>.</p>' if ask.mode == "live" else ""
         sha = f" at <code>{escape(ask.requester.sha[:12])}</code>" if ask.requester.sha else ""
         body = (f"<p>{escape(ask.kind)} of {_source(ask)}, asked by {_requester(ask)}{sha}{run}. "
-                f"State: {_request_state(ask.state)}.</p>")
+                f"State: {_request_state(ask.state)}.</p>{live}")
         if ask.plan_sha256:
             body += f"<p>Plan sha256 <code>{escape(ask.plan_sha256)}</code></p>"
         body += _plan_table(ask)
