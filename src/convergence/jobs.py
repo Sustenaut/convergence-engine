@@ -216,10 +216,6 @@ class JobExecutor:
                 return
 
 
-def factory(kube: Kube, **kwargs: Any) -> Callable[[Runs], JobExecutor]:
-    return lambda runs: JobExecutor(runs, kube, **kwargs)
-
-
 class Chooser:
     """The engine's executor (inline or job), except for a unit whose block asks for a Job (an
     off-cluster block's executor.namespace): that unit's runs are always the Job executor's, so
