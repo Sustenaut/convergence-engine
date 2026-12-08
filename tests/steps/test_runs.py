@@ -1237,7 +1237,8 @@ def job_golden(live: Live) -> None:
     assert job["metadata"]["name"] == job_name(live.run.id)
 
 
-@then(parsers.parse('it made the Secret "run-<id>" in "{namespace}", owned by the Job, holding only the run\'s token'))
+@then(parsers.parse('it made the Secret "run-<id>" in "{namespace}", owned by the Job, holding the run\'s token '
+                    'and the GitHub token minted for the run'))
 def token_secret(live: Live, namespace: str) -> None:
     _made(live)
     secret, = live.kube.of("Secret")
@@ -1245,14 +1246,28 @@ def token_secret(live: Live, namespace: str) -> None:
     assert secret["metadata"]["name"] == name and secret["metadata"]["namespace"] == namespace
     assert secret["metadata"]["ownerReferences"] == [{"apiVersion": "batch/v1", "kind": "Job", "name": name,
                                                       "uid": "uid-1"}]
-    assert secret["data"] == {"token": base64.b64encode(live.run.token.encode()).decode()}
+    assert {k: base64.b64decode(v).decode() for k, v in secret["data"].items()} == {
+        "token": live.run.token, "github_token": "ghs_write"}
 
 
-@then("neither names a credential of the engine's")
-def no_engine_credential(live: Live) -> None:
-    made = json.dumps(live.kube.made)
+@then("the Job reads that GitHub token from its Secret as GITHUB_TOKEN and GH_TOKEN, naming no credential itself")
+def job_reads_github_token(live: Live) -> None:
+    job = _made(live)
+    env = {e["name"]: e for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    for var in ("GITHUB_TOKEN", "GH_TOKEN"):
+        assert env[var]["valueFrom"]["secretKeyRef"] == {"name": job_name(live.run.id), "key": "github_token",
+                                                          "optional": True}
+    made = json.dumps(job)
     for credential in ("ghs_read", "ghs_write", "bws-write", "storage-token"):
         assert credential not in made, credential
+
+
+@then("the Secret holds no credential of the engine's own")
+def no_engine_credential(live: Live) -> None:
+    secret, = live.kube.of("Secret")
+    held = " ".join(base64.b64decode(v).decode() for v in secret["data"].values())
+    for credential in ("ghs_read", "bws-write", "storage-token"):
+        assert credential not in held, credential
 
 
 @then(parsers.parse('the run records the commit "{commit}" and the image "{image}"'))

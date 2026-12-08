@@ -58,6 +58,26 @@
                     "name": "run-<id>"
                   }
                 }
+              },
+              {
+                "name": "GITHUB_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "github_token",
+                    "name": "run-<id>",
+                    "optional": true
+                  }
+                }
+              },
+              {
+                "name": "GH_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "github_token",
+                    "name": "run-<id>",
+                    "optional": true
+                  }
+                }
               }
             ],
             "envFrom": [
