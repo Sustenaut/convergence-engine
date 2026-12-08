@@ -109,6 +109,7 @@ Feature: Live runs walked by a Job in the service's namespace
     When the person presses Fulfil for the unit
     Then the engine made the Job "run-<id>" in "auth", though it walks inline
     And nothing was walked by the engine itself
+    And the request's page links its run page
 
   Scenario: A Fulfil press of a unit whose deploy block can't be read starts nothing
     Given the inline engine, a deploy block that is not JSON, and the live needs "auth.access:team" missing

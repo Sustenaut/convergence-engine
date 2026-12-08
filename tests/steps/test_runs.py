@@ -295,6 +295,13 @@ def presses(live: Live) -> None:
         live.run = live.runs.runs[live.pressed.id]
 
 
+@then("the request's page links its run page")
+def links_run_page(live: Live) -> None:
+    answer = live.world.client.get(f"/approvals/{live.pressed.id}", headers=person())
+    assert answer.status_code == 200, answer.text
+    assert f'<a href="/runs/{live.pressed.id}">the run page</a>' in answer.text, answer.text
+
+
 @then(parsers.parse('the press is refused, saying "{text}"'))
 def press_refused(live: Live, text: str) -> None:
     assert isinstance(live.pressed, str) and text in live.pressed, live.pressed
