@@ -24,6 +24,13 @@ Feature: A page per service
     And the answer includes "./with-secrets ./pubdeploy walk --fulfil --unit notifier"
     And the answer includes "Walked 2026-11-10T06:00:00Z from plane by schedule"
     And the answer links to 2 walks
+    And the answer does not include "check_seconds"
+
+  Scenario: A need that set check_seconds says its check may take that long
+    Given the need "k8s.namespace:notifier" of Sustenaut/notifier set check_seconds 30
+    When I GET "/services/Sustenaut/notifier"
+    Then the answer is 200
+    And the answer includes "its check may take 30 s: check_seconds in the deploy block"
 
   Scenario: A journaled walk opens from storage
     When I GET "/services/Sustenaut/notifier/walks/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

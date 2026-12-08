@@ -172,9 +172,13 @@ def _todo(need: dict[str, Any], unit: str) -> str:
 
 
 def _found(need: dict[str, Any]) -> str:
-    """What the walk found: its summary, then each detail it named (names, never a value)."""
+    """What the walk found: its summary, then each detail it named (names, never a value), then,
+    where the need set check_seconds, that its check may take that long, so a slow check is expected."""
     details = [escape(str(d)) for d in need.get("details") or [] if str(d).strip()]
-    return escape(need.get("summary") or "") + "".join(f"<br><span class=why>{d}</span>" for d in details[:10])
+    allowed = need.get("check_seconds")
+    if isinstance(allowed, int | float) and not isinstance(allowed, bool):
+        details.append(f"its check may take {allowed:g} s: check_seconds in the deploy block")
+    return escape(need.get("summary") or "") + "".join(f"<br><span class=why>{d}</span>" for d in details[:11])
 
 
 def _needs(document: dict[str, Any]) -> str:

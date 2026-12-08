@@ -67,6 +67,12 @@ def walked(world: World, slug: str, found: str) -> None:
     world.engine.status.services[slug] = Service(slug, walk, "", walk.started_at)
 
 
+@given(parsers.parse('the need "{need}" of {slug} set check_seconds {seconds:g}'))
+def check_seconds(world: World, need: str, slug: str, seconds: float) -> None:
+    document = world.engine.status.services[slug].last.documents[0]
+    next(n for n in document["needs"] if n["id"] == need)["check_seconds"] = seconds
+
+
 @given(parsers.parse('storage\'s log for the head "{head}" holds {count:d} walks'))
 def log_holds(world: World, head: str, count: int) -> None:
     world.storage.logs[head] = [{"hash": c * 64, "time": f"2026-11-10T0{k}:00:00Z", "principal": "k8s:convergence/app"}
