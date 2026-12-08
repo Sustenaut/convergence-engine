@@ -34,6 +34,23 @@ Feature: A person's Fulfil
     And the plan walk was read-only and the Fulfil walk had the write tokens as the person
     And the service page shows the need ready
 
+  Scenario: A fulfil whose walk only checked ends failed, saying nothing was changed
+    Given the engine has walked Sustenaut/notifier
+    When the person presses Fulfil for the unit "notifier" and the walk only checks
+    Then the request ends "failed", saying "the walk did not fulfil"
+
+  Scenario: A plan walk that cannot start says why
+    Given the engine has walked Sustenaut/notifier
+    And its plan walk cannot start
+    When the person presses Fulfil for the unit "notifier"
+    Then the request ends "failed", saying "the plan walk could not start"
+    And the service can be walked again
+
+  Scenario: A unit fulfilled as a Job is refused by an engine without live runs
+    Given the engine has walked Sustenaut/notifier, whose deploy block runs its fulfils as a Job in "auth"
+    When the person presses Fulfil for the unit "notifier"
+    Then the press is refused, saying "this engine runs no live runs"
+
   Scenario: A fulfil that prints no journal says why
     Given the engine has walked Sustenaut/notifier
     When the person presses Fulfil for the unit "notifier" and the walk prints no journal
@@ -43,7 +60,7 @@ Feature: A person's Fulfil
     Given the engine has walked Sustenaut/notifier
     And the clone of Sustenaut/notifier fails
     When the person presses Fulfil for the unit "notifier"
-    Then the request ends "failed", saying "the plan walk could not start"
+    Then the press is refused, saying "its deploy block could not be read"
     And the service can be walked again
 
   Scenario: A fulfil waits for a walk of that service, and ends if it keeps running

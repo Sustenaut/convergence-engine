@@ -404,10 +404,20 @@ class Approvals:
         new = Ask(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", "fulfil",
                   Requester("person", actor, actor=actor), repository, unit, now, now + self.seconds,
                   approve_on_plan=actor)
+        try:  # a unit whose block names its executor's namespace is fulfilled by its Job: a live run
+            job = self.engine.wants_job(repository, unit)
+        except ValueError as e:
+            return str(e)
+        if job:
+            if self.runs is None:
+                return "this unit is fulfilled as a Job, and this engine runs no live runs"
+            new.mode, new.modes = "live", {}
         try:
             taken = self._take(new, "planning")
         except Refused:
             return "the journal refused it: nothing was started"
+        if taken.mode == "live":
+            self.runs.create(taken)
         self._thread(self._plan, taken)
         return taken
 
@@ -510,7 +520,10 @@ class Approvals:
                 return
             found = [d for d in result.documents if d["service"]["unit"] == ask.unit]
             needs = needs_of(found[0]) if found else []
-            if result.ok:
+            if result.ok and found and (found[0].get("walk") or {}).get("mode") != "fulfil":
+                self._end(ask, "failed", "engine", said=result.said, needs=needs,
+                          error="the walk did not fulfil: it only checked, and nothing was changed")
+            elif result.ok:
                 self._end(ask, "done", "engine", said=result.said, needs=needs, documents=result.documents)
             else:
                 self._end(ask, "failed", "engine", said=result.said, needs=needs, error=result.error)

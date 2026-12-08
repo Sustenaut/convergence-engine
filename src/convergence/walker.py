@@ -65,10 +65,17 @@ class Credentials:
 CONFIG = "pubrules.json"
 
 
+def unit_args(unit: str | None) -> list[str]:
+    """`--unit U`, or nothing for an off-cluster block's one unit, whose name is "" (its journal's),
+    or for every unit (None)."""
+    return ["--unit", unit] if unit else []
+
+
 def argv(zones: str | None, journal: str, through_pubsec: bool, fulfil_unit: str | None = None,
          unit: str | None = None) -> list[str]:
-    command = (["./pubdeploy", "walk", "--fulfil", "--yes", "--unit", fulfil_unit] if fulfil_unit
-               else ["./pubdeploy", "check", *(["--unit", unit] if unit else [])]) + ["--json", "--journal", journal]
+    # A fulfil of an off-cluster unit ("") is a fulfil still: only None walks read-only.
+    command = (["./pubdeploy", "walk", "--fulfil", "--yes", *unit_args(fulfil_unit)] if fulfil_unit is not None
+               else ["./pubdeploy", "check", *unit_args(unit)]) + ["--json", "--journal", journal]
     if zones:
         command += ["--zones", f"../{zones}/{CONFIG}"]
     return ["./pubsec", "run", "--", *command] if through_pubsec else command
@@ -112,10 +119,10 @@ def walk(repository: str, clone: Path, zones: str | None, journal: str, credenti
     through_pubsec = bool(credentials.bitwarden_token) and (clone / "pubsec").is_file()
     started = clock()
     ran: Ran = runner(argv(zones, journal, through_pubsec, fulfil_unit, unit), clone,
-                      environment(base, credentials, by, cache, None if fulfil_unit else extra), timeout)
+                      environment(base, credentials, by, cache, None if fulfil_unit is not None else extra), timeout)
     result.seconds = round(clock() - started, 3)
     # A fulfil's plan and what it did, as pubdeploy prints them (names and states, no value).
-    result.said = [line for line in ran.stderr.splitlines() if line.strip()][-60 if fulfil_unit else -12:]
+    result.said = [line for line in ran.stderr.splitlines() if line.strip()][-60 if fulfil_unit is not None else -12:]
     try:
         result.documents = documents(ran.stdout)
     except ValueError:

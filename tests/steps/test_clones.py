@@ -108,3 +108,16 @@ def its_place(ctx) -> None:
 @when(parsers.parse('the head of "{repository}" unit "{unit}" is named'))
 def head_named(ctx, repository: str, unit: str) -> None:
     ctx.attempt(lambda: head(repository, unit))
+
+
+@when(parsers.re(r"the walk's command is made for (?P<walk>.+)"), target_fixture="command")
+def command_for(walk: str) -> list[str]:
+    from convergence.walker import argv  # noqa: PLC0415
+    kind, _, of = walk.partition(" of ")
+    unit = None if of == "every unit" else "" if of == "the off-cluster unit" else of.removeprefix("the unit ")
+    return argv(None, "J", False, fulfil_unit=unit) if kind == "a fulfil" else argv(None, "J", False, unit=unit)
+
+
+@then(parsers.parse('the command is "{text}"'))
+def command_is(command: list[str], text: str) -> None:
+    assert " ".join(command) == text, command
