@@ -222,7 +222,8 @@ executor posted its exit ends the run ("executor lost: its Job ..."), as does a 
 server cannot be asked about three times running. It looks at the Job's pod too, and the
 run shows each change ("its pod is Pending (ContainerCreating)"). A pod that will not start
 by itself ends the run at once with why, not at the Job's deadline: a container waiting on
-ImagePullBackOff, InvalidImageName or CreateContainerConfigError, a pod no node takes for
+ImagePullBackOff or InvalidImageName, one still on CreateContainerConfigError after 30 s
+(its token's Secret is made just after the Job), a pod no node takes for
 5 minutes, or no pod for a minute while the Job's controller says it cannot make one (a
 namespace without the `pubdeploy-executor` ServiceAccount). Stop and each cancel reach the Job through
 the run, which its executor reads every 5 s. The engine never reads the Job's logs.

@@ -119,7 +119,7 @@ class Live:
         if kube is not None:  # the engine's executor is the Job executor
             return Runs(w.approvals, Ledger(storage, head=HEAD, name="run.json"),
                         chooser(None, kube, engine_url=SITE, deadline_seconds=1200, watch=0.01, lock_seconds=0.3,
-                                unscheduled=0.2, unmade=0.2),
+                                unscheduled=0.2, unmade=0.2, config_wait=0.2),
                         image="ghcr.io/sustenaut/convergence-executor:1", poll_ms=2000, log=w.lines.append,
                         clock=lambda: w.now)
         # Inline, as production runs: a unit whose block asks for a Job still gets one, in spare_kube.

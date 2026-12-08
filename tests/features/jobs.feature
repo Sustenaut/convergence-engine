@@ -77,8 +77,19 @@ Feature: Live runs walked by a Job in the service's namespace
       | stuck | why |
       | its pod waits, as "ImagePullBackOff"                                        | its pod cannot start: ImagePullBackOff (the pod says ImagePullBackOff)    |
       | its pod waits, as "CreateContainerConfigError"                              | its pod cannot start: CreateContainerConfigError                          |
+      | its pod waits, as "InvalidImageName"                                        | its pod cannot start: InvalidImageName                                    |
       | no node takes its pod                                                       | its pod was not scheduled in 0 s (0/1 nodes are available)                |
       | the Job's controller cannot make its pod, saying "serviceaccount pubdeploy-executor not found" | its Job could not make its pod (serviceaccount pubdeploy-executor not found) |
+
+  Scenario: A pod that waits on its config only for a moment walks on
+    Given the Job executor, and the live needs "k8s.secret:a" missing
+    When a GitHub run asks for a live check
+    And its pod waits, as "CreateContainerConfigError"
+    And its pod runs
+    And the run's executor posts the event "k8s.secret:a" from "waiting" to "checking"
+    And the run's executor posts the event "k8s.secret:a" from "checking" to "ready"
+    And the run's executor posts its exit 0
+    Then the run ends "done" with "k8s.secret:a" ready
 
   Scenario: The run shows where its Job's pod is
     Given the Job executor, and the live needs "k8s.secret:a" missing

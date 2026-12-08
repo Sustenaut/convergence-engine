@@ -36,8 +36,12 @@ GRACE = 120  # what the Job may run past the engine's fulfil time
 TTL = 86400  # how long a finished Job, and its token's Secret, are kept
 WATCH = 10.0  # how often the Job is looked at
 LABEL = "convergence.sustenaut.eu/run"
-# A pod whose container waits for one of these will not start by itself: the run fails at once.
-NEVER_STARTS = ("ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError")
+# A pod whose container waits for one of these will not start by itself: the run fails at once
+# (both come after the kubelet's own retries).
+NEVER_STARTS = ("ImagePullBackOff", "InvalidImageName")
+# One that waits on its config may only have started before the run's token Secret, made just
+# after the Job, landed: it fails once it still waits after CONFIG_WAIT seconds.
+CONFIG_WAIT = 30.0
 UNSCHEDULED = 300.0  # how long a pod may wait for a node before the run fails
 UNMADE = 60.0  # how long a Job may go without a pod, its controller refusing to make one, before the run fails
 
@@ -126,15 +130,16 @@ def pod_line(pods: list[dict[str, Any]]) -> str:
 
 
 def stuck(pods: list[dict[str, Any]], events: list[dict[str, Any]], waited: float,
-          unscheduled: float = UNSCHEDULED, unmade: float = UNMADE) -> str:
-    """Why the Job's pod will not start by itself, or "" while it may: an image it cannot pull or
-    a config it cannot read, a pod no node takes for `unscheduled` seconds, or no pod at all for
+          unscheduled: float = UNSCHEDULED, unmade: float = UNMADE, config_wait: float = CONFIG_WAIT) -> str:
+    """Why the Job's pod will not start by itself, or "" while it may: an image it cannot pull, a
+    config it still cannot read after `config_wait` seconds, a pod no node takes for `unscheduled` seconds, or no pod at all for
     `unmade` seconds while the Job's controller says it cannot make one (a missing ServiceAccount)."""
     for pod in pods:
         status = pod.get("status") or {}
         for container in status.get("containerStatuses") or []:
             waiting = (container.get("state") or {}).get("waiting") or {}
-            if waiting.get("reason") in NEVER_STARTS:
+            reason = waiting.get("reason")
+            if reason in NEVER_STARTS or (reason == "CreateContainerConfigError" and waited >= config_wait):
                 return f"its pod cannot start: {waiting['reason']} ({str(waiting.get('message') or '')[:300]})"
         for condition in status.get("conditions") or []:
             if (condition.get("type") == "PodScheduled" and condition.get("status") == "False"
@@ -198,9 +203,9 @@ class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceA
 class JobExecutor:
     def __init__(self, runs: Runs, kube: Kube, *, engine_url: str, deadline_seconds: int,
                  watch: float = WATCH, lock_seconds: float | None = None, misses: int = 3,
-                 unscheduled: float = UNSCHEDULED, unmade: float = UNMADE, clock: Callable[[], float] = time.monotonic):
+                 unscheduled: float = UNSCHEDULED, unmade: float = UNMADE, config_wait: float = CONFIG_WAIT, clock: Callable[[], float] = time.monotonic):
         self.runs, self.engine, self.kube = runs, runs.engine, kube
-        self.unscheduled, self.unmade, self.clock = unscheduled, unmade, clock
+        self.unscheduled, self.unmade, self.config_wait, self.clock = unscheduled, unmade, config_wait, clock
         self.engine_url, self.deadline_seconds, self.watch, self.misses = engine_url, deadline_seconds, watch, misses
         self.lock_seconds = lock_seconds if lock_seconds is not None else runs.approvals.lock_seconds
         self.threads: list[threading.Thread] = []
@@ -288,7 +293,7 @@ class JobExecutor:
             events = self.kube.events(namespace, job_name(run.id)) if not pods else []
         except Exception:  # noqa: BLE001 - only what the run page shows: the Job itself is still watched
             return said
-        why = stuck(pods, events, self.clock() - made, self.unscheduled, self.unmade)
+        why = stuck(pods, events, self.clock() - made, self.unscheduled, self.unmade, self.config_wait)
         if why:
             return f"lost: {why}"
         line = pod_line(pods)
