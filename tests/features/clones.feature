@@ -91,3 +91,15 @@ Feature: Clones and the walk's subprocess
       | repository                     | unit                                                                             | head                                                             |
       | Sustenaut/release-controlplane | release-schryer                                                                  | sustenaut.release-controlplane.release-schryer                   |
       | Some_Owner/Repo                | UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU | some_owner.repo.uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu |
+
+  Scenario Outline: A walk's command names its unit, and an off-cluster block's one unit ("") by none
+    When the walk's command is made for <walk>
+    Then the command is "<command>"
+
+    Examples:
+      | walk                             | command                                                    |
+      | a check of every unit            | ./pubdeploy check --json --journal J                       |
+      | a check of the unit notifier     | ./pubdeploy check --unit notifier --json --journal J       |
+      | a check of the off-cluster unit  | ./pubdeploy check --json --journal J                       |
+      | a fulfil of the unit notifier    | ./pubdeploy walk --fulfil --yes --unit notifier --json --journal J |
+      | a fulfil of the off-cluster unit | ./pubdeploy walk --fulfil --yes --json --journal J         |

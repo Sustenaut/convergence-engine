@@ -30,6 +30,21 @@ def journal(repository: str = "Sustenaut/notifier", unit: str = "notifier", stat
             "needs": needs, "summary": counts}
 
 
+NO_BLOCK = Ran(2, "", "pubdeploy: deploy: pubrules.json has no deploy block\n")
+
+
+def as_fulfil(ran: Ran) -> Ran:
+    """What a --fulfil walk prints: its journals' walk.mode is "fulfil"."""
+    try:
+        printed = json.loads(ran.stdout)
+    except ValueError:
+        return ran
+    for document in printed if isinstance(printed, list) else [printed]:
+        if isinstance(document, dict) and isinstance(document.get("walk"), dict):
+            document["walk"] = {**document["walk"], "mode": "fulfil"}
+    return Ran(ran.code, json.dumps(printed), ran.stderr)
+
+
 class Runner:
     """Records every command; git makes the clone's directory, and pubdeploy prints
     what `walks` holds for the repository whose clone it runs in."""
@@ -43,6 +58,8 @@ class Runner:
         self.states: dict[str, str] = {}  # state repository -> state.json
         self.configs: dict[str, str] = {}  # repository -> its pubrules.json, written into its clone
         self.commits: dict[str, str] = {}  # repository -> what `git rev-parse HEAD` prints in its clone
+        self.only_checks = False  # a --fulfil walk that checked and fulfilled nothing (its journal's mode check)
+        self.default_block = False  # a clone without a scenario's pubrules.json gets a cluster service's
 
     def __call__(self, argv: list[str], cwd: Path, env, timeout: float) -> Ran:
         self.calls.append((list(argv), cwd, dict(env)))
@@ -62,13 +79,17 @@ class Runner:
                 (dest / "pubsec").write_text("#!/bin/sh\n")
                 if slug in self.configs:
                     (dest / "pubrules.json").write_text(self.configs[slug])
+                elif self.default_block:
+                    (dest / "pubrules.json").write_text(
+                        json.dumps({"deploy": {"version": 2, "namespace": slug.split("/")[-1]}}))
             return Ran(0, "", "")
         slug = f"{cwd.parent.name}/{cwd.name}"
         if argv[:2] == ["./pubdeploy", "machine"]:
             return self.machines.get(slug, Ran(2, "", "pubdeploy: no such command: machine\n"))
-        if "--fulfil" in argv and slug in self.fulfils:
-            return self.fulfils[slug]
-        return self.walks.get(slug, Ran(2, "", "pubdeploy: deploy: pubrules.json has no deploy block\n"))
+        if "--fulfil" in argv:  # a fulfil walk's journal says so, as pubdeploy's does, unless it only checks
+            printed = self.fulfils.get(slug) or self.walks.get(slug, NO_BLOCK)
+            return printed if self.only_checks else as_fulfil(printed)
+        return self.walks.get(slug, NO_BLOCK)
 
     def walk_prints(self, repository: str, documents: Any, code: int = 0, stderr: str = "") -> None:
         self.walks[repository] = Ran(code, json.dumps(documents), stderr)

@@ -143,7 +143,11 @@ Who may ask (`callers.py`), with `Authorization: Bearer`:
   (`integrations:app`); gates only. Only a JWT whose issuer is the cluster's
   (`https://kubernetes.default.svc.cluster.local`) is sent to the TokenReview; any
   other token is refused without asking;
-- a **person**: the Fulfil button is their request and their approval in one.
+- a **person**: the Fulfil button is their request and their approval in one. A unit whose
+  off-cluster block names `executor.namespace` is fulfilled by its Job there: the press makes
+  a live run, approved by the press once its plan is walked. An off-cluster block's one unit is
+  named `""`, and its walks name no `--unit`. A fulfil whose walk only checked (its journal's
+  mode is not `fulfil`) ends failed: nothing was changed.
 
 A person may also read, never ask, with a **team-realm access token** for this site
 (issuer `https://auth.sustenaut.eu/realms/team`, audience the site, from the client `convergence-cli`

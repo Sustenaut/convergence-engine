@@ -263,7 +263,7 @@ class Engine:
         XState v5 JSON, or why there is none. Read-only, with a round's credentials."""
         credentials = self.credentials()
         clone = self.clones.refresh(repository, credentials.github_token)
-        argv = ["./pubdeploy", "machine", "--unit", unit, "--mode", mode]
+        argv = ["./pubdeploy", "machine", *walker.unit_args(unit), "--mode", mode]
         if modes:
             argv += ["--modes", ",".join(f"{k}={v}" for k, v in sorted(modes.items()))]
         ran = self.clones.runner(argv, clone, walker.environment(self.base_env, credentials, by,
@@ -340,7 +340,7 @@ class Engine:
                 credentials, github_token=self.fulfil_token(),
                 write_token_file=str(write) if write and write.is_file() else "")
         clone = self.clones.refresh(repository, credentials.github_token)
-        command = ["./pubdeploy", "walk", "--unit", unit, "--need", need, "--budget-seconds", f"{budget:g}",
+        command = ["./pubdeploy", "walk", *walker.unit_args(unit), "--need", need, "--budget-seconds", f"{budget:g}",
                    *(["--fulfil", "--yes"] if fulfil else []), "--json", "--journal", self.settings.storage_url]
         zones = self._zones_of(repository)
         if zones:

@@ -104,6 +104,18 @@ Feature: Live runs walked by a Job in the service's namespace
     Then the engine made the Job "run-<id>" in "auth", though it walks inline
     And nothing was walked by the engine itself
 
+  Scenario: A person's Fulfil of such a unit is a live run their press approves, and it runs as the Job
+    Given the inline engine, an off-cluster block whose executor namespace is "auth", and the live needs "auth.access:team" missing
+    When the person presses Fulfil for the unit
+    Then the engine made the Job "run-<id>" in "auth", though it walks inline
+    And nothing was walked by the engine itself
+
+  Scenario: A Fulfil press of a unit whose deploy block can't be read starts nothing
+    Given the inline engine, a deploy block that is not JSON, and the live needs "auth.access:team" missing
+    When the person presses Fulfil for the unit
+    Then the press is refused, saying "its deploy block could not be read"
+    And no Job was made
+
   Scenario: A unit whose deploy block can't be read when the run starts is refused, not walked by the engine
     Given the inline engine, a deploy block that is not JSON, and the live needs "auth.access:team" missing
     When a GitHub run asks for a live fulfil

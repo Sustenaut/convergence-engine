@@ -396,6 +396,9 @@ class Runs:
             self._finish(run, "failed", f"the journal refused its plan ({e})")
             return
         self._state(run, "awaiting", "engine")
+        if ask.approve_on_plan:  # a person's Fulfil press: approved by them now its plan is walked
+            refused = self.approvals.decide(ask.id, ask.approve_on_plan, True)
+            ask.approve_on_plan = "" if refused else ask.approve_on_plan  # refused: it awaits a decision
 
     def decided(self, ask: Ask, approve: bool, state: str = "") -> None:
         """Its request approved (the modes freeze, and it walks), declined or expired."""

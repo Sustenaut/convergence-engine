@@ -135,6 +135,23 @@ def walked_with_google(tmp_path: Path) -> World:
     return w
 
 
+@given("its plan walk cannot start")
+def plan_walk_raises(world: World, monkeypatch) -> None:
+    def broken(*_args, **_kwargs):
+        raise OSError("no such file")
+    monkeypatch.setattr(world.engine, "check_unit", broken)
+
+
+@given(parsers.parse('the engine has walked Sustenaut/notifier, whose deploy block runs its fulfils as a Job in "{namespace}"'),
+       target_fixture="world")
+def walked_job_unit(tmp_path: Path, namespace: str) -> World:
+    w = World(tmp_path)
+    w.runner.configs[REPOSITORY] = json.dumps({"deploy": {"version": 2, "executor": {"namespace": namespace},
+                                                          "needs": []}})
+    w.engine.round()
+    return w
+
+
 @given("the clone of Sustenaut/notifier fails")
 def clone_fails(world: World) -> None:
     world.runner.failing[REPOSITORY] = "gone"
@@ -158,6 +175,14 @@ def _makes_ready(world: World) -> None:
 @when(parsers.re(r'the person presses Fulfil for the unit "(?P<unit>[^"]+)" and the walk makes it ready'))
 def press_ready(world: World, unit: str) -> None:
     _makes_ready(world)
+    world.ask = world.approvals.press(REPOSITORY, unit, WHO)
+    world.wait()
+
+
+@when(parsers.re(r'the person presses Fulfil for the unit "(?P<unit>[^"]+)" and the walk only checks'))
+def press_only_checks(world: World, unit: str) -> None:
+    _makes_ready(world)
+    world.runner.only_checks = True
     world.ask = world.approvals.press(REPOSITORY, unit, WHO)
     world.wait()
 

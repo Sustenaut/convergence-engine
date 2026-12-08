@@ -287,6 +287,19 @@ def approves(live: Live) -> None:
     assert answer.status_code == 200, answer.text
 
 
+@when("the person presses Fulfil for the unit")
+def presses(live: Live) -> None:
+    live.pressed = live.world.approvals.press(REPOSITORY, "notifier", WHO)
+    live.world.approvals.wait()
+    if not isinstance(live.pressed, str):
+        live.run = live.runs.runs[live.pressed.id]
+
+
+@then(parsers.parse('the press is refused, saying "{text}"'))
+def press_refused(live: Live, text: str) -> None:
+    assert isinstance(live.pressed, str) and text in live.pressed, live.pressed
+
+
 @when("the person stops the run")
 def stops(live: Live) -> None:
     answer = live.world.client.post(f"/runs/{live.run.id}/stop", headers=person())

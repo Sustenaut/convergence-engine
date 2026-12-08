@@ -105,6 +105,7 @@ class World:
         (tmp / "write-token").write_text("bws-write")
         self.now = time.time()
         self.runner, self.lines, self.storage = Runner(), [], Storage()
+        self.runner.default_block = True  # where a press's Fulfil runs is read from it
         self.runner.states["Sustenaut/release-state"] = json.dumps(
             {"owner": "Sustenaut", "repos": {"notifier": {"deploy": True}}})
         self.runner.walk_prints(REPOSITORY, journal(states=needs or {"k8s.secret:s": "missing"}), code=1)
