@@ -433,6 +433,12 @@ Feature: Requests a person approves first
     And the journal's last event gives the reason and the needs "k8s.secrets-declared:notifier", "github.gate:notifier"
     And the run's poll says "failed", giving the reason "nothing the engine can fulfil; needs a person"
 
+  Scenario: A need whose check may take longer says so beside it, as its deploy block set it
+    Given the engine has walked Sustenaut/notifier and found "k8s.manifests:k8s/admin/accounts.yaml" ready graded auto allowing its check 30 seconds, "k8s.namespace:notifier" ready graded auto
+    When the person opens "/services/Sustenaut/notifier"
+    Then the service page shows "its check may take 30 s (check_seconds in the deploy block)" beside the need
+    And the service page shows no check time beside "k8s.namespace:notifier"
+
   Scenario: A plan with only what the engine cannot judge from where it walks ends done, noted
     Given the engine has walked Sustenaut/notifier and found "k8s.manifests:k8s/admin/network-policy.yaml" unknown graded auto, "github.gate:notifier" unknown graded auto
     When a GitHub run asks for a fulfil of the unit "notifier"

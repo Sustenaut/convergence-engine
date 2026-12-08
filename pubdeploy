@@ -52,5 +52,5 @@ provider() {
 }
 provider https://github.com/Sustenaut/pubsec/releases/download/v0.6.1/pubsec-0.6.1-py3-none-any.whl e4864da64905775bc426483c6a8c723df0a315a8c3283ab4f2e6190fa6b93c96
 
-fetch https://github.com/Sustenaut/pubdeploy/releases/download/v0.16.3/pubdeploy-0.16.3-py3-none-any.whl c7ae15f1b0fd0f3a10ab303e40ca124d077282274de64c049933bdea36ae51b1 providers deploy.providers
+fetch https://github.com/Sustenaut/pubdeploy/releases/download/v0.16.4/pubdeploy-0.16.4-py3-none-any.whl 110373f3002c43d548e9d7645a8b3454cae7af35c1ac4055b3036d6c5733ca3f providers deploy.providers
 exec uvx --from "$fetched" ${with[@]+"${with[@]}"} pubdeploy "$@"
