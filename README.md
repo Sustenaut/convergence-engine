@@ -219,7 +219,12 @@ main the engine's clone was at, which the run records, and runs that commit's ow
 providers decide, as on a laptop. The engine holds the service's walk lock while the Job
 walks and looks at the Job every 10 s: one that failed or is gone, or completed, before its
 executor posted its exit ends the run ("executor lost: its Job ..."), as does a Job the API
-server cannot be asked about three times running. Stop and each cancel reach the Job through
+server cannot be asked about three times running. It looks at the Job's pod too, and the
+run shows each change ("its pod is Pending (ContainerCreating)"). A pod that will not start
+by itself ends the run at once with why, not at the Job's deadline: a container waiting on
+ImagePullBackOff, InvalidImageName or CreateContainerConfigError, a pod no node takes for
+5 minutes, or no pod for a minute while the Job's controller says it cannot make one (a
+namespace without the `pubdeploy-executor` ServiceAccount). Stop and each cancel reach the Job through
 the run, which its executor reads every 5 s. The engine never reads the Job's logs.
 
 **Fulfil** (step 4b) runs in the service's clone and makes each auto need that is

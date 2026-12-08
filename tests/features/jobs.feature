@@ -65,6 +65,43 @@ Feature: Live runs walked by a Job in the service's namespace
       | is gone                      | its Job is gone                             |
       | cannot be read, again and again | its Job could not be read (RuntimeError) |
 
+  Scenario Outline: A pod that will not start by itself ends the run with why, not at the Job's deadline
+    Given the Job executor, and the live needs "k8s.secret:a" missing
+    When a GitHub run asks for a live check
+    And <stuck>
+    Then the run ends "failed" with "k8s.secret:a" stopped
+    And the journal notes "executor lost: <why>"
+    And the service's walk lock is free again
+
+    Examples:
+      | stuck | why |
+      | its pod waits, as "ImagePullBackOff"                                        | its pod cannot start: ImagePullBackOff (the pod says ImagePullBackOff)    |
+      | its pod waits, as "CreateContainerConfigError"                              | its pod cannot start: CreateContainerConfigError                          |
+      | no node takes its pod                                                       | its pod was not scheduled in 0 s (0/1 nodes are available)                |
+      | the Job's controller cannot make its pod, saying "serviceaccount pubdeploy-executor not found" | its Job could not make its pod (serviceaccount pubdeploy-executor not found) |
+
+  Scenario: The run shows where its Job's pod is
+    Given the Job executor, and the live needs "k8s.secret:a" missing
+    When a GitHub run asks for a live check
+    Then the journal notes "its Job has no pod yet"
+    When its pod waits, as "ContainerCreating"
+    Then the journal notes "its pod is Pending (ContainerCreating)"
+    When its pod runs
+    Then the journal notes "its pod is Running"
+    When the run's executor posts the event "k8s.secret:a" from "waiting" to "checking"
+    And the run's executor posts the event "k8s.secret:a" from "checking" to "ready"
+    And the run's executor posts its exit 0
+    Then the run ends "done" with "k8s.secret:a" ready
+
+  Scenario: Pods the engine cannot read leave the run to its Job
+    Given the Job executor, and the live needs "k8s.secret:a" missing
+    When a GitHub run asks for a live check
+    And its pods cannot be read
+    And the run's executor posts the event "k8s.secret:a" from "waiting" to "checking"
+    And the run's executor posts the event "k8s.secret:a" from "checking" to "ready"
+    And the run's executor posts its exit 0
+    Then the run ends "done" with "k8s.secret:a" ready
+
   Scenario: A Job the API server could not be asked about once is asked again
     Given the Job executor, and the live needs "k8s.secret:a" missing
     When a GitHub run asks for a live check

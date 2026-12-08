@@ -25,6 +25,7 @@ import base64
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -35,6 +36,10 @@ GRACE = 120  # what the Job may run past the engine's fulfil time
 TTL = 86400  # how long a finished Job, and its token's Secret, are kept
 WATCH = 10.0  # how often the Job is looked at
 LABEL = "convergence.sustenaut.eu/run"
+# A pod whose container waits for one of these will not start by itself: the run fails at once.
+NEVER_STARTS = ("ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError")
+UNSCHEDULED = 300.0  # how long a pod may wait for a node before the run fails
+UNMADE = 60.0  # how long a Job may go without a pod, its controller refusing to make one, before the run fails
 
 # The Job's one command: the repository at the recorded commit, then its own ./pubdeploy
 # executor. A namespace's GITHUB_TOKEN (a private repository) reaches git as a header, never
@@ -108,12 +113,52 @@ def ended(job: dict[str, Any]) -> str:
     return ""
 
 
+def pod_line(pods: list[dict[str, Any]]) -> str:
+    """The Job's pod as the run page shows it: its phase, and why it waits, if it does."""
+    if not pods:
+        return "its Job has no pod yet"
+    status = pods[-1].get("status") or {}
+    why = [w.get("reason", "") for c in status.get("containerStatuses") or [] if (w := (c.get("state") or {}).get("waiting"))]
+    why += [c.get("reason", "") for c in status.get("conditions") or []
+            if c.get("type") == "PodScheduled" and c.get("status") == "False"]
+    reasons = ", ".join(r for r in why if r)
+    return f"its pod is {status.get('phase') or 'Pending'}" + (f" ({reasons})" if reasons else "")
+
+
+def stuck(pods: list[dict[str, Any]], events: list[dict[str, Any]], waited: float,
+          unscheduled: float = UNSCHEDULED, unmade: float = UNMADE) -> str:
+    """Why the Job's pod will not start by itself, or "" while it may: an image it cannot pull or
+    a config it cannot read, a pod no node takes for `unscheduled` seconds, or no pod at all for
+    `unmade` seconds while the Job's controller says it cannot make one (a missing ServiceAccount)."""
+    for pod in pods:
+        status = pod.get("status") or {}
+        for container in status.get("containerStatuses") or []:
+            waiting = (container.get("state") or {}).get("waiting") or {}
+            if waiting.get("reason") in NEVER_STARTS:
+                return f"its pod cannot start: {waiting['reason']} ({str(waiting.get('message') or '')[:300]})"
+        for condition in status.get("conditions") or []:
+            if (condition.get("type") == "PodScheduled" and condition.get("status") == "False"
+                    and condition.get("reason") == "Unschedulable" and waited >= unscheduled):
+                return f"its pod was not scheduled in {int(waited)} s ({str(condition.get('message') or '')[:300]})"
+    if not pods and waited >= unmade:
+        refused = [e for e in events if e.get("reason") == "FailedCreate"]
+        if refused:
+            return f"its Job could not make its pod ({str(refused[-1].get('message') or '')[:300]})"
+    return ""
+
+
 class Kube(Protocol):
     def create(self, manifest: dict[str, Any]) -> dict[str, Any]:
         """The object made, as the API server answers it."""
 
     def job(self, namespace: str, name: str) -> dict[str, Any] | None:
         """The Job, or None once it is gone."""
+
+    def pods(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        """The Job's pods."""
+
+    def events(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        """The events about the Job itself, oldest first."""
 
 
 class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceAccount; the suite's is a fake
@@ -136,11 +181,26 @@ class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceA
             raise RuntimeError(f"kubectl get job: {done.stderr.strip()[-300:]}")
         return json.loads(done.stdout) if done.stdout.strip() else None
 
+    def pods(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        done = self._kubectl(["get", "pods", "-n", namespace, "-l", f"job-name={job}", "-o", "json"])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl get pods: {done.stderr.strip()[-300:]}")
+        return json.loads(done.stdout).get("items") or []
+
+    def events(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        done = self._kubectl(["get", "events", "-n", namespace, "--sort-by=.lastTimestamp", "-o", "json",
+                              "--field-selector", f"involvedObject.kind=Job,involvedObject.name={job}"])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl get events: {done.stderr.strip()[-300:]}")
+        return json.loads(done.stdout).get("items") or []
+
 
 class JobExecutor:
     def __init__(self, runs: Runs, kube: Kube, *, engine_url: str, deadline_seconds: int,
-                 watch: float = WATCH, lock_seconds: float | None = None, misses: int = 3):
+                 watch: float = WATCH, lock_seconds: float | None = None, misses: int = 3,
+                 unscheduled: float = UNSCHEDULED, unmade: float = UNMADE, clock: Callable[[], float] = time.monotonic):
         self.runs, self.engine, self.kube = runs, runs.engine, kube
+        self.unscheduled, self.unmade, self.clock = unscheduled, unmade, clock
         self.engine_url, self.deadline_seconds, self.watch, self.misses = engine_url, deadline_seconds, watch, misses
         self.lock_seconds = lock_seconds if lock_seconds is not None else runs.approvals.lock_seconds
         self.threads: list[threading.Thread] = []
@@ -192,8 +252,10 @@ class JobExecutor:
 
     def _follow(self, run: Run, namespace: str) -> None:
         """Until the run ends: the Job looked at every `watch` seconds; failed or gone, the run's
-        executor is lost. A Job the API server cannot be asked about `misses` times in a row is lost too."""
-        missed = 0
+        executor is lost. A Job the API server cannot be asked about `misses` times in a row is lost too.
+        Its pod is looked at too: each change shows on the run, and a pod that will not start by
+        itself (stuck()) loses the run with why, not at the Job's deadline."""
+        missed, made, said = 0, self.clock(), ""
         while True:
             with self.runs.changed:
                 if run.ended:
@@ -214,6 +276,27 @@ class JobExecutor:
             if why:  # an exit posted just before the Job ended has ended the run: lost does nothing then
                 self.runs.lost(run, why)
                 return
+            said = self._pod(run, namespace, made, said)
+            if said.startswith("lost: "):
+                self.runs.lost(run, said.removeprefix("lost: "))
+                return
+
+    def _pod(self, run: Run, namespace: str, made: float, said: str) -> str:
+        """The Job's pod, said on the run when it changed; "lost: WHY" when it will not start."""
+        try:
+            pods = self.kube.pods(namespace, job_name(run.id))
+            events = self.kube.events(namespace, job_name(run.id)) if not pods else []
+        except Exception:  # noqa: BLE001 - only what the run page shows: the Job itself is still watched
+            return said
+        why = stuck(pods, events, self.clock() - made, self.unscheduled, self.unmade)
+        if why:
+            return f"lost: {why}"
+        line = pod_line(pods)
+        if line != said:
+            with self.runs.lock:
+                self.runs._note(run, {"need": "", "from": run.state, "to": run.state, "by": "engine",  # noqa: SLF001
+                                      "result": line})
+        return line
 
 
 class Chooser:

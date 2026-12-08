@@ -118,7 +118,8 @@ class Live:
         kube = getattr(self, "kube", None)
         if kube is not None:  # the engine's executor is the Job executor
             return Runs(w.approvals, Ledger(storage, head=HEAD, name="run.json"),
-                        chooser(None, kube, engine_url=SITE, deadline_seconds=1200, watch=0.01, lock_seconds=0.3),
+                        chooser(None, kube, engine_url=SITE, deadline_seconds=1200, watch=0.01, lock_seconds=0.3,
+                                unscheduled=0.2, unmade=0.2),
                         image="ghcr.io/sustenaut/convergence-executor:1", poll_ms=2000, log=w.lines.append,
                         clock=lambda: w.now)
         # Inline, as production runs: a unit whose block asks for a Job still gets one, in spare_kube.
@@ -1089,6 +1090,9 @@ class Kube:
         self.refuse = ""
         self.unreadable = 0
         self.changed = threading.Condition()
+        self.pod: dict | None = None  # the Job's one pod, as `kubectl get pods` shows it
+        self.said: list[dict] = []  # the events about the Job
+        self.pods_unreadable = False
 
     def create(self, manifest: dict) -> dict:
         if self.refuse:
@@ -1107,6 +1111,14 @@ class Kube:
             self.unreadable -= 1
             raise RuntimeError("the API server did not answer")
         return self.jobs.get((namespace, name))
+
+    def pods(self, namespace: str, job: str) -> list[dict]:
+        if self.pods_unreadable:
+            raise RuntimeError("pods is forbidden")
+        return [self.pod] if self.pod is not None and (namespace, job) in self.jobs else []
+
+    def events(self, namespace: str, job: str) -> list[dict]:
+        return list(self.said)
 
     def of(self, kind: str) -> list[dict]:
         return [m for m in self.made if m["kind"] == kind]
@@ -1174,6 +1186,38 @@ def job_ends(live: Live, ends: str) -> None:
     else:
         assert ends == "cannot be read, again and again", ends
         live.kube.unreadable = 99
+
+
+@when(parsers.parse('its pod waits, as "{reason}"'))
+def pod_waits(live: Live, reason: str) -> None:
+    _made(live)
+    live.kube.pod = {"status": {"phase": "Pending", "containerStatuses": [
+        {"state": {"waiting": {"reason": reason, "message": f"the pod says {reason}"}}}]}}
+
+
+@when("no node takes its pod")
+def pod_unscheduled(live: Live) -> None:
+    _made(live)
+    live.kube.pod = {"status": {"phase": "Pending", "conditions": [
+        {"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/1 nodes are available"}]}}
+
+
+@when(parsers.parse("the Job's controller cannot make its pod, saying \"{said}\""))
+def pod_unmade(live: Live, said: str) -> None:
+    _made(live)
+    live.kube.said = [{"reason": "SuccessfulCreate", "message": "earlier"}, {"reason": "FailedCreate", "message": said}]
+
+
+@when("its pod runs")
+def pod_runs(live: Live) -> None:
+    _made(live)
+    live.kube.pod = {"status": {"phase": "Running", "containerStatuses": [{"state": {"running": {}}}]}}
+
+
+@when("its pods cannot be read")
+def pods_unreadable(live: Live) -> None:
+    _made(live)
+    live.kube.pods_unreadable = True
 
 
 @then("the engine made the Job, as tests/golden/job.json has it for the run")
