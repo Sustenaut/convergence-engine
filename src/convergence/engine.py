@@ -301,11 +301,12 @@ class Engine:
 
     def wants_job(self, repository: str, unit: str) -> bool:
         """Whether the unit's fulfils run as a Job whatever the engine's executor: an off-cluster
-        block that names its executor's namespace (pubdeploy's executor.namespace)."""
+        block that names its executor's namespace (pubdeploy's executor.namespace). A ValueError
+        when the block can't be read: the run is refused, never moved to another executor."""
         try:
             block = self.block_of(repository)
-        except (OSError, ValueError, KeyError, TypeError, CloneFailed):
-            return False
+        except (OSError, ValueError, KeyError, TypeError, CloneFailed) as e:
+            raise ValueError(f"its deploy block could not be read ({type(e).__name__}), so where it runs is unknown") from None
         return "namespace" not in block and bool((block.get("executor") or {}).get("namespace"))
 
     def job_place(self, repository: str, unit: str) -> tuple[str, str]:

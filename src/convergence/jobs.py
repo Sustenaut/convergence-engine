@@ -225,12 +225,17 @@ class Chooser:
     off-cluster block's executor.namespace): that unit's runs are always the Job executor's, so
     the secrets its fulfils read stay in its namespace and never reach the engine's process."""
 
-    def __init__(self, default: Any, job: JobExecutor, wants_job: Callable[[str, str], bool]):
-        self.default, self.job, self.wants_job = default, job, wants_job
+    def __init__(self, runs: Runs, default: Any, job: JobExecutor, wants_job: Callable[[str, str], bool]):
+        self.runs, self.default, self.job, self.wants_job = runs, default, job, wants_job
         self.by: dict[str, Any] = {}  # run id -> the executor it was given
 
     def start(self, run: Run) -> None:
-        chosen = self.job if self.wants_job(run.repository, run.unit) else self.default
+        try:
+            wants = self.wants_job(run.repository, run.unit)
+        except ValueError as e:  # not known where it runs: refused, never moved to the engine's own process
+            self.runs.lost(run, f"not started: {e}")
+            return
+        chosen = self.job if wants else self.default
         self.by[run.id] = chosen
         chosen.start(run)
 
@@ -246,5 +251,5 @@ def chooser(default: Callable[[Runs], Any], kube: Kube, **kwargs: Any) -> Callab
     """A Chooser over the engine's executor and a Job executor."""
     def make(runs: Runs) -> Chooser:
         job = JobExecutor(runs, kube, **kwargs)
-        return Chooser(job if default is None else default(runs), job, runs.engine.wants_job)
+        return Chooser(runs, job if default is None else default(runs), job, runs.engine.wants_job)
     return make

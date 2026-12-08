@@ -1272,3 +1272,9 @@ def job_made_inline(live: Live, namespace: str) -> None:
 @then("no Job was made")
 def no_job(live: Live) -> None:
     assert getattr(live, "spare_kube", None) is None or live.spare_kube.made == [], live.spare_kube.made
+
+
+@given(parsers.parse('the inline engine, a deploy block that is not JSON, and the live needs {found}'))
+def unreadable_block(live: Live, found: str) -> None:
+    live.world.runner.configs[REPOSITORY] = "not json"
+    live_needs(live, found)

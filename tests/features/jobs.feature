@@ -103,3 +103,11 @@ Feature: Live runs walked by a Job in the service's namespace
     And the person approves the run
     Then the engine made the Job "run-<id>" in "auth", though it walks inline
     And nothing was walked by the engine itself
+
+  Scenario: A unit whose deploy block can't be read when the run starts is refused, not walked by the engine
+    Given the inline engine, a deploy block that is not JSON, and the live needs "auth.access:team" missing
+    When a GitHub run asks for a live fulfil
+    And the person approves the run
+    Then the run ends "failed" with "auth.access:team" stopped
+    And nothing was walked by the engine itself
+    And no Job was made
