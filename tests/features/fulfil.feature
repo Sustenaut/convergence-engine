@@ -6,7 +6,7 @@ Feature: A person's Fulfil
     Given GitHub's token mint
     When the rounds token is asked for twice, then again 46 minutes later
     Then the result's "tokens" is "["ghs_1", "ghs_1", "ghs_2"]"
-    And the result's "asked.0" is "{"permissions": {"contents": "read", "metadata": "read", "actions": "read", "secrets": "read", "actions_variables": "read", "environments": "read"}}"
+    And the result's "asked.0" is "{"permissions": {"contents": "read", "metadata": "read", "actions": "read", "secrets": "read", "actions_variables": "read", "environments": "read", "deployments": "read"}}"
 
   Scenario: A fulfils token has the installations permissions and is minted each time
     Given GitHub's token mint

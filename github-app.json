@@ -2,14 +2,15 @@
   "name": "Sustenaut convergence",
   "url": "https://convergence.sustenaut.eu",
   "public": false,
-  "description": "The convergence engine. Rounds mint a token limited to read. A person's Fulfil uses: actions write (deploy.rollout, service.health: dispatch the deploy workflow), secrets write (github.secret, github.deploy-settings), variables write (github.variable, github.gate), environments write (github.deploy-settings in an environment).",
+  "description": "The convergence engine. Rounds mint a token limited to read. A person's Fulfil uses: actions write (deploy.rollout, service.health: dispatch the deploy workflow), secrets write (github.secret, github.deploy-settings), variables write (github.variable, github.gate), environments write (github.deploy-settings in an environment), deployments write (auth.access: records each apply).",
   "default_permissions": {
     "contents": "read",
     "metadata": "read",
     "actions": "write",
     "secrets": "write",
     "actions_variables": "write",
-    "environments": "write"
+    "environments": "write",
+    "deployments": "write"
   },
   "pubrules": {
     "org": "Sustenaut",
