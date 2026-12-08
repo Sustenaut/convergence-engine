@@ -66,8 +66,8 @@
     "providers": [
       {
         "distribution": "pubdeploy",
-        "wheel": "https://github.com/Sustenaut/pubdeploy/releases/download/v0.14.2/pubdeploy-0.14.2-py3-none-any.whl",
-        "sha256": "2488627c9deaf9d06ff6ff42c7ee0ed32863101d2828176114bdeb43addd01c0"
+        "wheel": "https://github.com/Sustenaut/pubdeploy/releases/download/v0.16.3/pubdeploy-0.16.3-py3-none-any.whl",
+        "sha256": "c7ae15f1b0fd0f3a10ab303e40ca124d077282274de64c049933bdea36ae51b1"
       },
       {
         "distribution": "pubsec",
@@ -90,7 +90,8 @@
       },
       {
         "type": "k8s.manifests",
-        "path": "k8s/admin/executor-accounts.yaml"
+        "path": "k8s/admin/executor-accounts.yaml",
+        "check_seconds": 30
       },
       {
         "type": "k8s.manifests",
