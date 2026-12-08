@@ -18,9 +18,9 @@ from typing import Any
 PLUGIN = "github.app-token"
 API = "https://api.github.com"
 # What a check reads: the repositories, their Actions runs, secrets' and variables' names,
-# and environments. Never any write.
+# environments, and deployments (auth.access reads its last apply from one). Never any write.
 READ = {"contents": "read", "metadata": "read", "actions": "read", "secrets": "read",
-        "actions_variables": "read", "environments": "read"}
+        "actions_variables": "read", "environments": "read", "deployments": "read"}
 REUSE_SECONDS = 45 * 60
 
 
