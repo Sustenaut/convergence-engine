@@ -106,6 +106,8 @@ def machine(needs: dict[str, dict]) -> dict:
 class Live:
     def __init__(self, world: World) -> None:
         self.world, self.spawn = world, Spawn()
+        # The service's deploy block, which the engine reads when a run starts (where it runs).
+        world.runner.configs.setdefault(REPOSITORY, json.dumps({"deploy": {"namespace": "notifier"}}))
         self.needs: dict[str, dict] = {}
         self.run = None
         self.answer = None
