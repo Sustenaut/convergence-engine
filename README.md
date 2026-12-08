@@ -200,13 +200,15 @@ lost") and nothing walks again. What a run shows is public() (no email, no link)
 **The Job executor** (`jobs.py`, `CONVERGENCE_EXECUTOR=job`; the engine's own threads stay
 the default). An approved run is walked by a Kubernetes Job, not by the engine: the engine
 makes the Job `run-<id>` in the namespace of the run's unit (as pubdeploy reads the deploy
-block), and beside it a Secret of the same name holding only the run's token, which the Job
-owns, so both go when the Job does (`ttlSecondsAfterFinished` a day; `backoffLimit` 0;
+block), and beside it a Secret of the same name, which the Job owns, holding the run's token
+and the GitHub installation token the engine mints for the run (as an inline Fulfil gets one,
+expiring within the hour; the Job reads it as `GITHUB_TOKEN` and `GH_TOKEN`, so a private
+repository checks out and the walk's GitHub calls are the App's), so both go when the Job does (`ttlSecondsAfterFinished` a day; `backoffLimit` 0;
 `activeDeadlineSeconds` the Fulfil time and 120 s more). The Job runs as the namespace's own
 ServiceAccount `pubdeploy-executor`, with the namespace's own Secret `pubdeploy-executor`, if
-there is one, as its environment (a private repository's `GITHUB_TOKEN`,
-what the namespace's fulfils need; a Bitwarden token does nothing in it): the engine hands over the run's id and token and nothing
-else. The ServiceAccount and its RBAC are `k8s/admin/executor-accounts.yaml`, made from
+there is one, as its environment (what the namespace's fulfils need; a Bitwarden token does
+nothing in it): the engine hands over the run's id, its token and the GitHub token minted for it,
+and nothing of its own. The ServiceAccount and its RBAC are `k8s/admin/executor-accounts.yaml`, made from
 `secret-readers.yaml` (`python -m convergence executor-accounts`) and applied with it: in each deploy namespace but the engine's
 own (its admission policy refuses the engine's writes there, so the engine is never walked by
 a Job), the reads a walk's checks make and the writes its fulfils make, in that namespace

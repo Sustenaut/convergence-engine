@@ -46,7 +46,10 @@
       "paths": [
         ".github/workflows/deploy.yml",
         ".github/workflows/executor-image.yml",
-        "src/convergence/walker.py"
+        "src/convergence/jobs.py",
+        "src/convergence/walker.py",
+        "tests/golden/job.json",
+        "tests/steps/test_runs.py"
       ],
       "mode": "required"
     },

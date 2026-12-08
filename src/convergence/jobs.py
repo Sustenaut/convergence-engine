@@ -46,8 +46,8 @@ UNSCHEDULED = 300.0  # how long a pod may wait for a node before the run fails
 UNMADE = 60.0  # how long a Job may go without a pod, its controller refusing to make one, before the run fails
 
 # The Job's one command: the repository at the recorded commit, then its own ./pubdeploy
-# executor. A namespace's GITHUB_TOKEN (a private repository) reaches git as a header, never
-# in a remote URL.
+# executor. The run's GITHUB_TOKEN (a private repository needs one) reaches git as a header,
+# never in a remote URL.
 SCRIPT = """set -eu
 mkdir -p "$HOME"
 git init -q repo
@@ -75,7 +75,11 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
     env = [{"name": "REPOSITORY", "value": run.repository}, {"name": "COMMIT", "value": run.commit},
            {"name": "ENGINE", "value": engine_url}, {"name": "RUN", "value": run.id},
            {"name": "HOME", "value": "/work/home"},
-           {"name": "PUBDEPLOY_RUN_TOKEN", "valueFrom": {"secretKeyRef": {"name": name, "key": "token"}}}]
+           {"name": "PUBDEPLOY_RUN_TOKEN", "valueFrom": {"secretKeyRef": {"name": name, "key": "token"}}},
+           # The installation token minted for this run, as an inline Fulfil gets one: it checks the
+           # repository out and is the walk's GitHub token. Optional: an engine that may not write has none.
+           *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": "github_token", "optional": True}}}
+             for var in ("GITHUB_TOKEN", "GH_TOKEN"))]
     return {
         "apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": name, "namespace": namespace, "labels": labels},
@@ -97,14 +101,16 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
                     "volumes": [{"name": "work", "emptyDir": {}}]}}}}
 
 
-def token_manifest(run: Run, namespace: str, job_uid: str) -> dict[str, Any]:
-    """The run's token, owned by its Job: gone with it."""
+def token_manifest(run: Run, namespace: str, job_uid: str, github_token: str = "") -> dict[str, Any]:
+    """The run's token and the GitHub installation token minted for it, owned by its Job: gone with it.
+    The GitHub token expires within the hour, before the Job's deadline plus its keeping."""
     name = job_name(run.id)
+    data = {"token": run.token, **({"github_token": github_token} if github_token else {})}
     return {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
             "metadata": {"name": name, "namespace": namespace, "labels": {LABEL: name},
                          "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": name,
                                               "uid": job_uid}]},
-            "data": {"token": base64.b64encode(run.token.encode()).decode()}}
+            "data": {k: base64.b64encode(v.encode()).decode() for k, v in data.items()}}
 
 
 def ended(job: dict[str, Any]) -> str:
@@ -247,8 +253,10 @@ class JobExecutor:
         namespace, run.commit = self.engine.job_place(run.repository, run.unit)
         if not run.image:
             raise ValueError("the engine names no executor image")
+        # Minted before the Job, so a refusal makes nothing; an engine that may not write mints none.
+        github_token = self.engine.fulfil_token() if self.engine.fulfil_token is not None else ""
         job = self.kube.create(job_manifest(run, namespace, self.engine_url, self.deadline_seconds))
-        self.kube.create(token_manifest(run, namespace, job["metadata"]["uid"]))
+        self.kube.create(token_manifest(run, namespace, job["metadata"]["uid"], github_token))
         with self.runs.lock:
             self.runs._note(run, {"need": "", "from": run.state, "to": run.state, "by": "engine",  # noqa: SLF001
                                   "result": f"its Job {job_name(run.id)} walks commit {run.commit[:12]} "
