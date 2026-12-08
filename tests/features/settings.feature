@@ -59,6 +59,9 @@ Feature: The services, and the engine's settings
       | CONVERGENCE_REQUESTERS    | integrations        | CONVERGENCE_REQUESTERS is NAMESPACE:NAME, comma-separated |
       | CONVERGENCE_EXECUTOR      | pod                 | CONVERGENCE_EXECUTOR is inline or job                   |
       | CONVERGENCE_EXECUTOR      | job                 | CONVERGENCE_EXECUTOR job needs CONVERGENCE_IMAGE, the executor's image |
+      | CONVERGENCE_WALK_SECRETS  | release-state=A:/f  | CONVERGENCE_WALK_SECRETS is OWNER/NAME=VAR:FILE,VAR:FILE;OWNER/NAME=VAR:FILE |
+      | CONVERGENCE_WALK_SECRETS  | a/b=lower:/f        | CONVERGENCE_WALK_SECRETS is OWNER/NAME=VAR:FILE,VAR:FILE;OWNER/NAME=VAR:FILE |
+      | CONVERGENCE_WALK_SECRETS  | a/b=A:relative      | CONVERGENCE_WALK_SECRETS is OWNER/NAME=VAR:FILE,VAR:FILE;OWNER/NAME=VAR:FILE |
 
   Scenario: An approved run walks inline unless the settings name the Job executor and its image
     Given the setting CONVERGENCE_EXECUTOR is "job"

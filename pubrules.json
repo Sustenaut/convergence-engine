@@ -51,11 +51,13 @@
     "version": 2,
     "names": [
       "CALL_LOG_METRIC_SECONDS",
-      "CALL_LOG_DEADLINE_SECONDS"
+      "CALL_LOG_DEADLINE_SECONDS",
+      "CONVERGENCE_IMAGE"
     ],
     "defaults": {
       "CALL_LOG_METRIC_SECONDS": null,
-      "CALL_LOG_DEADLINE_SECONDS": null
+      "CALL_LOG_DEADLINE_SECONDS": null,
+      "CONVERGENCE_IMAGE": null
     },
     "deploy": "deploy.yml"
   },
@@ -128,6 +130,14 @@
         "access": "https://auth.sustenaut.eu/realms/team/access",
         "secret": {
           "name": "convergence-oidc"
+        }
+      },
+      {
+        "type": "bitwarden.secret",
+        "name": "auth-access-reader-secret",
+        "secret": {
+          "name": "access-reader",
+          "key": "client-secret"
         }
       },
       {

@@ -289,3 +289,30 @@ def round_running(world: World) -> None:
 def listing_skipped(ctx, world: World) -> None:
     world.engine._running.release()  # noqa: SLF001
     assert ctx.result is False and world.engine.status.services == {}
+
+
+@given(parsers.parse('the walk secret {name} of {slug} is "{value}"'))
+def walk_secret(world: World, name: str, slug: str, value: str) -> None:
+    path = world.tmp / f"walk-secret-{name}"
+    path.write_text(value + "\n")
+    world.env["CONVERGENCE_WALK_SECRETS"] = f"{slug}={name}:{path}"
+
+
+@given(parsers.parse("the walk secret {name} of {slug} is unreadable"))
+def walk_secret_unreadable(world: World, name: str, slug: str) -> None:
+    world.env["CONVERGENCE_WALK_SECRETS"] = f"{slug}={name}:{world.tmp / 'no-such-file'}"
+
+
+@then(parsers.parse('{slug}\'s walk had {name} "{value}"'))
+def had_secret(world: World, slug: str, name: str, value: str) -> None:
+    assert world.env_of(slug).get(name) == value, sorted(world.env_of(slug))
+
+
+@then(parsers.parse("{slug}'s walk had no {name}"))
+def had_no_secret(world: World, slug: str, name: str) -> None:
+    assert name not in world.env_of(slug), sorted(world.env_of(slug))
+
+
+@then(parsers.parse('no command line holds "{value}"'))
+def no_argv_holds(world: World, value: str) -> None:
+    assert all(value not in a for argv, _, _ in world.runner.calls for a in argv)

@@ -96,3 +96,10 @@ Feature: Live runs walked by a Job in the service's namespace
     And the person approves the run
     Then the run ends "failed" with "k8s.secret:a" blocked
     And no Job was made
+
+  Scenario: An off-cluster unit that names its executor's namespace runs as a Job there, though the engine walks inline
+    Given the inline engine, an off-cluster block whose executor namespace is "auth", and the live needs "auth.access:team" missing
+    When a GitHub run asks for a live fulfil
+    And the person approves the run
+    Then the engine made the Job "run-<id>" in "auth", though it walks inline
+    And nothing was walked by the engine itself

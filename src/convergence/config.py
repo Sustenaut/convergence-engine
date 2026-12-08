@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
@@ -59,6 +59,10 @@ class Settings:
     # Who walks an approved run: "inline", the engine's own threads, or "job", a Job in the
     # service's namespace (jobs.py), which needs the image.
     executor: str = "inline"
+    # Per repository (lower-case OWNER/NAME), the secrets its reading walks are given, and no
+    # other repository's: each a file a Secret mounts, read for each walk, and the variable it is
+    # given in. CONVERGENCE_WALK_SECRETS: OWNER/NAME=VAR:FILE,VAR:FILE;OWNER/NAME=VAR:FILE.
+    walk_secrets: dict[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
 
 
 def _slug(value: str, what: str) -> str:
@@ -96,6 +100,7 @@ def settings(env: Mapping[str, str]) -> Settings:
     if executor == "job" and not env.get("CONVERGENCE_IMAGE"):
         raise ValueError("CONVERGENCE_EXECUTOR job needs CONVERGENCE_IMAGE, the executor's image")
     owners = tuple(o.strip() for o in env.get("CONVERGENCE_REQUEST_OWNERS", "Sustenaut").split(",") if o.strip())
+    walk_secrets = walk_secrets_of(env.get("CONVERGENCE_WALK_SECRETS", ""))
     return Settings(
         states=states, zones=zones,
         storage_url=env.get("CONVERGENCE_STORAGE_URL", "https://storage.sustenaut.eu").rstrip("/"),
@@ -114,4 +119,22 @@ def settings(env: Mapping[str, str]) -> Settings:
         site=env.get("CONVERGENCE_SITE", "https://convergence.sustenaut.eu").rstrip("/"),
         request_hours=hours, request_owners=owners, requesters=requesters,
         run_poll_ms=int(env.get("CONVERGENCE_RUN_POLL_MS", "2000")), image=env.get("CONVERGENCE_IMAGE", ""),
-        executor=executor)
+        executor=executor, walk_secrets=walk_secrets)
+
+
+VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")
+REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+
+def walk_secrets_of(text: str) -> dict[str, tuple[tuple[str, str], ...]]:
+    """CONVERGENCE_WALK_SECRETS: OWNER/NAME=VAR:FILE,VAR:FILE;OWNER/NAME=VAR:FILE, each FILE an
+    absolute path. A ValueError says what is wrong."""
+    out: dict[str, tuple[tuple[str, str], ...]] = {}
+    for part in (p.strip() for p in text.split(";") if p.strip()):
+        repository, _, rest = part.partition("=")
+        pairs = tuple(tuple(x.strip() for x in item.split(":", 1)) for item in rest.split(",") if item.strip())
+        if (not REPOSITORY.fullmatch(repository.strip()) or not pairs
+                or not all(len(pair) == 2 and VARIABLE.fullmatch(pair[0]) and pair[1].startswith("/") for pair in pairs)):
+            raise ValueError("CONVERGENCE_WALK_SECRETS is OWNER/NAME=VAR:FILE,VAR:FILE;OWNER/NAME=VAR:FILE")
+        out[repository.strip().lower()] = pairs  # type: ignore[assignment]
+    return out
