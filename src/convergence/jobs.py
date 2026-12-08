@@ -216,5 +216,36 @@ class JobExecutor:
                 return
 
 
-def factory(kube: Kube, **kwargs: Any) -> Callable[[Runs], JobExecutor]:
-    return lambda runs: JobExecutor(runs, kube, **kwargs)
+class Chooser:
+    """The engine's executor (inline or job), except for a unit whose block asks for a Job (an
+    off-cluster block's executor.namespace): that unit's runs are always the Job executor's, so
+    the secrets its fulfils read stay in its namespace and never reach the engine's process."""
+
+    def __init__(self, runs: Runs, default: Any, job: JobExecutor, wants_job: Callable[[str, str], bool]):
+        self.runs, self.default, self.job, self.wants_job = runs, default, job, wants_job
+        self.by: dict[str, Any] = {}  # run id -> the executor it was given
+
+    def start(self, run: Run) -> None:
+        try:
+            wants = self.wants_job(run.repository, run.unit)
+        except ValueError as e:  # not known where it runs: refused, never moved to the engine's own process
+            self.runs.lost(run, f"not started: {e}")
+            return
+        chosen = self.job if wants else self.default
+        self.by[run.id] = chosen
+        chosen.start(run)
+
+    def stop(self, run: Run, need: Any, cancel: bool = False) -> None:
+        self.by.get(run.id, self.default).stop(run, need, cancel)
+
+    def wait(self, timeout: float = 10.0) -> None:
+        for executor in {id(e): e for e in (self.default, self.job)}.values():
+            executor.wait(timeout)
+
+
+def chooser(default: Callable[[Runs], Any], kube: Kube, **kwargs: Any) -> Callable[[Runs], Chooser]:
+    """A Chooser over the engine's executor and a Job executor."""
+    def make(runs: Runs) -> Chooser:
+        job = JobExecutor(runs, kube, **kwargs)
+        return Chooser(runs, job if default is None else default(runs), job, runs.engine.wants_job)
+    return make

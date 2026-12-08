@@ -44,6 +44,22 @@ Feature: Rounds of read-only walks
     Then Sustenaut/notifier was walked with "./pubsec run -- ./pubdeploy check --json --journal https://storage.test --zones ../shared-infra/pubrules.json"
     And Sustenaut/notifier's walk had BWS_ACCESS_TOKEN
 
+  Scenario: A repository's walk secrets reach its reading walks and no other repository's
+    Given the walk secret AUTH_ACCESS_READER_SECRET of Sustenaut/observability is "reader-secret"
+    And the walk of Sustenaut/notifier finds "k8s.namespace:notifier" ready
+    And the walk of Sustenaut/observability finds "k8s.namespace:observability" ready
+    When a round runs
+    Then Sustenaut/observability's walk had AUTH_ACCESS_READER_SECRET "reader-secret"
+    And Sustenaut/notifier's walk had no AUTH_ACCESS_READER_SECRET
+    And no command line holds "reader-secret"
+
+  Scenario: A walk secret whose file can't be read is left out, and the walk still runs
+    Given the walk secret AUTH_ACCESS_READER_SECRET of Sustenaut/observability is unreadable
+    And the walk of Sustenaut/observability finds "k8s.namespace:observability" ready
+    When a round runs
+    Then Sustenaut/observability's walk had no AUTH_ACCESS_READER_SECRET
+    And Sustenaut/observability's last walk has 1 needs
+
   Scenario: A clone that fails keeps the last good walk, and says why
     Given the walk of Sustenaut/notifier finds "k8s.namespace:notifier" ready
     And a round has run

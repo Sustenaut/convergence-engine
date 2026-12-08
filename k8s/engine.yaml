@@ -91,6 +91,10 @@ spec:
             # CONVERGENCE_REQUEST_OWNERS' repositories (Sustenaut) need no setting.
             - name: CONVERGENCE_REQUESTERS
               value: integrations:app
+            # Secrets one repository's reading walks alone are given (config.py): release-state's
+            # auth.access reads the team realm as its view-only client (auth's access-reader).
+            - name: CONVERGENCE_WALK_SECRETS
+              value: Sustenaut/release-state=AUTH_ACCESS_READER_SECRET:/var/run/secrets/access-reader/client-secret
           envFrom:
             - configMapRef:
                 name: settings
@@ -104,6 +108,9 @@ spec:
               readOnly: true
             - name: github-app
               mountPath: /var/run/secrets/github-app
+              readOnly: true
+            - name: access-reader
+              mountPath: /var/run/secrets/access-reader
               readOnly: true
             - name: bitwarden
               mountPath: /var/run/secrets/bitwarden
@@ -155,6 +162,10 @@ spec:
         - name: github-app
           secret:
             secretName: convergence-github-app
+        - name: access-reader
+          secret:
+            secretName: access-reader
+            optional: true
         - name: bitwarden
           secret:
             secretName: convergence-bitwarden

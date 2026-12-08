@@ -193,7 +193,7 @@ class Engine:
         with self.walking(service.repository):
             result = self.walker(service.repository, clone, zones, self.settings.storage_url, credentials, by=by,
                                  base=self.base_env, cache=self.settings.work / "cache",
-                                 timeout=self.settings.walk_seconds)
+                                 timeout=self.settings.walk_seconds, extra=self.walk_secrets(service.repository))
         self._record(service, result)
 
     def _record(self, service: Service, result: Walk) -> None:
@@ -283,6 +283,32 @@ class Engine:
             return f"pubdeploy machine gave a machine this engine does not run ({'; '.join(bad)[:300]})"
         return machine
 
+    def walk_secrets(self, repository: str) -> dict[str, str]:
+        """The secrets this repository's reading walks are given (CONVERGENCE_WALK_SECRETS), each
+        read from its file now; one that can't be read is left out, and the walk says what it lacks."""
+        out = {}
+        for name, path in self.settings.walk_secrets.get(repository.lower(), ()):
+            try:
+                out[name] = read_secret(Path(path))
+            except OSError:
+                continue
+        return out
+
+    def block_of(self, repository: str) -> dict[str, Any]:
+        """The repository's deploy block, from the engine's clone refreshed now."""
+        clone = self.clones.refresh(repository, self.github_token())
+        return json.loads((clone / walker.CONFIG).read_text(encoding="utf-8"))["deploy"]
+
+    def wants_job(self, repository: str, unit: str) -> bool:
+        """Whether the unit's fulfils run as a Job whatever the engine's executor: an off-cluster
+        block that names its executor's namespace (pubdeploy's executor.namespace). A ValueError
+        when the block can't be read: the run is refused, never moved to another executor."""
+        try:
+            block = self.block_of(repository)
+        except (OSError, ValueError, KeyError, TypeError, CloneFailed) as e:
+            raise ValueError(f"its deploy block could not be read ({type(e).__name__}), so where it runs is unknown") from None
+        return "namespace" not in block and bool((block.get("executor") or {}).get("namespace"))
+
     def job_place(self, repository: str, unit: str) -> tuple[str, str]:
         """Where a live run's Job walks the unit, and what: the unit's namespace, as pubdeploy reads
         the repository's deploy block, and the commit of main the engine's clone is at now, which
@@ -290,7 +316,10 @@ class Engine:
         clone = self.clones.refresh(repository, self.github_token())
         try:
             block = json.loads((clone / walker.CONFIG).read_text(encoding="utf-8"))["deploy"]
-            namespace = deploy_units.unit_block(block, unit)["namespace"]
+            if "namespace" not in block:  # off the cluster: where its executor block says
+                namespace = block["executor"]["namespace"]
+            else:
+                namespace = deploy_units.unit_block(block, unit)["namespace"]
         except (OSError, ValueError, KeyError, TypeError):
             raise ValueError(f"{walker.CONFIG} gives the unit {unit} no namespace") from None
         ran = self.clones.runner(["git", "rev-parse", "HEAD"], clone, self.clones.base_env, 30)
@@ -318,7 +347,8 @@ class Engine:
             command += ["--zones", f"../{zones}/{walker.CONFIG}"]
         if credentials.bitwarden_token and (clone / "pubsec").is_file():
             command = ["./pubsec", "run", "--", *command]
-        return command, clone, walker.environment(self.base_env, credentials, by, self.settings.work / "cache")
+        return command, clone, walker.environment(self.base_env, credentials, by, self.settings.work / "cache",
+                                                  None if fulfil else self.walk_secrets(repository))
 
     def _publish(self, document: dict[str, Any]) -> None:
         if self.buffer is None:

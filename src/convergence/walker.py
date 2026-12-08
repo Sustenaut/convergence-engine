@@ -74,8 +74,12 @@ def argv(zones: str | None, journal: str, through_pubsec: bool, fulfil_unit: str
     return ["./pubsec", "run", "--", *command] if through_pubsec else command
 
 
-def environment(base: Mapping[str, str], credentials: Credentials, by: str, cache: Path) -> dict[str, str]:
+def environment(base: Mapping[str, str], credentials: Credentials, by: str, cache: Path,
+                extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """A walk's environment, built from nothing: `extra` holds the secrets this repository's
+    reading walks alone are given (CONVERGENCE_WALK_SECRETS)."""
     env = {k: base[k] for k in PASSED if k in base}
+    env.update(extra or {})
     env.update({"PUBRULES_PLANE": "1", "PUBRULES_WALK_BY": by,
                 "PUBRULES_STORAGE_TOKEN": credentials.storage_token})
     env.update({"GH_TOKEN": credentials.github_token, "XDG_CACHE_HOME": str(cache),
@@ -100,7 +104,7 @@ def documents(stdout: str) -> list[dict[str, Any]]:
 def walk(repository: str, clone: Path, zones: str | None, journal: str, credentials: Credentials, *,
          by: str = "schedule", base: Mapping[str, str], cache: Path, timeout: float,
          runner: Runner = run, clock=time.monotonic, now=lambda: datetime.now(timezone.utc),
-         fulfil_unit: str | None = None, unit: str | None = None) -> Walk:
+         fulfil_unit: str | None = None, unit: str | None = None, extra: Mapping[str, str] | None = None) -> Walk:
     result = Walk(repository, now().strftime("%Y-%m-%dT%H:%M:%SZ"))
     if not (clone / "pubdeploy").is_file():
         result.error = "the repository has no ./pubdeploy: its pubrules sync has not run with a deploy block"
@@ -108,7 +112,7 @@ def walk(repository: str, clone: Path, zones: str | None, journal: str, credenti
     through_pubsec = bool(credentials.bitwarden_token) and (clone / "pubsec").is_file()
     started = clock()
     ran: Ran = runner(argv(zones, journal, through_pubsec, fulfil_unit, unit), clone,
-                      environment(base, credentials, by, cache), timeout)
+                      environment(base, credentials, by, cache, None if fulfil_unit else extra), timeout)
     result.seconds = round(clock() - started, 3)
     # A fulfil's plan and what it did, as pubdeploy prints them (names and states, no value).
     result.said = [line for line in ran.stderr.splitlines() if line.strip()][-60 if fulfil_unit else -12:]

@@ -21,7 +21,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from convergence.approvals import Ledger
 from convergence.clones import Ran
 from convergence.executor import Executor, Popen
-from convergence.jobs import factory, job_name
+from convergence.jobs import chooser, job_name
 from convergence.journals import Journals
 from convergence.page import create_app
 from convergence.runs import HEAD, Runs
@@ -106,6 +106,8 @@ def machine(needs: dict[str, dict]) -> dict:
 class Live:
     def __init__(self, world: World) -> None:
         self.world, self.spawn = world, Spawn()
+        # The service's deploy block, which the engine reads when a run starts (where it runs).
+        world.runner.configs.setdefault(REPOSITORY, json.dumps({"deploy": {"namespace": "notifier"}}))
         self.needs: dict[str, dict] = {}
         self.run = None
         self.answer = None
@@ -114,14 +116,18 @@ class Live:
     def runs_for(self, storage: Storage) -> Runs:
         w = self.world
         kube = getattr(self, "kube", None)
-        if kube is not None:
+        if kube is not None:  # the engine's executor is the Job executor
             return Runs(w.approvals, Ledger(storage, head=HEAD, name="run.json"),
-                        factory(kube, engine_url=SITE, deadline_seconds=1200, watch=0.01, lock_seconds=0.3),
+                        chooser(None, kube, engine_url=SITE, deadline_seconds=1200, watch=0.01, lock_seconds=0.3),
                         image="ghcr.io/sustenaut/convergence-executor:1", poll_ms=2000, log=w.lines.append,
                         clock=lambda: w.now)
+        # Inline, as production runs: a unit whose block asks for a Job still gets one, in spare_kube.
+        self.spare_kube = Kube()
         return Runs(w.approvals, Ledger(storage, head=HEAD, name="run.json"),
-                    lambda runs: Executor(runs, spawn=self.spawn, lock_seconds=0.3, slice_=0.01),
-                    image="registry.example/engine:1", poll_ms=2000, log=w.lines.append, clock=lambda: w.now)
+                    chooser(lambda runs: Executor(runs, spawn=self.spawn, lock_seconds=0.3, slice_=0.01),
+                            self.spare_kube, engine_url=SITE, deadline_seconds=1200, watch=0.01, lock_seconds=0.3),
+                    image="registry.example/engine:1", poll_ms=2000, log=w.lines.append,
+                    clock=lambda: w.now)
 
     def compile(self) -> None:
         self.world.runner.machines[REPOSITORY] = Ran(0, json.dumps(machine(self.needs)), "")
@@ -205,7 +211,7 @@ def past_budget(live: Live, need: str) -> None:
     live.needs[need]["seconds"] = 0.05
     live.compile()
     live.spawn.outcomes[(need, True)] = ("hang",)
-    live.runs.executor.grace = 0.0
+    live.runs.executor.default.grace = 0.0
 
 
 @given(parsers.parse('the walk of "{need}" cannot be made'))
@@ -785,7 +791,7 @@ def read_back(live: Live) -> None:
 @then(parsers.parse('a walk asked of "{need}" once the run is stopping never starts'))
 def never_starts(live: Live, need: str) -> None:
     calls = len(live.spawn.calls)
-    walked = live.runs.executor._walk(live.run, live.run.needs[need], False)  # noqa: SLF001 - the race, made certain
+    walked = live.runs.executor.default._walk(live.run, live.run.needs[need], False)  # noqa: SLF001 - the race, made certain
     assert walked == ("stopped", "stopped before its walk began") and len(live.spawn.calls) == calls
 
 
@@ -1248,3 +1254,29 @@ def lost_late(live: Live) -> None:
     before = (live.run.state, [e["seq"] for e in live.run.journal])
     live.runs.lost(live.run, "its Job is gone")
     assert (live.run.state, [e["seq"] for e in live.run.journal]) == before
+
+
+@given(parsers.parse("the inline engine, an off-cluster block whose executor namespace is \"{namespace}\", and the live needs {found}"))
+def off_cluster_job(live: Live, namespace: str, found: str) -> None:
+    _deploy_block(live, {"executor": {"namespace": namespace}, "needs": []})
+    live_needs(live, found)
+
+
+@then(parsers.parse('the engine made the Job "run-<id>" in "{namespace}", though it walks inline'))
+def job_made_inline(live: Live, namespace: str) -> None:
+    kube = live.spare_kube
+    with kube.changed:
+        assert kube.changed.wait_for(lambda: len(kube.made) >= 2, timeout=10), kube.made
+    job = kube.of("Job")[0]
+    assert job["metadata"]["namespace"] == namespace and job["metadata"]["name"] == job_name(live.run.id), job
+
+
+@then("no Job was made")
+def no_job(live: Live) -> None:
+    assert getattr(live, "spare_kube", None) is None or live.spare_kube.made == [], live.spare_kube.made
+
+
+@given(parsers.parse('the inline engine, a deploy block that is not JSON, and the live needs {found}'))
+def unreadable_block(live: Live, found: str) -> None:
+    live.world.runner.configs[REPOSITORY] = "not json"
+    live_needs(live, found)
