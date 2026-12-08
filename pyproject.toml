@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 authors = [{ name = "David Schryer", email = "schryer@gmail.com" }]
 dependencies = [
   "pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.23.7/pubint-0.23.7-py3-none-any.whl",
-  "pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.14.0/pubdeploy-0.14.0-py3-none-any.whl",
+  "pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.14.2/pubdeploy-0.14.2-py3-none-any.whl",
   "fastapi",
   "uvicorn",
 ]
