@@ -174,6 +174,10 @@ def _todo(need: dict[str, Any], unit: str) -> str:
 def _found(need: dict[str, Any]) -> str:
     """What the walk found: its summary, then each detail it named (names, never a value)."""
     details = [escape(str(d)) for d in need.get("details") or [] if str(d).strip()]
+    allowed = need.get("check_seconds")
+    if isinstance(allowed, (int, float)) and not isinstance(allowed, bool):
+        # A need whose check is expected to be slow says so in its deploy block; shown, so a long check is no surprise.
+        details = [f"its check may take {allowed:g} s (check_seconds in the deploy block)", *details]
     return escape(need.get("summary") or "") + "".join(f"<br><span class=why>{d}</span>" for d in details[:10])
 
 

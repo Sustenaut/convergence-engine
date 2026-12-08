@@ -774,11 +774,13 @@ def awaits_with_buttons(world: World) -> None:
 @given(parsers.re(r"the engine has walked Sustenaut/notifier and found (?P<found>.+ graded .+)"),
        target_fixture="world")
 def walked_graded(ctx, tmp_path: Path, found: str) -> World:
-    parts = re.findall(r'"([^"]+)" (\w+) graded (\w+)(?: detailing "([^"]+)")?', found)
-    w = World(tmp_path, needs={n: s for n, s, _, _ in parts})
+    parts = re.findall(r'"([^"]+)" (\w+) graded (\w+)(?: detailing "([^"]+)")?(?: allowing its check (\d+) seconds)?',
+                       found)
+    w = World(tmp_path, needs={n: s for n, s, *_ in parts})
     w.ctx = ctx
-    w.runner.walk_prints(REPOSITORY, journal(states={n: s for n, s, _, _ in parts}, grades={n: g for n, _, g, _ in parts},
-                                             details={n: [d] for n, _, _, d in parts if d}), code=1)
+    w.runner.walk_prints(REPOSITORY, journal(states={n: s for n, s, *_ in parts}, grades={n: g for n, _, g, *_ in parts},
+                                             details={n: [d] for n, _, _, d, _ in parts if d},
+                                             check_seconds={n: float(c) for n, *_, c in parts if c}), code=1)
     w.engine.round()
     w.held = False
     w.bearer = ""
@@ -814,6 +816,14 @@ def ends_noted(world: World, state: str, text: str) -> None:
 def service_page_shows(world: World, text: str) -> None:
     page = world.client.get(f"/services/{REPOSITORY}", headers=person()).text
     assert f"<br><span class=why>{text}</span>" in page
+
+
+@then(parsers.parse('the service page shows no check time beside "{need}"'))
+def no_check_time(world: World, need: str) -> None:
+    page = world.answer.text
+    row = page[page.index(f"<code>{need}</code>"):]
+    row = row.split("<tr>", 1)[0].split("</table>", 1)[0]  # rows are not closed: the next one ends this
+    assert "its check may take" not in row, row
 
 
 @then(parsers.parse('the run\'s poll lists the plan\'s need "{need}" as "{state}"'))
