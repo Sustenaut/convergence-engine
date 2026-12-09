@@ -203,12 +203,15 @@ makes the Job `run-<id>` in the namespace of the run's unit (as pubdeploy reads 
 block), and beside it a Secret of the same name, which the Job owns, holding the run's token
 and the GitHub installation token the engine mints for the run (as an inline Fulfil gets one,
 expiring within the hour; the Job reads it as `GITHUB_TOKEN` and `GH_TOKEN`, so a private
-repository checks out and the walk's GitHub calls are the App's), so both go when the Job does (`ttlSecondsAfterFinished` a day; `backoffLimit` 0;
+repository checks out and the walk's GitHub calls are the App's) and the secrets
+`CONVERGENCE_WALK_SECRETS` gives that repository's walks (under `walk.NAME`, read as `NAME`), so both go when the Job does (`ttlSecondsAfterFinished` a day; `backoffLimit` 0;
 `activeDeadlineSeconds` the Fulfil time and 120 s more). The Job runs as the namespace's own
 ServiceAccount `pubdeploy-executor`, with the namespace's own Secret `pubdeploy-executor`, if
 there is one, as its environment (what the namespace's fulfils need; a Bitwarden token does
-nothing in it): the engine hands over the run's id, its token and the GitHub token minted for it,
-and nothing of its own. The ServiceAccount and its RBAC are `k8s/admin/executor-accounts.yaml`, made from
+nothing in it): the engine hands over the run's id, its token, the GitHub token minted for it and that
+repository's walk secrets, and nothing of its own. The Job walks on the plane (`PUBRULES_PLANE`), as
+the engine's own walks do, so a need that reaches its system in the cluster (auth.access's
+`cluster_admin`) does so. The ServiceAccount and its RBAC are `k8s/admin/executor-accounts.yaml`, made from
 `secret-readers.yaml` (`python -m convergence executor-accounts`) and applied with it: in each deploy namespace but the engine's
 own (its admission policy refuses the engine's writes there, so the engine is never walked by
 a Job), the reads a walk's checks make and the writes its fulfils make, in that namespace

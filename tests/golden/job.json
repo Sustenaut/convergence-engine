@@ -51,6 +51,18 @@
                 "value": "/work/home"
               },
               {
+                "name": "PUBRULES_PLANE",
+                "value": "1"
+              },
+              {
+                "name": "PUBRULES_WALK_BY",
+                "value": "someone@example.org"
+              },
+              {
+                "name": "GIT_TERMINAL_PROMPT",
+                "value": "0"
+              },
+              {
                 "name": "PUBDEPLOY_RUN_TOKEN",
                 "valueFrom": {
                   "secretKeyRef": {

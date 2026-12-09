@@ -1149,6 +1149,26 @@ def job_executor(live: Live, found: str) -> None:
     live_needs(live, found)
 
 
+@given(parsers.parse('the engine gives this repository\'s walks "{var}" from a file holding "{value}"'))
+def walks_given(live: Live, var: str, value: str) -> None:
+    import dataclasses  # noqa: PLC0415
+    path = Path(live.world.env["CONVERGENCE_WORK"]) / f"walk-secret-{var}"
+    path.write_text(value + "\n")
+    engine = live.world.engine
+    engine.settings = dataclasses.replace(engine.settings,
+                                          walk_secrets={REPOSITORY.lower(): ((var, str(path)),)})
+
+
+@then(parsers.parse('the run\'s Secret holds "{value}" for "{var}", which the Job reads as {var2}'))
+def secret_holds_walk(live: Live, value: str, var: str, var2: str) -> None:
+    job = _made(live)
+    secret, = live.kube.of("Secret")
+    assert base64.b64decode(secret["data"][f"walk.{var}"]).decode() == value
+    env = {e["name"]: e for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env[var2]["valueFrom"]["secretKeyRef"] == {"name": job_name(live.run.id), "key": f"walk.{var}"}
+    assert value not in json.dumps(job)
+
+
 @given("the cluster refuses to make it")
 def cluster_refuses(live: Live) -> None:
     live.kube.refuse = "jobs.batch is forbidden"
@@ -1260,6 +1280,14 @@ def job_reads_github_token(live: Live) -> None:
     made = json.dumps(job)
     for credential in ("ghs_read", "ghs_write", "bws-write", "storage-token"):
         assert credential not in made, credential
+
+
+@then("the Job walks on the plane, as the engine's own walks do, saying who approved the run")
+def job_on_plane(live: Live) -> None:
+    job = _made(live)
+    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["PUBRULES_PLANE"] == "1" and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["PUBRULES_WALK_BY"] == (live.run.approver or "engine") and env["PUBRULES_WALK_BY"]
 
 
 @then("the Secret holds no credential of the engine's own")

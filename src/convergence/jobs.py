@@ -68,18 +68,28 @@ def job_name(run_id: str) -> str:
     return f"run-{run_id.lower()}"
 
 
-def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: int) -> dict[str, Any]:
+def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: int,
+                 walk_secrets: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The run's Job. `walk_secrets`: the names of the secrets this repository's walks are given
+    (CONVERGENCE_WALK_SECRETS), each read from the run's Secret under "walk.NAME"."""
     name = job_name(run.id)
     labels = {"app.kubernetes.io/name": ACCOUNT, "app.kubernetes.io/managed-by": "convergence-engine",
               LABEL: name}
     env = [{"name": "REPOSITORY", "value": run.repository}, {"name": "COMMIT", "value": run.commit},
            {"name": "ENGINE", "value": engine_url}, {"name": "RUN", "value": run.id},
            {"name": "HOME", "value": "/work/home"},
+           # On the plane, as the engine's own walks are: pubdeploy's in-cluster channel, as the
+           # namespace's ServiceAccount, and a need that reaches its system in the cluster
+           # (auth.access's cluster_admin) does so instead of asking for the admin channel.
+           {"name": "PUBRULES_PLANE", "value": "1"}, {"name": "PUBRULES_WALK_BY", "value": run.approver or "engine"},
+           {"name": "GIT_TERMINAL_PROMPT", "value": "0"},
            {"name": "PUBDEPLOY_RUN_TOKEN", "valueFrom": {"secretKeyRef": {"name": name, "key": "token"}}},
            # The installation token minted for this run, as an inline Fulfil gets one: it checks the
            # repository out and is the walk's GitHub token. Optional: an engine that may not write has none.
            *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": "github_token", "optional": True}}}
-             for var in ("GITHUB_TOKEN", "GH_TOKEN"))]
+             for var in ("GITHUB_TOKEN", "GH_TOKEN")),
+           *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": f"walk.{var}"}}}
+             for var in walk_secrets)]
     return {
         "apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": name, "namespace": namespace, "labels": labels},
@@ -101,11 +111,14 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
                     "volumes": [{"name": "work", "emptyDir": {}}]}}}}
 
 
-def token_manifest(run: Run, namespace: str, job_uid: str, github_token: str = "") -> dict[str, Any]:
-    """The run's token and the GitHub installation token minted for it, owned by its Job: gone with it.
-    The GitHub token expires within the hour, before the Job's deadline plus its keeping."""
+def token_manifest(run: Run, namespace: str, job_uid: str, github_token: str = "",
+                   walk_secrets: dict[str, str] | None = None) -> dict[str, Any]:
+    """The run's token, the GitHub installation token minted for it and the secrets this
+    repository's walks are given, owned by its Job: gone with it. The GitHub token expires within
+    the hour, before the Job's deadline plus its keeping."""
     name = job_name(run.id)
-    data = {"token": run.token, **({"github_token": github_token} if github_token else {})}
+    data = {"token": run.token, **({"github_token": github_token} if github_token else {}),
+            **{f"walk.{var}": value for var, value in (walk_secrets or {}).items()}}
     return {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
             "metadata": {"name": name, "namespace": namespace, "labels": {LABEL: name},
                          "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": name,
@@ -255,8 +268,11 @@ class JobExecutor:
             raise ValueError("the engine names no executor image")
         # Minted before the Job, so a refusal makes nothing; an engine that may not write mints none.
         github_token = self.engine.fulfil_token() if self.engine.fulfil_token is not None else ""
-        job = self.kube.create(job_manifest(run, namespace, self.engine_url, self.deadline_seconds))
-        self.kube.create(token_manifest(run, namespace, job["metadata"]["uid"], github_token))
+        # The secrets the engine gives this repository's walks (the view-only reader's, for the
+        # check before a fulfil): only those, only this repository's, held as long as the run.
+        given = self.engine.walk_secrets(run.repository)
+        job = self.kube.create(job_manifest(run, namespace, self.engine_url, self.deadline_seconds, tuple(sorted(given))))
+        self.kube.create(token_manifest(run, namespace, job["metadata"]["uid"], github_token, given))
         with self.runs.lock:
             self.runs._note(run, {"need": "", "from": run.state, "to": run.state, "by": "engine",  # noqa: SLF001
                                   "result": f"its Job {job_name(run.id)} walks commit {run.commit[:12]} "
