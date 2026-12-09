@@ -180,3 +180,10 @@ def state_without_access(world: World, slug: str) -> None:
     clone = world.engine.clones.path(slug)
     clone.mkdir(parents=True, exist_ok=True)
     (clone / "state.json").write_text(json.dumps({"owner": "Sustenaut", "repos": {}}))
+
+
+@given(parsers.parse("{slug}'s state.json is not JSON"))
+def state_not_json(world: World, slug: str) -> None:
+    clone = world.engine.clones.path(slug)
+    clone.mkdir(parents=True, exist_ok=True)
+    (clone / "state.json").write_text("{")

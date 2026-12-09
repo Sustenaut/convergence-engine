@@ -202,7 +202,9 @@ def _access_body(seen: dict[str, Any]) -> str:
     check = seen.get("check") or {}
     out = ""
     if check:
-        lines = "".join(f"<br><span class=why>{escape(line)}</span>" for line in check.get("lines", [])[:50])
+        found = check.get("lines", [])
+        lines = "".join(f"<br><span class=why>{escape(line)}</span>" for line in found[:50])
+        lines += f"<br><span class=why>and {len(found) - 50} more</span>" if len(found) > 50 else ""
         out += (f"<p>The access converger's last check ({escape(check.get('checked_at', ''))}): "
                 f"{_state(check.get('state', 'unknown'))} {escape(check.get('summary', ''))}{lines}</p>")
     if seen.get("problem"):

@@ -180,3 +180,10 @@ Feature: A page per service
     When I GET "/access"
     Then the answer is 200
     And the answer includes "state.json has no access block"
+
+  Scenario: A state.json that cannot be read is said
+    Given the access converger's last check in Sustenaut/release-state was unknown, saying "no status"
+    And Sustenaut/release-state's state.json is not JSON
+    When I GET "/access"
+    Then the answer is 200
+    And the answer includes "state.json could not be read (JSONDecodeError)"
