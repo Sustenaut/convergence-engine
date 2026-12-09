@@ -13,6 +13,8 @@ They show what the walks found and change nothing, but for the buttons named her
                                               access converger's last check found
     POST /access/proposals                    a controller's or access-proposer's change: a pull request
     POST /access/removals                     a controller's Remove person: a live run, then a pull request
+    POST /access/restorations                 a controller's Put back: a live run, then a pull request
+    POST /access/resends                      a controller's Resend invitation: a live run
     /approvals                                the open requests, then the last ended ones
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
@@ -44,6 +46,7 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Callable
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -93,7 +96,7 @@ AUTO = ("The engine fulfils this once a person approves its plan (the unit's Ful
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
-OPEN = re.compile(r"^/(access(/proposals|/removals)?|static/[^/]+|theme/.+|healthz)$")
+OPEN = re.compile(r"^/(access(/proposals|/removals|/restorations|/resends)?|static/[^/]+|theme/.+|healthz)$")
 BODY_BYTES = 16384
 
 
@@ -480,23 +483,38 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return JSONResponse({"refused": e.said, "lines": e.lines}, status_code=e.status, headers=HEADERS)
         return JSONResponse(opened, status_code=200 if opened.get("already") else 201, headers=HEADERS)
 
-    @app.post("/access/removals")
-    async def remove_person(request: Request) -> JSONResponse:
-        """A controller's Remove person: the account switched off now, by a live run; its removal
-        from config proposed once the run is done (removals.py)."""
+    async def person_action(request: Request, name: str, act: Callable[[Any, str], Any]) -> JSONResponse:
+        """A controller's action on one person (removals.py), as a live run: its page, or why not."""
         from .removals import Refusal  # noqa: PLC0415
         viewer = access_viewer(request)
         if not viewer["may_remove"]:
-            raise HTTPException(403, "Remove person is a controller's" if removals is not None
-                                else "This engine removes nobody")
+            raise HTTPException(403, f"{name} is a controller's" if removals is not None
+                                else "This engine acts on nobody")
         if request.headers.get("origin", "") != site:
             raise HTTPException(403, "a button's form comes from this site's own page")
         body = await json_of(request)
         try:
-            taken = removals.remove(body, viewer["address"])
+            taken = act(body, viewer["address"])
         except Refusal as e:
             return JSONResponse({"refused": e.said}, status_code=e.status, headers=HEADERS)
         return JSONResponse({"id": taken.id, "run": f"/runs/{taken.id}"}, status_code=201, headers=HEADERS)
+
+    @app.post("/access/removals")
+    async def remove_person(request: Request) -> JSONResponse:
+        """A controller's Remove person: the account switched off now, by a live run; its removal
+        from config proposed once the run is done (removals.py)."""
+        return await person_action(request, "Remove person", lambda b, a: removals.remove(b, a))
+
+    @app.post("/access/restorations")
+    async def put_back(request: Request) -> JSONResponse:
+        """A controller's Put back: a removed account switched on again by a live run; adding the
+        person back to config proposed once the run is done (removals.py)."""
+        return await person_action(request, "Put back", lambda b, a: removals.restore(b, a))
+
+    @app.post("/access/resends")
+    async def resend_invitation(request: Request) -> JSONResponse:
+        """A controller's Resend invitation, by a live run (removals.py)."""
+        return await person_action(request, "Resend invitation", lambda b, a: removals.resend(b, a))
 
     @app.get("/services/{owner}/{name}")
     def page(owner: str, name: str, request: Request) -> HTMLResponse:

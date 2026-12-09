@@ -33,6 +33,7 @@ scenarios("runs.feature")
 scenarios("runpage.feature")
 scenarios("jobs.feature")
 scenarios("removals.feature")
+scenarios("putback.feature")
 
 WARNING = "it migrates the database"
 
@@ -1401,6 +1402,15 @@ class Proposed:
     def __init__(self) -> None:
         self.asked: list[dict] = []
         self.fails = ""
+        self.pulls: list[dict] = []
+        self.problem = ""
+        self.forgotten = 0
+
+    def forget(self) -> None:
+        self.forgotten += 1
+
+    def pending(self, repository):
+        return self.pulls, self.problem
 
     def propose(self, repository, text, blob, change, actor, realm, client, note=""):
         from convergence.proposals import Refusal  # noqa: PLC0415
@@ -1418,7 +1428,8 @@ def _removal_bind(live: Live) -> None:
     from convergence.removals import Removals  # noqa: PLC0415
     w = live.world
     live.proposed = getattr(live, "proposed", None) or Proposed()
-    live.removals = Removals(w.approvals, live.runs, live.proposed, w.engine, site=SITE, log=w.lines.append)
+    live.removals = Removals(w.approvals, live.runs, live.proposed, w.engine, site=SITE, log=w.lines.append,
+                             clock=lambda: w.now)
     w.client = TestClient(create_app(w.engine, Journals(w.storage), w.approvals, w.callers, site=SITE,
                                      key=b"k" * 32, clock=lambda: w.now, runs=live.runs, removals=live.removals))
 
@@ -1587,7 +1598,8 @@ def running_by_controller(live: Live) -> None:
 @then(parsers.parse('the run, read with its token, carries the operation {kind} of "{address}" through "{need}"'))
 def carries_operation(live: Live, kind: str, address: str, need: str) -> None:
     view = _read_as_executor(live, live.run.token).json()
-    assert view["operation"] == {"kind": kind, "need": need, "address": address}, view.get("operation")
+    assert {k: v for k, v in view["operation"].items() if k != "sets"} == {"kind": kind, "need": need,
+                                                                          "address": address}, view.get("operation")
     assert list(view["needs"]) == [need]
 
 
@@ -1613,6 +1625,7 @@ def proposed_removal(live: Live, address: str) -> None:
     assert (asked["realm"], asked["client"]) == ("team", "sustenaut.eu"), asked
     assert f"Keycloak deletes the account 30 days later, on {day}, unless it is put back" in asked["note"], asked
     assert f"{SITE}/runs/{live.run.id}" in asked["note"], asked
+    assert asked["note"].endswith("They were in: data."), asked
     from convergence.proposals import blob_sha  # noqa: PLC0415
     assert asked["blob"] == blob_sha(asked["text"].encode()), asked
 
@@ -1699,3 +1712,137 @@ def block_not_json(live: Live) -> None:
 @given("storage refuses every write")
 def storage_refuses(live: Live) -> None:
     live.world.storage.refuse_writes = True
+
+
+# --- Put back and Resend invitation (putback.feature)
+
+
+@given(parsers.parse('"{address}" was removed, their removal\'s pull request merged'))
+def removed_and_merged(live: Live, address: str) -> None:
+    removes(live, "the controller", address, address)
+    assert live.answer.status_code == 201, live.answer.text
+    walks_to_ready(live, "auth.access:team")
+    live.removals.wait()
+    live.removed = live.run
+    live.proposed.asked.clear()
+    del live.block["people"][address]
+    _state(live, live.block)
+
+
+@given(parsers.parse('"{address}" was removed, their removal\'s pull request closed unmerged'))
+def removed_not_merged(live: Live, address: str) -> None:
+    removes(live, "the controller", address, address)
+    walks_to_ready(live, "auth.access:team")
+    live.removals.wait()
+    live.removed = live.run
+    live.proposed.asked.clear()
+
+
+@given(parsers.parse('"{address}" is in no set in config'))
+def in_no_set(live: Live, address: str) -> None:
+    live.block["people"][address] = {"sets": []}
+    _state(live, live.block)
+
+
+@given(parsers.parse("a proposal for {address} is pending as #{number:d}"))
+def proposal_pending(live: Live, address: str, number: int) -> None:
+    live.proposed.pulls = [{"number": number, "url": "", "title": "", "change": {"change": "join", "address": address,
+                                                                                 "set": "data"}}]
+
+
+@given("the open proposals cannot be read")
+def pending_unreadable(live: Live) -> None:
+    live.proposed.problem = "GitHub 502"
+
+
+@given(parsers.parse("{days:d} days pass"))
+def days_pass(live: Live, days: int) -> None:
+    live.world.now += days * 86400
+
+
+@given("refreshing the clone fails")
+@when("refreshing the clone fails")
+def refresh_fails(live: Live) -> None:
+    def fail(*_: object) -> None:
+        raise OSError("no")
+    live.world.engine.clones.refresh = fail
+
+
+@when(parsers.re(r'(?P<who>the controller|a person with the role convergence) puts back "(?P<address>[^"]+)", '
+                 r'typing "(?P<typed>[^"]+)"'))
+def puts_back(live: Live, who: str, address: str, typed: str) -> None:
+    headers = {"the controller": _controller(), "a person with the role convergence": person()}[who]
+    live.answer = live.world.client.post("/access/restorations", json={"address": address, "confirm": typed},
+                                         headers=headers)
+    live.world.approvals.wait()
+    if live.answer.status_code == 201:
+        live.run = live.runs.runs[live.answer.json()["id"]]
+
+
+@when(parsers.parse('the controller resends "{address}"\'s invitation'))
+def resends(live: Live, address: str) -> None:
+    live.answer = live.world.client.post("/access/resends", json={"address": address}, headers=_controller())
+    live.world.approvals.wait()
+    if live.answer.status_code == 201:
+        live.run = live.runs.runs[live.answer.json()["id"]]
+
+
+@when(parsers.parse('the controller posts the resend "{body}"'))
+def posts_resend(live: Live, body: str) -> None:
+    live.answer = live.world.client.post("/access/resends", content=body,
+                                         headers={**_controller(), "Content-Type": "application/json"})
+
+
+@when(parsers.parse('the controller posts the put back "{body}"'))
+def posts_put_back(live: Live, body: str) -> None:
+    live.answer = live.world.client.post("/access/restorations", content=body,
+                                         headers={**_controller(), "Content-Type": "application/json"})
+
+
+@then(parsers.parse('the run carries the operation {kind} of "{address}" with the sets "{sets}"'))
+def carries_with_sets(live: Live, kind: str, address: str, sets: str) -> None:
+    view = _read_as_executor(live, live.run.token).json()
+    assert view["operation"] == {"kind": kind, "need": "auth.access:team", "address": address,
+                                 "sets": [x for x in sets.split(",") if x]}, view["operation"]
+
+
+@then(parsers.parse('the run carries the operation {kind} of "{address}"'))
+def carries_plain(live: Live, kind: str, address: str) -> None:
+    view = _read_as_executor(live, live.run.token).json()
+    assert view["operation"] == {"kind": kind, "need": "auth.access:team", "address": address}, view["operation"]
+
+
+@then(parsers.parse('the engine proposed adding "{address}" back in "{sets}" as the controller'))
+def proposed_back(live: Live, address: str, sets: str) -> None:
+    live.removals.wait()
+    (asked,) = live.proposed.asked
+    assert asked["change"] == {"change": "add-person", "address": address, "sets": sets.split(",")}, asked
+    assert asked["actor"] == CONTROLLER, asked
+    assert asked["note"].startswith("Put back switched the account on again"), asked
+    assert f"{SITE}/runs/{live.run.id}" in asked["note"], asked
+
+
+@then(parsers.parse('the access page shows "{address}" put back, with the pull request'))
+def page_put_back(live: Live, address: str) -> None:
+    entry = _access(live)["removals"][address]
+    assert entry["kind"] == "restore" and entry["state"] == "done" and entry["put_back_at"], entry
+    assert entry["pull"] == {"number": 12, "url": "https://github.com/Sustenaut/release-state/pull/12"}, entry
+
+
+@then(parsers.parse('the access page shows "{address}" put back, with no pull request: "{said}"'))
+def page_put_back_no_pull(live: Live, address: str, said: str) -> None:
+    entry = _access(live)["removals"][address]
+    assert entry["kind"] == "restore" and entry["state"] == "done", entry
+    assert said in entry["pull"]["error"], entry
+
+
+@then(parsers.parse('the access page shows "{address}"\'s invitation resent'))
+def page_resent(live: Live, address: str) -> None:
+    seen = _access(live)
+    assert seen["resends"][address]["kind"] == "resend" and seen["resends"][address]["state"] == "done", seen
+    assert address not in seen["removals"], seen["removals"]
+
+
+@then("the open proposals were read afresh")
+def read_afresh(live: Live) -> None:
+    assert live.proposed.forgotten >= 1

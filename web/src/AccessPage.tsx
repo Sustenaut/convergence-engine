@@ -27,9 +27,11 @@ export type Change =
 export type Pending = { number: number; url: string; title: string; change: Change | null };
 export type Opened = { number: number; url: string; branch: string; title: string; already?: boolean };
 
-/** A person's latest Remove person: its run, where it is, and once done when Keycloak deletes the
- *  account and the pull request that takes them out of config (or why there is none). */
+/** A person's latest Remove person or Put back (or Resend invitation): its run, where it is, and
+ *  once done when Keycloak deletes the account (or when it was put back) and the pull request that
+ *  takes them out of config or adds them back (or why there is none). */
 export type Removal = {
+  kind?: "remove" | "restore" | "resend";
   run: string;
   state: string;
   ended: boolean;
@@ -37,6 +39,8 @@ export type Removal = {
   started_at: string;
   switched_off_at?: string;
   deleted_on?: string;
+  sets?: string[];
+  put_back_at?: string;
   pull?: { number?: number; url?: string; error?: string };
 };
 
@@ -58,6 +62,7 @@ export type AccessView = {
   viewer?: { address?: string; may_propose?: boolean; why?: string; may_remove?: boolean };
   switched_off?: string[];
   removals?: Record<string, Removal>;
+  resends?: Record<string, Removal>;
   check?: { state: string; summary: string; lines: string[]; checked_at: string; fix: string };
 };
 
@@ -74,11 +79,15 @@ export function AccessPage({
   view,
   propose = api.propose,
   remove = api.remove,
+  restore = api.restore,
+  resend = api.resend,
   now = () => Date.now(),
 }: {
   view: AccessView;
   propose?: (change: Change & { blob: string }) => Promise<Opened>;
   remove?: (address: string) => Promise<{ id: string; run: string }>;
+  restore?: (address: string) => Promise<{ id: string; run: string }>;
+  resend?: (address: string) => Promise<{ id: string; run: string }>;
   now?: () => number;
 }) {
   const check = view.check;
@@ -90,15 +99,22 @@ export function AccessPage({
   const mayRemove = Boolean(view.viewer?.may_remove) && !view.problem;
   const [removals, setRemovals] = useState<Record<string, Removal>>(view.removals ?? {});
 
-  async function removePerson(address: string) {
+  // A controller's action on one person, as a live run: Remove person, Put back, Resend invitation.
+  async function act(
+    address: string,
+    run: (address: string) => Promise<{ id: string; run: string }>,
+    kind: "remove" | "restore" | "resend",
+    saying: string,
+  ) {
     setBusy(true);
     try {
-      const started = await remove(address);
-      setRemovals((now) => ({
-        ...now,
-        [address]: { run: started.run, state: "planning", ended: false, why: "", started_at: new Date().toISOString() },
-      }));
-      setSaid({ tone: "success", text: `Removing ${address}: follow its run`, href: started.run });
+      const started = await run(address);
+      if (kind !== "resend")
+        setRemovals((now) => ({
+          ...now,
+          [address]: { kind, run: started.run, state: "planning", ended: false, why: "", started_at: new Date().toISOString() },
+        }));
+      setSaid({ tone: "success", text: `${saying} ${address}: follow its run`, href: started.run });
     } catch (e) {
       const refused = e instanceof Refused ? e : new Refused(String(e));
       setSaid({ tone: "danger", text: refused.message });
@@ -106,6 +122,9 @@ export function AccessPage({
       setBusy(false);
     }
   }
+  const removePerson = (address: string) => act(address, remove, "remove", "Removing");
+  const putBack = (address: string) => act(address, restore, "restore", "Putting back");
+  const resendTo = (address: string) => act(address, resend, "resend", "Sending the invitation again to");
 
   async function send(change: Change) {
     setBusy(true);
@@ -211,17 +230,27 @@ export function AccessPage({
             switchedOff={view.switched_off ?? []}
             pending={pending}
             mayPropose={mayPropose}
+            mayRemove={mayRemove}
             busy={busy}
             now={now}
             propose={(address) => send({ change: "remove", address })}
+            putBack={putBack}
           />
           {mayRemove && (
-            <RemovePerson
-              people={people.map((p) => p.address).filter((a) => !removals[a] || removals[a].ended)}
-              self={view.viewer?.address ?? ""}
-              busy={busy}
-              remove={removePerson}
-            />
+            <div className="grid gap-6 md:grid-cols-2">
+              <RemovePerson
+                people={people.map((p) => p.address).filter((a) => !removals[a] || removals[a].ended)}
+                self={view.viewer?.address ?? ""}
+                busy={busy}
+                remove={removePerson}
+              />
+              <ResendInvitation
+                people={people.map((p) => p.address).filter((a) => !(view.switched_off ?? []).includes(a))}
+                resends={view.resends ?? {}}
+                busy={busy}
+                resend={resendTo}
+              />
+            </div>
           )}
           {pending.length > 0 && (
             <Panel eyebrow="Waiting for review" title="Open proposals">
@@ -352,17 +381,21 @@ function Removals({
   switchedOff,
   pending,
   mayPropose,
+  mayRemove,
   busy,
   now,
   propose,
+  putBack,
 }: {
   removals: Record<string, Removal>;
   switchedOff: string[];
   pending: Pending[];
   mayPropose: boolean;
+  mayRemove: boolean;
   busy: boolean;
   now: () => number;
   propose: (address: string) => Promise<void>;
+  putBack: (address: string) => Promise<void>;
 }) {
   const proposed = (address: string) =>
     pending.some((p) => p.change?.change === "remove" && p.change.address === address);
@@ -380,7 +413,16 @@ function Removals({
       <ul className="m-0 flex flex-col gap-3 pl-0 list-none">
         {shown.map(([address, r]) => (
           <li key={address}>
-            <RemovalLine address={address} removal={withPending(address, r)} now={now} />
+            {r.kind === "restore" ? (
+              <PutBackLine address={address} putBack={r} />
+            ) : (
+              <RemovalLine
+                address={address}
+                removal={withPending(address, r)}
+                now={now}
+                putBack={mayRemove && !busy ? putBack : undefined}
+              />
+            )}
           </li>
         ))}
         {leftover.map((address) => (
@@ -398,7 +440,17 @@ function Removals({
   );
 }
 
-function RemovalLine({ address, removal: r, now }: { address: string; removal: Removal; now: () => number }) {
+function RemovalLine({
+  address,
+  removal: r,
+  now,
+  putBack,
+}: {
+  address: string;
+  removal: Removal;
+  now: () => number;
+  putBack?: (address: string) => Promise<void>;
+}) {
   const run = (
     <a href={r.run} target="_blank" rel="noreferrer">
       its run
@@ -419,18 +471,107 @@ function RemovalLine({ address, removal: r, now }: { address: string; removal: R
         switch it off in the Keycloak admin console.
       </Callout>
     );
+  const today = new Date(now()).toISOString().slice(0, 10);
+  const kept = Boolean(r.deleted_on) && (r.deleted_on ?? "") > today;
+  return (
+    <div className="flex flex-col gap-2">
+      <span>
+        {address}: switched off {r.switched_off_at} ({run}). Keycloak deletes the account on {r.deleted_on} unless it
+        is put back.{" "}
+        {r.pull?.number ? (
+          <PendingTag href={r.pull.url ?? ""} newTabLabel="opens in a new tab">
+            #{r.pull.number} removes them from config
+          </PendingTag>
+        ) : (
+          r.pull?.error && <>No pull request: {r.pull.error}.</>
+        )}
+      </span>
+      {putBack && kept && (
+        <ConfirmByName
+          name={address}
+          summary={`Put ${address} back`}
+          warning={`Their account is switched on again now, by a run, and they get a new invitation; then a pull request adds them back to config${r.sets?.length ? ` in ${r.sets.join(", ")}` : ""}. Until it merges and a Fulfil runs, they are in no set.`}
+          prompt={`Type ${address} to put them back`}
+          action="Put back now"
+          onConfirm={(name) => void putBack(name)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A person's latest Put back: running, failed, or done with the pull request that adds them back. */
+function PutBackLine({ address, putBack: r }: { address: string; putBack: Removal }) {
+  const run = (
+    <a href={r.run} target="_blank" rel="noreferrer">
+      its run
+    </a>
+  );
+  if (!r.ended)
+    return (
+      <span>
+        Putting {address} back ({run}): the account stays switched off until this ends.
+      </span>
+    );
+  if (ENDED_BADLY.has(r.state))
+    return (
+      <Callout tone="danger">
+        Putting {address} back did not finish ({r.state}
+        {r.why ? `: ${r.why}` : ""}; {run}). The account is still switched off: switch it on in the Keycloak admin
+        console, or try again.
+      </Callout>
+    );
   return (
     <span>
-      {address}: switched off {r.switched_off_at} ({run}). Keycloak deletes the account on {r.deleted_on} unless it is
-      put back.{" "}
+      {address}: put back {r.put_back_at} ({run}), with a new invitation.{" "}
       {r.pull?.number ? (
         <PendingTag href={r.pull.url ?? ""} newTabLabel="opens in a new tab">
-          #{r.pull.number} removes them from config
+          #{r.pull.number} adds them back to config
         </PendingTag>
       ) : (
         r.pull?.error && <>No pull request: {r.pull.error}.</>
       )}
     </span>
+  );
+}
+
+/** A controller's Resend invitation: the person chosen, sent again by a run. */
+function ResendInvitation({
+  people,
+  resends,
+  busy,
+  resend,
+}: {
+  people: string[];
+  resends: Record<string, Removal>;
+  busy: boolean;
+  resend: (address: string) => Promise<void>;
+}) {
+  const [chosen, setChosen] = useState(people[0] ?? "");
+  if (people.length === 0) return null;
+  const last = resends[chosen];
+  return (
+    <FormSection legend="Send an invitation again">
+      <Field label="Invited person">
+        <select className={inputClass} value={chosen} onChange={(e) => setChosen(e.target.value)}>
+          {people.map((a) => (
+            <option key={a}>{a}</option>
+          ))}
+        </select>
+      </Field>
+      {last && (
+        <p className="m-0 text-sm text-muted">
+          Last sent again by{" "}
+          <a href={last.run} target="_blank" rel="noreferrer">
+            a run
+          </a>{" "}
+          that {last.ended ? `ended ${last.state}` : "is still running"}.
+        </p>
+      )}
+      <Button disabled={busy || !chosen} onClick={() => void resend(chosen)}>
+        Send the invitation again
+      </Button>
+    </FormSection>
   );
 }
 
