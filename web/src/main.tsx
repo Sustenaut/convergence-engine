@@ -2,13 +2,15 @@
 // block, #page-data), draws the run, or the Start a run form, in place of the page's script-less
 // view, and keeps it current.
 import { createRoot } from "react-dom/client";
+import { AccessPage, type AccessView } from "./AccessPage";
 import { RunPage } from "./RunPage";
 import { StartPage } from "./StartPage";
 import type { Run } from "./view";
 
 type PageData =
   | { kind: "run"; run: Run; may_act: boolean }
-  | { kind: "new"; services: Record<string, string[]> };
+  | { kind: "new"; services: Record<string, string[]> }
+  | { kind: "access"; access: AccessView };
 
 const block = document.getElementById("page-data");
 const root = document.getElementById("page");
@@ -16,6 +18,12 @@ if (block && root) {
   const data = JSON.parse(block.textContent ?? "{}") as PageData;
   root.replaceChildren();
   createRoot(root).render(
-    data.kind === "run" ? <RunPage initial={data.run} mayAct={data.may_act} /> : <StartPage services={data.services} />,
+    data.kind === "run" ? (
+      <RunPage initial={data.run} mayAct={data.may_act} />
+    ) : data.kind === "access" ? (
+      <AccessPage view={data.access} />
+    ) : (
+      <StartPage services={data.services} />
+    ),
   );
 }

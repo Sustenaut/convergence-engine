@@ -157,3 +157,26 @@ def theme_copy(tmp_path: Path, monkeypatch) -> None:
 @when("the theme is loaded")
 def theme_loaded(ctx) -> None:
     ctx.attempt(page._theme)  # noqa: SLF001 - what the app serves
+
+
+@given(parsers.parse('the access converger\'s last check in {slug} was {state}, saying "{line}"'))
+def walked_access(world: World, slug: str, state: str, line: str) -> None:
+    document = journal(slug, "", {"auth.access:team": state}, details={"auth.access:team": [line]})
+    walk = Walk(slug, "2026-11-10T06:00:00Z", 2.5, [document])
+    world.engine.status.services[slug] = Service(slug, walk, "", walk.started_at)
+
+
+@given(parsers.parse('{slug}\'s state.json gives {address} the sets "{sets}" and the controller "{controller}"'))
+def state_access(world: World, slug: str, address: str, sets: str, controller: str) -> None:
+    clone = world.engine.clones.path(slug)
+    clone.mkdir(parents=True, exist_ok=True)
+    block = {"controllers": [controller], "people": {address: {"sets": [s.strip() for s in sets.split(",")]}},
+             "sets": {"data": {"description": "Explore the datasets"}}}
+    (clone / "state.json").write_text(json.dumps({"owner": "Sustenaut", "repos": {}, "access": block}))
+
+
+@given(parsers.parse("{slug}'s state.json has no access block"))
+def state_without_access(world: World, slug: str) -> None:
+    clone = world.engine.clones.path(slug)
+    clone.mkdir(parents=True, exist_ok=True)
+    (clone / "state.json").write_text(json.dumps({"owner": "Sustenaut", "repos": {}}))
