@@ -17,9 +17,17 @@ Feature: Live runs walked by a Job in the service's namespace
     And it made the Secret "run-<id>" in "notifier", owned by the Job, holding the run's token and the GitHub token minted for the run
     And the Job reads that GitHub token from its Secret as GITHUB_TOKEN and GH_TOKEN, naming no credential itself
     And the Secret holds no credential of the engine's own
+    And the Job walks on the plane, as the engine's own walks do, saying who approved the run
     And the run records the commit "cccccccccccccccccccccccccccccccccccccccc" and the image "ghcr.io/sustenaut/convergence-executor:1"
     And the journal notes "its Job run-<id> walks commit cccccccccccc in notifier"
     And nothing was walked by the engine itself
+
+  Scenario: The secrets the engine gives a repository's walks reach its Job through the run's Secret alone
+    Given the Job executor, and the live needs "k8s.secret:a" missing
+    And the engine gives this repository's walks "READER_SECRET" from a file holding "reader-value"
+    When a GitHub run asks for a live fulfil
+    And the person approves the run
+    Then the run's Secret holds "reader-value" for "READER_SECRET", which the Job reads as READER_SECRET
 
   Scenario: The Job's executor walks the run with its token, and the run ends as it reports
     Given the Job executor, and the live needs "k8s.secret:a" missing
