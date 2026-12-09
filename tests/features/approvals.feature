@@ -384,10 +384,11 @@ Feature: Requests a person approves first
       | the person                    | maybe    | the person's form              | 400    |
       | the person                    | approve  | a form for a request not there | 404    |
 
-  Scenario: The page shows no buttons to a person without the role
+  Scenario: A signed-in person without the role is turned away, pointed to the access page
     Given a GitHub run asked for a gate with the plan "x"
     When a person without the role opens the request's page
-    Then Approve and Decline are shown disabled, saying "Sign in with the role convergence to decide"
+    Then the answer is 403
+    And the answer includes "is open to every team member"
 
   Scenario: A press's request shows no Approve while its own approval is on its way
     Given the person's Fulfil of the unit "notifier" has its plan and awaits its own approval

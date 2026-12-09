@@ -28,6 +28,13 @@
       "mode": "required"
     },
     {
+      "plugin": "github.edit-pr",
+      "paths": [
+        "src/convergence/proposals.py"
+      ],
+      "mode": "required"
+    },
+    {
       "plugin": "github.ghcr",
       "paths": [
         ".github/workflows/deploy.yml",

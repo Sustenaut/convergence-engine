@@ -119,7 +119,8 @@
         "realm": "team",
         "roles": [
           {"name": "convergence", "description": "Use the convergence engine: runs, approvals, live run pages", "set": "convergence"},
-          {"name": "docs-reviewers", "description": "Sign off docs on the engine's approvals page", "set": "docs-reviewers"}
+          {"name": "docs-reviewers", "description": "Sign off docs on the engine's approvals page", "set": "docs-reviewers"},
+          {"name": "access-proposer", "description": "Propose team access changes on the engine's access page, as pull requests", "set": "access-proposer"}
         ],
         "auth": "https://auth.sustenaut.eu/realms/team",
         "domain": "sustenaut.eu",
