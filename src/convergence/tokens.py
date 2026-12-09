@@ -19,9 +19,10 @@ from typing import Any
 PLUGIN = "github.app-token"
 API = "https://api.github.com"
 # What a check reads: the repositories, their Actions runs, secrets' and variables' names,
-# environments, and deployments (auth.access reads its last apply from one). Never any write.
+# environments, deployments (auth.access reads its last apply from one), and pull requests (the
+# access page lists release-state's open proposals). Never any write.
 READ = {"contents": "read", "metadata": "read", "actions": "read", "secrets": "read",
-        "actions_variables": "read", "environments": "read", "deployments": "read"}
+        "actions_variables": "read", "environments": "read", "deployments": "read", "pull_requests": "read"}
 # What a person's Fulfil may do (github-app.json's permissions before proposals): named, so the
 # App's contents and pull-request write, there for proposals, never reach a walk.
 WRITE = {"contents": "read", "metadata": "read", "actions": "write", "secrets": "write",
