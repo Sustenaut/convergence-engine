@@ -108,6 +108,13 @@ Feature: The access page
     When I press "Propose removing bob@example.org from config"
     Then the engine was asked to propose '{"change":"remove","address":"bob@example.org","blob":"b10b"}'
 
+  Scenario: After the engine restarts, a done removal shows its open pull request
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", its pull request unknown
+    And the open proposal #14 removes bob@example.org
+    When the access page is drawn
+    Then the page shows "#14 removes them from config"
+
   Scenario: A removal already proposed is said so
     Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
     And I may propose

@@ -178,6 +178,21 @@ Given(
   },
 );
 
+Given(
+  "{word}'s removal ended {string}, switched off {string}, its pull request unknown",
+  (world: World, address: string, _state: string, at: string) => {
+    world.access.removals = { [address]: done(at) };
+  },
+);
+
+Given("the open proposal #{int} removes {word}", (world: World, n: number, address: string) => {
+  const change: Change = { change: "remove", address };
+  world.access.pending = [
+    ...(world.access.pending ?? []),
+    { number: n, url: `https://github.com/o/r/pull/${n}`, title: `access: remove ${address}`, change },
+  ];
+});
+
 Given("{word}'s removal ended {string}, saying {string}", (world: World, address: string, state: string, why: string) => {
   world.access.removals = {
     [address]: { run: "/runs/r1", state, ended: true, why, started_at: "2026-12-09T20:00:00Z" },

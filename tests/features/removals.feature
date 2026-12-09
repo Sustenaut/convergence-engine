@@ -30,6 +30,12 @@ Feature: Remove person, as a live run
     And the engine proposed removing "anna@example.org" as the controller, saying Keycloak deletes the account 30 days later
     And the access page shows "anna@example.org" removed, with the day Keycloak deletes the account and the pull request
 
+  Scenario: A removal done since the last check is not pressed again
+    When the controller removes "anna@example.org", typing "anna@example.org"
+    And the run's executor walks "auth.access:team" to ready, and exits 0
+    And the controller removes "anna@example.org", typing "anna@example.org"
+    Then the answer is 409, saying "propose their removal from config"
+
   Scenario: A run that does not end done proposes nothing, and the page says why
     When the controller removes "anna@example.org", typing "anna@example.org"
     And the run's executor posts the event "auth.access:team" from "waiting" to "checking"

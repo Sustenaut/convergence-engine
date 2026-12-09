@@ -368,13 +368,19 @@ function Removals({
     pending.some((p) => p.change?.change === "remove" && p.change.address === address);
   const leftover = switchedOff.filter((a) => !proposed(a) && !removals[a]?.pull?.number);
   const shown = Object.entries(removals);
+  // The engine keeps the pull request it opened in memory: after a restart, the open removal
+  // proposal for the address stands in for it.
+  const withPending = (address: string, r: Removal): Removal => {
+    const open = pending.find((p) => p.change?.change === "remove" && p.change.address === address);
+    return r.pull?.number || !open ? r : { ...r, pull: { number: open.number, url: open.url } };
+  };
   if (shown.length === 0 && leftover.length === 0) return null;
   return (
     <Panel eyebrow="Remove person" title="Removals">
       <ul className="m-0 flex flex-col gap-3 pl-0 list-none">
         {shown.map(([address, r]) => (
           <li key={address}>
-            <RemovalLine address={address} removal={r} now={now} />
+            <RemovalLine address={address} removal={withPending(address, r)} now={now} />
           </li>
         ))}
         {leftover.map((address) => (

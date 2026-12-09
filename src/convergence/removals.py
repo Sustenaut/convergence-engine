@@ -91,7 +91,10 @@ class Removals:
             raise Refusal(f"{address} is a controller: controllers are changed by hand")
         if address not in (block.get("people") or {}):
             raise Refusal(f"{address} is not in the access config")
-        if address in access.switched_off(found[1]):
+        latest = self.of().get(address, {})
+        checked = str(found[1].get("checked_at") or "")
+        if address in access.switched_off(found[1]) or latest.get("switched_off_at", "") > checked:
+            # The check says so, or a removal done since the check did (the next round's check will).
             raise Refusal(f"{address}'s account is already switched off: propose their removal from config")
         taken = self.approvals.operate(repository, unit, {"kind": OPERATION, "need": need, "address": address}, actor)
         if isinstance(taken, str):
