@@ -214,6 +214,7 @@ class Ask:
     modes: dict[str, str] = field(default_factory=dict)  # a live run's modes by need, as asked
     group: str = ""  # a gate's: the team-realm group whose members alone see and decide it
     decided_by: dict[str, str] = field(default_factory=dict)  # email, subject and group of who decided
+    operation: dict[str, str] = field(default_factory=dict)  # a live run's one operation (runs.py), as asked
 
     def visible_to(self, groups: set[str] | frozenset[str]) -> bool:
         """Whether a signed-in person in `groups` may see and decide it."""
@@ -234,7 +235,8 @@ class Ask:
                 "expires_at": self.expires_at, "state": self.state, "plan": self.plan, "text": self.text,
                 "plan_sha256": self.plan_sha256, "changes": self.changes, "approver": self.approver,
                 "error": self.error, "note": self.note, "said": self.said[-60:], "needs": self.needs,
-                "mode": self.mode, "modes": self.modes, "group": self.group, "decided_by": self.decided_by}
+                "mode": self.mode, "modes": self.modes, "group": self.group, "decided_by": self.decided_by,
+                **({"operation": self.operation} if self.operation else {})}
 
     @classmethod
     def from_record(cls, data: dict[str, Any]) -> Ask:
@@ -418,6 +420,39 @@ class Approvals:
             return "the journal refused it: nothing was started"
         if taken.mode == "live":
             self.runs.create(taken)
+        self._thread(self._plan, taken)
+        return taken
+
+    def operate(self, repository: str, unit: str, operation: dict[str, str], actor: str) -> Ask | str:
+        """A signed-in person's operation through one need of a unit (runs.py: such as Remove person,
+        `access-remove`), approved by them once planned: a live run of that need alone, walked by the
+        unit's Job, or why not. Only a unit fulfilled as a Job runs one: the engine's own executor
+        walks needs, and would walk the need as a fulfil."""
+        reason = self.engine.can_fulfil(repository, unit)
+        if reason:
+            return REASONS[reason]
+        documents = self.engine.status.services[repository].last.documents
+        if not any(n["id"] == operation["need"] for d in documents if d["service"]["unit"] == unit
+                   for n in d["needs"]):
+            return f"the unit {unit} has no need {operation['need']}"
+        try:
+            job = self.engine.wants_job(repository, unit)
+        except ValueError as e:
+            return str(e)
+        if not job or self.runs is None:
+            return "an operation runs only as the unit's Job, and this unit is not fulfilled as one"
+        now = self.clock()
+        new = Ask(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", "fulfil",
+                  Requester("person", actor, actor=actor), repository, unit, now, now + self.seconds,
+                  approve_on_plan=actor, mode="live", operation=dict(operation))
+        with self._lock:  # one at a time: a second press while the first's run lasts is refused
+            if any(not a.ended and a.operation == operation for a in self.asks.values()):
+                return "that is already running: wait for its run to end"
+            try:
+                taken = self._take(new, "planning")
+            except Refused:
+                return "the journal refused it: nothing was started"
+        self.runs.create(taken)
         self._thread(self._plan, taken)
         return taken
 

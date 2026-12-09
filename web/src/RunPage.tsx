@@ -130,6 +130,9 @@ export function RunPage({ initial, mayAct, now = () => Date.now() }: { initial: 
           <span key="id" className="font-mono">{run.id}</span>,
           ...(run.commit ? [<span key="commit" className="font-mono" title={run.commit}>commit {run.commit.slice(0, 12)}</span>] : []),
           ...(run.commit && run.image ? [<span key="image" className="font-mono">{run.image}</span>] : []),
+          ...(run.operation
+            ? [<span key="operation">{`${run.operation.kind} ${run.operation.address ?? ""} through ${run.operation.need}`}</span>]
+            : []),
         ]}
         explain={explain}
         primary={

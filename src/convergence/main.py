@@ -89,8 +89,11 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     from .proposals import GitHub, Proposals
     # The access page's proposals: read with the rounds' token, proposed with one minted for each.
     proposals = Proposals(GitHub(caller, tokens.read, tokens.propose), lambda: engine.status.round_ended)
+    from .removals import Removals
+    # Remove person: a live run switches the account off, then a proposal takes it out of config.
+    removals = Removals(approvals, runs, proposals, engine, site=s.site)
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
-                      proposals=proposals)
+                      proposals=proposals, removals=removals)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

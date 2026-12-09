@@ -16,6 +16,7 @@ the open proposals (proposals.py), and whether the person looking may propose.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,9 @@ from .proposals import blob_sha
 NEED_TYPE = "auth.access"
 FILE = "state.json"
 BLOCK = "access"
+# The converger's check reports an account switched off (stamped) that config still names in
+# this line, one per set (pubdeploy's access plan): the removals to propose.
+OFF = re.compile(r"^(\S+) is in config for .*, and their account is switched off or removed")
 
 
 def converger(services: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
@@ -36,6 +40,22 @@ def converger(services: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, 
                 if need.get("type") == NEED_TYPE:
                     return repository, need, document.get("walk") or {}
     return None
+
+
+def unit_of(services: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The repository, unit and need id of the auth.access need, as the last walk shows it."""
+    for repository, service in sorted(services.items()):
+        last = getattr(service, "last", None)
+        for document in getattr(last, "documents", None) or []:
+            for need in document.get("needs") or []:
+                if need.get("type") == NEED_TYPE:
+                    return repository, str(document["service"]["unit"]), str(need["id"])
+    return None
+
+
+def switched_off(need: dict[str, Any]) -> set[str]:
+    """The addresses config names whose accounts the converger's last check found switched off."""
+    return {m.group(1) for d in need.get("details") or [] if (m := OFF.match(str(d)))}
 
 
 def config(clone: Path) -> tuple[dict[str, Any] | None, str]:
@@ -64,12 +84,13 @@ def target(clone: Path) -> tuple[str, str]:
 
 
 def view(services: dict[str, Any], clone_of: Any, head_of: Any = None, proposals: Any = None,
-         viewer: dict[str, Any] | None = None) -> dict[str, Any]:
+         viewer: dict[str, Any] | None = None, removals: Any = None) -> dict[str, Any]:
     """What the page draws: the people and their sets as config gives them, the controllers,
     the sets the converger would hold, and the converger's last check. `clone_of(repository)`
     is the engine's clone of a repository (a Path); `head_of(repository)` its commit;
     `proposals` (proposals.Proposals) reads what the needs declare and the open proposals;
-    `viewer` is who is looking and whether they may propose."""
+    `viewer` is who is looking and whether they may propose or remove; `removals`
+    (removals.Removals) each address's latest Remove person."""
     found = converger(services)
     if found is None:
         return {"problem": "no walk has shown an auth.access need yet: the page fills in after the next round"}
@@ -91,7 +112,8 @@ def view(services: dict[str, Any], clone_of: Any, head_of: Any = None, proposals
     sets = {s for row in rows for s in row["sets"]} | set(overrides)
     described = {name: str(o.get("description") or "") for name, o in overrides.items() if isinstance(o, dict)}
     out: dict[str, Any] = {"repository": repository, "controllers": controllers, "viewer": viewer or {},
-                           "check": check}
+                           "check": check, "switched_off": sorted(switched_off(need) & set(people)),
+                           "removals": removals.of() if removals is not None else {}}
     clone = clone_of(repository)
     out["blob"] = blob_sha((clone / FILE).read_bytes())
     out["commit"] = head_of(repository) if head_of else ""

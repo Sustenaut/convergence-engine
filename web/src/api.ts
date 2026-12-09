@@ -48,6 +48,8 @@ export const api = {
   /** An access change, proposed as a pull request on the repository that holds the access config. */
   propose: (change: Record<string, unknown>) =>
     post<{ number: number; url: string; branch: string; title: string }>("/access/proposals", change),
+  /** Remove person: the account switched off by a live run, whose page `run` is. */
+  remove: (address: string) => post<{ id: string; run: string }>("/access/removals", { address, confirm: address }),
   start: async (body: unknown): Promise<string> => {
     const run = await post<Run>("/runs", body);
     return `/runs/${run.id}`;

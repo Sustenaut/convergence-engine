@@ -124,6 +124,7 @@ class Run:
     token: str = ""  # a remote executor's bearer for GET /runs/ID and its events: never kept or shown
     cancelled: list[str] = field(default_factory=list)  # needs a person cancelled by name, for a remote executor
     documents: list[dict[str, Any]] = field(default_factory=list)  # the needs' journals, for the facts
+    operation: dict[str, str] = field(default_factory=dict)  # its one operation, through its one need
 
     @property
     def ended(self) -> bool:
@@ -138,7 +139,7 @@ class Run:
                 "journal": self.journal, "image": self.image, "commit": self.commit, "created_at": _iso(self.created_at),
                 "expires_at": _iso(self.expires_at), "github_run_url": self.github_run_url,
                 "parallel": self.parallel, "approver": self.approver, "modes": self.modes,
-                "cancelled": self.cancelled}
+                "cancelled": self.cancelled, **({"operation": self.operation} if self.operation else {})}
 
     @classmethod
     def from_record(cls, data: dict[str, Any]) -> Run:
@@ -148,9 +149,9 @@ class Run:
                   journal=data.get("journal") or [], image=data.get("image", ""), commit=data.get("commit", ""),
                   github_run_url=data.get("github_run_url", ""), parallel=data.get("parallel", 4),
                   approver=data.get("approver", ""), modes=data.get("modes") or {},
-                  cancelled=list(data.get("cancelled") or []))
+                  cancelled=list(data.get("cancelled") or []), operation=dict(data.get("operation") or {}))
         if run.machine:
-            run.needs = needs_of_machine(run.machine, run.modes)
+            run.needs = only(needs_of_machine(run.machine, run.modes), run.operation)
         replay(run)
         return run
 
@@ -259,10 +260,31 @@ def actor(by: str, viewer: str = "") -> str:
     return "a person" if EMAIL.fullmatch(by) else public(by)
 
 
-def run_key(plan: list[dict[str, str]], needs: dict[str, Need]) -> str:
-    """The plan's key, which the approval binds to: each need's name, state, grade and mode."""
+def run_key(plan: list[dict[str, str]], needs: dict[str, Need], operation: dict[str, str] | None = None) -> str:
+    """The plan's key, which the approval binds to: each need's name, state, grade and mode, and
+    the run's operation, so an approved run is never aimed at another address."""
     return plan_sha256([{"need": n["need"], "state": n["state"], "grade": n["grade"],
-                         "mode": needs[n["need"]].mode if n["need"] in needs else "fulfil"} for n in plan])
+                         "mode": needs[n["need"]].mode if n["need"] in needs else "fulfil"} for n in plan]
+                       + ([{"operation": operation}] if operation else []))
+
+
+def only(needs: dict[str, Need], operation: dict[str, str]) -> dict[str, Need]:
+    """A run's needs: with an operation, its need alone, a fulfil (the executor runs the
+    operation's command in place of its fulfil walk), after nothing."""
+    if not operation:
+        return needs
+    kept = {name: need for name, need in needs.items() if name == operation["need"]}
+    for need in kept.values():
+        need.mode, need.after = "fulfil", []
+    return kept
+
+
+def operation_plan(operation: dict[str, str], journal: dict[str, Any]) -> list[dict[str, str]]:
+    """An operation run's plan: its need as the plan walk found it, and what the operation does."""
+    found = next(n for n in journal["needs"] if n["id"] == operation["need"])
+    return [{"need": str(found["id"]), "name": str(found.get("name") or ""), "type": str(found["type"]),
+             "state": str(found["state"]), "grade": str(found["grade"]),
+             "change": f"{operation['kind']}: {operation.get('address', '')}".strip(": ")}]
 
 
 class Refusal(Exception):
@@ -283,6 +305,7 @@ class Runs:
         self.engine = approvals.engine
         self.image, self.poll_ms = image, poll_ms
         self.runs: dict[str, Run] = {}
+        self.ended_hooks: list[Callable[[Run], None]] = []  # each told of a run's end (removals.py)
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
         approvals.runs = self
@@ -344,7 +367,7 @@ class Runs:
     def create(self, ask: Ask) -> Run:
         run = Run(ask.id, ask.id, ask.repository, ask.unit, ask.kind, ask.created_at, ask.expires_at,
                   image=self.image, github_run_url=ask.run_url, modes=dict(ask.modes),
-                  token=secrets.token_urlsafe(24))
+                  token=secrets.token_urlsafe(24), operation=dict(ask.operation))
         with self.lock:
             self.runs[run.id] = run
             self._note(run, {"need": "", "from": "", "to": "planning", "by": ask.requester.name})
@@ -365,15 +388,19 @@ class Runs:
         if isinstance(machine, str):
             self._finish(run, "failed", machine)
             return
+        needs = only(needs_of_machine(machine, run.modes), run.operation)
+        if run.operation and not (needs and any(n["id"] == run.operation["need"] for n in journal["needs"])):
+            self._finish(run, "failed", f"the unit has no need {run.operation['need']}: its operation runs through it")
+            return
         with self.lock:
             run.machine = machine
             run.parallel = int((machine.get("meta") or {}).get("parallel") or 4)
-            run.needs = needs_of_machine(machine, run.modes)
+            run.needs = needs
             if run.mode == "check":  # a check fulfils nothing, whatever a need's mode says
                 for need in run.needs.values():
                     need.mode = "check"
-            run.plan = plan_of(journal)
-            run.plan_key = run_key(run.plan, run.needs)
+            run.plan = operation_plan(run.operation, journal) if run.operation else plan_of(journal)
+            run.plan_key = run_key(run.plan, run.needs, run.operation)
         if run.mode == "check":  # read-only: it walks at once, and nobody is asked anything
             try:
                 self.approvals._move(ask, "running", "engine", plan=run.plan, plan_sha256=run.plan_key)  # noqa: SLF001
@@ -387,7 +414,7 @@ class Runs:
             return
         wanted = [n for n in run.plan if run.needs.get(n["need"], Need(n["need"])).mode == "fulfil"]
         ended = nothing_to_fulfil(wanted) if wanted else ("done", "nothing the engine can fulfil: every need is to check")
-        if ended is not None:  # nothing to approve, as an inline fulfil (#18)
+        if ended is not None and not run.operation:  # nothing to approve, as an inline fulfil (#18); an operation always acts
             self._finish(run, *ended, needs=journal)
             return
         try:
@@ -462,6 +489,8 @@ class Runs:
         """A need's mode, switched before approval, which freezes them: the plan's key again."""
         if mode not in ("check", "fulfil"):
             raise Refusal(400, "a need's mode is check or fulfil")
+        if run.operation:
+            raise Refusal(409, "an operation's run has one need, which it fulfils: no mode to switch")
         with self.lock:
             if run.state not in ("planning", "awaiting"):
                 raise Refusal(409, f"the run is {run.state}: its modes froze at approval")
@@ -470,7 +499,7 @@ class Runs:
             run.modes[name] = mode
             if name in run.needs:
                 run.needs[name].mode, run.needs[name].chart = mode, None
-            run.plan_key = run_key(run.plan, run.needs)
+            run.plan_key = run_key(run.plan, run.needs, run.operation)
             ask = self.approvals.asks[run.request_id]
             ask.modes, ask.plan_sha256 = dict(run.modes), run.plan_key if run.plan else ask.plan_sha256
             self._note(run, {"need": name, "from": "", "to": f"mode {mode}", "by": actor})
@@ -578,6 +607,8 @@ class Runs:
             self.approvals._end(ask, state, "engine", needs=listed, plan=run.plan,  # noqa: SLF001
                                 plan_sha256=run.plan_key or ask.plan_sha256,
                                 **({"error": why} if failed and why else {"note": why} if why else {}))
+        for hook in self.ended_hooks:  # each returns at once (removals.py proposes in a thread of its own)
+            hook(run)
 
     # --- What a reader sees
 

@@ -75,9 +75,51 @@ Feature: Proposing access changes
       | {"change": "grant", "set": "data", "permission": "sustenaut.eu/data"}       | 409    | makes no difference                                 |
       | {"change": "grant", "set": "docs", "permission": "sustenaut.eu/docs"}       | 409    | docs already holds sustenaut.eu/docs                |
       | {"change": "controllers"}                                                   | 400    | a proposal is                                       |
+      | {"change": "remove"}                                                        | 400    | a person is needed                                  |
+      | {"change": "remove", "address": "anna@example.org"}                         | 409    | anna@example.org's account is not switched off      |
       | {"change": "join", "address": "anna@example.org", "set": "Not A Set"}       | 409    | the access config would not be sound                |
       | {"change": "join", "address": "anna@example.org", "set": "ghosts"}          | 409    | a set no permission reaches                         |
       | {"change": "grant", "set": "docs", "permission": "sustenaut.eu/nothing"}    | 409    | which no need declares                              |
+
+  Scenario: A switched-off account is proposed out of config
+    Given I am a controller
+    And the converger's last check found anna@example.org switched off
+    When I propose:
+      """
+      {"change": "remove", "address": "anna@example.org"}
+      """
+    Then the answer is 201
+    And the pull request is titled "access: remove anna@example.org"
+    And the pull request's body includes "- take anna@example.org out of the set data"
+    And the commit's state.json names no anna@example.org
+
+  Scenario: A removal already proposed is answered with its pull request, and nothing more is opened
+    Given I am a controller
+    And the converger's last check found anna@example.org switched off
+    And release-state has the open proposal #9 removing anna@example.org
+    When I propose:
+      """
+      {"change": "remove", "address": "anna@example.org"}
+      """
+    Then the answer is 200
+    And the answer includes "pull/9"
+    And no pull request was opened
+
+  Scenario: A switched-off account config no longer names is not proposed out of it
+    Given I am a controller
+    And the converger's last check found bob@example.org switched off
+    When I propose:
+      """
+      {"change": "remove", "address": "bob@example.org"}
+      """
+    Then the answer is 409
+    And the answer includes "bob@example.org is not in the access config"
+
+  Scenario: An engine that removes nobody refuses Remove person
+    Given I am a controller
+    When I remove "anna@example.org"
+    Then the answer is 403
+    And the answer includes "This engine removes nobody"
 
   Scenario: A page read before state.json changed is stale
     Given I am a controller

@@ -32,6 +32,7 @@ from .world import REPOSITORY, SITE, WHO, World, answered, person
 scenarios("runs.feature")
 scenarios("runpage.feature")
 scenarios("jobs.feature")
+scenarios("removals.feature")
 
 WARNING = "it migrates the database"
 
@@ -1387,3 +1388,314 @@ def no_job(live: Live) -> None:
 def unreadable_block(live: Live, found: str) -> None:
     live.world.runner.configs[REPOSITORY] = "not json"
     live_needs(live, found)
+
+
+# --- Remove person (removals.feature)
+
+CONTROLLER = "owner@example.eu"
+
+
+class Proposed:
+    """Propose, as removals.py asks it: what it was asked, or how it fails."""
+
+    def __init__(self) -> None:
+        self.asked: list[dict] = []
+        self.fails = ""
+
+    def propose(self, repository, text, blob, change, actor, realm, client, note=""):
+        from convergence.proposals import Refusal  # noqa: PLC0415
+        if self.fails == "is refused":
+            raise Refusal("GitHub refused the proposal (no)", status=502)
+        if self.fails == "fails on its own":
+            raise RuntimeError("no")
+        self.asked.append({"repository": repository, "blob": blob, "change": change, "actor": actor, "realm": realm,
+                           "client": client, "note": note, "text": text})
+        return {"number": 12, "url": "https://github.com/Sustenaut/release-state/pull/12", "branch": "access/remove-1",
+                "title": f"access: remove {change['address']}"}
+
+
+def _removal_bind(live: Live) -> None:
+    from convergence.removals import Removals  # noqa: PLC0415
+    w = live.world
+    live.proposed = getattr(live, "proposed", None) or Proposed()
+    live.removals = Removals(w.approvals, live.runs, live.proposed, w.engine, site=SITE, log=w.lines.append)
+    w.client = TestClient(create_app(w.engine, Journals(w.storage), w.approvals, w.callers, site=SITE,
+                                     key=b"k" * 32, clock=lambda: w.now, runs=live.runs, removals=live.removals))
+
+
+def _state(live: Live, block: dict) -> None:
+    clone = live.world.engine.clones.path(REPOSITORY)
+    (clone / "state.json").write_text(json.dumps({"owner": "Sustenaut", "repos": {}, "access": block}, indent=2))
+
+
+@given(parsers.parse('the access unit, walked by a Job in "{namespace}", with the needs "{first}" ready and '
+                     '"{need}" ready after it'))
+def access_unit(live: Live, namespace: str, first: str, need: str) -> None:
+    live.kube = Kube()
+    _deploy_block(live, {"executor": {"namespace": namespace}, "needs": [
+        {"type": "auth.access", "realm": "team", "client": "sustenaut.eu"}]})
+    live_needs(live, f'"{first}" ready, "{need}" ready after "{first}"')
+    _removal_bind(live)
+
+
+@given(parsers.parse('its access config names the controller "{controller}", and "{a}" and "{b}" in "{held}"'))
+def access_config(live: Live, controller: str, a: str, b: str, held: str) -> None:
+    live.block = {"version": 1, "controllers": [controller], "sets": {},
+                  "people": {a: {"sets": [held]}, b: {"sets": [held]}}}
+    _state(live, live.block)
+
+
+@given("nothing more")
+def nothing_more() -> None:
+    pass
+
+
+@given(parsers.parse('a second controller "{address}"'))
+def second_controller(live: Live, address: str) -> None:
+    live.block["controllers"].append(address)
+    _state(live, live.block)
+
+
+@given(parsers.parse("the last check found {address} switched off"))
+def found_switched_off(live: Live, address: str) -> None:
+    w = live.world
+    states = {n: "ready" for n in live.needs}
+    document = journal(states=states)
+    document["needs"][-1]["details"] = [f"{address} is in config for data, and their account is switched off or "
+                                        "removed: off-limits, pending removal from config"]
+    w.runner.walk_prints(REPOSITORY, document, code=0)
+    w.engine.round()
+
+
+@given("the unit walks inline")
+def walks_inline(live: Live) -> None:
+    w = live.world
+    _deploy_block(live, {"namespace": "notifier"})
+    w.engine.round()
+
+
+@given("the unit's next walk no longer shows \"auth.access:team\"")
+def next_walk_lacks(live: Live) -> None:
+    live.world.runner.walk_prints(REPOSITORY, journal(states={"k8s.secret:a": "ready"}), code=0)
+
+
+@given(parsers.parse("proposing {fails}"))
+def proposing_fails(live: Live, fails: str) -> None:
+    live.proposed.fails = fails
+
+
+def _controller(origin: str = SITE) -> dict[str, str]:
+    return {"X-Forwarded-Email": CONTROLLER, "X-Forwarded-Groups": "controller,convergence,data", "Origin": origin}
+
+
+@when(parsers.re(r'(?P<who>the controller|the controller, from another site|a person with the role convergence) '
+                 r'removes "(?P<address>[^"]+)", typing "(?P<typed>[^"]+)"'))
+def removes(live: Live, who: str, address: str, typed: str) -> None:
+    headers = {"the controller": _controller(), "the controller, from another site": _controller("https://evil.example"),
+               "a person with the role convergence": person()}[who]
+    live.answer = live.world.client.post("/access/removals", json={"address": address, "confirm": typed},
+                                         headers=headers)
+    live.world.approvals.wait()
+    if live.answer.status_code == 201:
+        live.run = live.runs.runs[live.answer.json()["id"]]
+
+
+@when(parsers.parse('the controller posts the removal "{body}"'))
+def posts_removal(live: Live, body: str) -> None:
+    live.answer = live.world.client.post("/access/removals", content=body,
+                                         headers={**_controller(), "Content-Type": "application/json"})
+
+
+@when(parsers.parse('the run\'s executor walks "{need}" to ready, and exits 0'))
+def walks_to_ready(live: Live, need: str) -> None:
+    for frm, to in (("waiting", "checking"), ("checking", "found"), ("found", "fulfilling"),
+                    ("fulfilling", "checking"), ("checking", "ready")):
+        posts_event(live, need, frm, to)
+        assert live.answers[-1].status_code == 200, live.answers[-1].text
+    posts_exit(live, 0)
+
+
+@when("the engine's executor is asked to walk an operation's run on a unit not fulfilled as a Job")
+def chooser_refuses(live: Live) -> None:
+    from convergence.approvals import Ask, Requester  # noqa: PLC0415
+    w = live.world
+    _deploy_block(live, {"namespace": "notifier"})
+    w.engine.round()
+    ask = Ask("op-1", "fulfil", Requester("person", CONTROLLER, actor=CONTROLLER), REPOSITORY, "notifier", w.now,
+              w.now + 60, mode="live", operation={"kind": "access-remove", "need": "auth.access:team", "address": "x"})
+    w.approvals.asks[ask.id] = ask
+    live.run = live.runs.create(ask)
+    live.runs.executor.start(live.run)
+
+
+@when(parsers.parse('an operation names the need "{need}" of the access unit'))
+def operate_other(live: Live, need: str) -> None:
+    live.pressed = live.world.approvals.operate(REPOSITORY, "notifier", {"kind": "access-remove", "need": need,
+                                                                        "address": "anna@example.org"}, CONTROLLER)
+
+
+@then(parsers.parse('it is refused, saying "{said}"'))
+def operate_refused(live: Live, said: str) -> None:
+    assert isinstance(live.pressed, str) and said in live.pressed, live.pressed
+
+
+@then(parsers.parse('that run ends "{state}", saying "{said}"'))
+def that_run_ends(live: Live, state: str, said: str) -> None:
+    assert live.run.state == state, live.run.state
+    assert any(said in (e.get("result") or "") for e in live.run.journal), live.run.journal
+
+
+@then("the answer is 201, naming the run")
+def answer_names_run(live: Live) -> None:
+    assert live.answer.status_code == 201, live.answer.text
+    assert live.answer.json()["run"] == f"/runs/{live.run.id}"
+
+
+@then(parsers.parse('the answer is {status:d}, saying "{said}"'))
+def answer_saying(live: Live, status: int, said: str) -> None:
+    assert live.answer.status_code == status, live.answer.text
+    assert said in live.answer.text, live.answer.text
+
+
+@then("no run was made")
+def no_run(live: Live) -> None:
+    assert live.runs.runs == {}, live.runs.runs
+
+
+@then(parsers.parse('the run walks "{need}" alone, a fulfil after nothing'))
+def walks_alone(live: Live, need: str) -> None:
+    _until(live, lambda: live.run.state == "running")
+    assert list(live.run.needs) == [need] and live.run.needs[need].mode == "fulfil" and live.run.needs[need].after == []
+
+
+@then(parsers.parse('the run\'s plan says "{said}", and its key binds the operation'))
+def plan_binds(live: Live, said: str) -> None:
+    from convergence.runs import run_key  # noqa: PLC0415
+    record = live.run.record()
+    assert [p["change"] for p in record["plan"]] == [said], record["plan"]
+    assert live.run.plan_key == live.world.approvals.asks[live.run.id].plan_sha256
+    assert live.run.plan_key != run_key(live.run.plan, live.run.needs)
+    other = {**live.run.operation, "address": "carl@example.org"}
+    assert live.run.plan_key != run_key(live.run.plan, live.run.needs, other)
+
+
+@then("the run is running, approved by the controller")
+def running_by_controller(live: Live) -> None:
+    assert live.run.state == "running" and live.run.approver == CONTROLLER, (live.run.state, live.run.approver)
+
+
+@then(parsers.parse('the run, read with its token, carries the operation {kind} of "{address}" through "{need}"'))
+def carries_operation(live: Live, kind: str, address: str, need: str) -> None:
+    view = _read_as_executor(live, live.run.token).json()
+    assert view["operation"] == {"kind": kind, "need": need, "address": address}, view.get("operation")
+    assert list(view["needs"]) == [need]
+
+
+@then(parsers.parse('its Job walks in "{namespace}", saying the controller approved it'))
+def job_in(live: Live, namespace: str) -> None:
+    job = _made(live)
+    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert job["metadata"]["namespace"] == namespace and env["PUBRULES_WALK_BY"] == CONTROLLER, (job["metadata"], env)
+
+
+@then("the journal's results name no address")
+def journal_no_address(live: Live) -> None:
+    assert "@" not in json.dumps([e.get("result", "") for e in live.run.journal]), live.run.journal
+
+
+@then(parsers.parse('the engine proposed removing "{address}" as the controller, saying Keycloak deletes the account '
+                    '30 days later'))
+def proposed_removal(live: Live, address: str) -> None:
+    live.removals.wait()
+    (asked,) = live.proposed.asked
+    day = time.strftime("%Y-%m-%d", time.gmtime(int(live.world.now) + 30 * 86400))
+    assert asked["change"] == {"change": "remove", "address": address} and asked["actor"] == CONTROLLER, asked
+    assert (asked["realm"], asked["client"]) == ("team", "sustenaut.eu"), asked
+    assert f"Keycloak deletes the account 30 days later, on {day}, unless it is put back" in asked["note"], asked
+    assert f"{SITE}/runs/{live.run.id}" in asked["note"], asked
+    from convergence.proposals import blob_sha  # noqa: PLC0415
+    assert asked["blob"] == blob_sha(asked["text"].encode()), asked
+
+
+@then("nothing was proposed")
+def nothing_proposed(live: Live) -> None:
+    live.removals.wait()
+    assert live.proposed.asked == [], live.proposed.asked
+
+
+def _access(live: Live) -> dict:
+    live.removals.wait()
+    answer = live.world.client.get("/access", headers={**_controller(), "Accept": "application/json"})
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+@then(parsers.parse('the access page shows "{address}" removed, with the day Keycloak deletes the account and the '
+                    'pull request'))
+def page_removed(live: Live, address: str) -> None:
+    seen = _access(live)
+    entry = seen["removals"][address]
+    day = time.strftime("%Y-%m-%d", time.gmtime(int(live.world.now) + 30 * 86400))
+    assert entry["state"] == "done" and entry["deleted_on"] == day and entry["run"] == f"/runs/{live.run.id}", entry
+    assert entry["pull"] == {"number": 12, "url": "https://github.com/Sustenaut/release-state/pull/12"}, entry
+    assert seen["viewer"]["may_remove"] is True
+
+
+@then(parsers.re(r'the access page shows "(?P<address>[^"]+)"\'s removal "(?P<state>\w+)", saying "(?P<said>[^"]*)"$'))
+def page_removal_state(live: Live, address: str, state: str, said: str) -> None:
+    entry = _access(live)["removals"][address]
+    assert entry["state"] == state and entry["why"] == said, entry
+
+
+@then(parsers.parse('the access page shows the pull request of "{address}"\'s removal failed: "{said}"'))
+def page_pull_failed(live: Live, address: str, said: str) -> None:
+    entry = _access(live)["removals"][address]
+    assert entry["pull"] == {"error": said}, entry
+
+
+@then(parsers.parse('the log says "{said}"'))
+def log_says(live: Live, said: str) -> None:
+    assert any(said in line for line in live.world.lines), live.world.lines
+
+
+@then(parsers.parse('switching "{need}" to check is refused with {status:d}, saying "{said}"'))
+def switch_refused(live: Live, need: str, status: int, said: str) -> None:
+    answer = live.world.client.post(f"/runs/{live.run.id}/needs/{need}/mode", json={"mode": "check"},
+                                    headers=_controller())
+    assert answer.status_code == status and said in answer.text, answer.text
+
+
+@then("no Job was made for it")
+def no_job_for_it(live: Live) -> None:
+    assert live.kube.made == [], live.kube.made
+
+
+@then(parsers.parse('the run read back walks "{need}" alone'))
+def read_back_alone(live: Live, need: str) -> None:
+    assert list(live.runs.runs[live.run.id].needs) == [need]
+
+
+@given("no walk has shown the access converger")
+def no_converger(live: Live) -> None:
+    live.world.engine.status.services.clear()
+
+
+@given("the clone has no state.json")
+def clone_no_state(live: Live) -> None:
+    (live.world.engine.clones.path(REPOSITORY) / "state.json").unlink()
+
+
+@given("the engine may not write")
+def may_not_write(live: Live) -> None:
+    live.world.engine.fulfil_token = None
+
+
+@given("the unit's deploy block is not JSON")
+def block_not_json(live: Live) -> None:
+    live.world.runner.configs[REPOSITORY] = "not json"
+    live.world.engine.round()
+
+
+@given("storage refuses every write")
+def storage_refuses(live: Live) -> None:
+    live.world.storage.refuse_writes = True

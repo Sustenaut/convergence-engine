@@ -379,3 +379,29 @@ def asked_once(world: World) -> None:
 def refused_page(pubtest_ctx, http_client, path: str, text: str) -> None:
     send(pubtest_ctx, http_client, "GET", path)
     assert pubtest_ctx.answer.status == 403 and text in pubtest_ctx.answer.text
+
+
+@given(parsers.parse("the converger's last check found {address} switched off"))
+def switched_off(world: World, address: str) -> None:
+    (document,) = world.engine.status.services[STATE].last.documents
+    document["needs"][0]["details"] = [f"{address} is in config for data, and their account is switched off or "
+                                       "removed: off-limits, pending removal from config"]
+
+
+@given(parsers.parse("release-state has the open proposal #{number:d} removing {address}"))
+def open_removal(world: World, number: int, address: str) -> None:
+    change = {"change": "remove", "address": address}
+    world.github.open.append({"number": number, "html_url": f"https://github.com/{STATE}/pull/{number}",
+                              "title": f"access: remove {address}", "head": {"ref": f"access/remove-{number}"},
+                              "body": f"Proposed.\n<!-- access-change: {json.dumps(change)} -->\n"})
+
+
+@then(parsers.parse("the commit's state.json names no {address}"))
+def names_no(world: World, address: str) -> None:
+    assert address not in world.committed()["access"]["people"]
+
+
+@when(parsers.parse('I remove "{address}"'))
+def remove(pubtest_ctx, http_client, address: str) -> None:
+    body = {"address": address, "confirm": address}
+    send(pubtest_ctx, http_client, "POST", "/access/removals", json.dumps(body).encode(), "application/json")

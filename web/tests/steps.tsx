@@ -164,6 +164,10 @@ After(async () => {
     });
   });
 
+  Given("the run carries the operation {string} of {string} through {string}", (world: World, kind: string, address: string, need: string) => {
+    world.run = { ...world.run, operation: { kind, address, need } };
+  });
+
   Given("the run is walked by a Job at commit {string} in the image {string}", (world: World, commit: string, image: string) => {
     world.run = { ...world.run, commit, image };
   });
