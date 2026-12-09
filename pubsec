@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.55.0: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.57.1: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pinned pubsec, which holds what pubrules does not: a
@@ -15,7 +15,7 @@
 # when pubrules.json names one and GitHub fails) and checked against its
 # sha256 on every run, and uvx runs that file; nothing is installed into the
 # repository or the system. pubsec runs in the repository's root, where
-# with-secrets.json is, from whichever directory this is called.
+# pubrules.json is, from whichever directory this is called.
 set -euo pipefail
 
 if ! command -v uvx >/dev/null 2>&1; then
@@ -43,5 +43,5 @@ fetch() {
   fi
 }
 
-fetch https://github.com/Sustenaut/pubsec/releases/download/v0.6.1/pubsec-0.6.1-py3-none-any.whl e4864da64905775bc426483c6a8c723df0a315a8c3283ab4f2e6190fa6b93c96 providers deploy.providers
+fetch https://github.com/Sustenaut/pubsec/releases/download/v0.7.0/pubsec-0.7.0-py3-none-any.whl f2a1aaa6e3aa5522cdc0730289511ff6d45a0e66d7ded657b405b54a025d327d providers deploy.providers
 exec uvx --from "$fetched" pubsec "$@"

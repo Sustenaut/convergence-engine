@@ -15,33 +15,37 @@
     ],
     "tags": false
   },
-  "secrets": [
-    {
-      "from": "sustenaut-deploy-ssh-key",
-      "to": "SUSTENAUT_DEPLOY_SSH_KEY",
-      "kind": "secret"
-    },
-    {
-      "from": "TS_GH_OAUTH_CLIENT_ID",
-      "to": "TS_GH_OAUTH_CLIENT_ID",
-      "kind": "secret"
-    },
-    {
-      "from": "TS_GH_OAUTH_SECRET",
-      "to": "TS_GH_OAUTH_SECRET",
-      "kind": "secret"
-    },
-    {
-      "from": "sustenaut-server",
-      "to": "SUSTENAUT_SERVER",
-      "kind": "variable"
-    },
-    {
-      "from": "sustenaut-known-hosts",
-      "to": "SUSTENAUT_KNOWN_HOSTS",
-      "kind": "variable"
-    }
-  ],
+  "bitwarden": {
+    "version": 1,
+    "project": "Sustenaut",
+    "to_github": [
+      {
+        "from": "sustenaut-deploy-ssh-key",
+        "to": "SUSTENAUT_DEPLOY_SSH_KEY",
+        "kind": "secret"
+      },
+      {
+        "from": "TS_GH_OAUTH_CLIENT_ID",
+        "to": "TS_GH_OAUTH_CLIENT_ID",
+        "kind": "secret"
+      },
+      {
+        "from": "TS_GH_OAUTH_SECRET",
+        "to": "TS_GH_OAUTH_SECRET",
+        "kind": "secret"
+      },
+      {
+        "from": "sustenaut-server",
+        "to": "SUSTENAUT_SERVER",
+        "kind": "variable"
+      },
+      {
+        "from": "sustenaut-known-hosts",
+        "to": "SUSTENAUT_KNOWN_HOSTS",
+        "kind": "variable"
+      }
+    ]
+  },
   "mirror": {
     "wheels": "https://storage.sustenaut.eu/wheels",
     "pypi": "https://storage.sustenaut.eu/pypi",
@@ -66,13 +70,13 @@
     "providers": [
       {
         "distribution": "pubdeploy",
-        "wheel": "https://github.com/Sustenaut/pubdeploy/releases/download/v0.16.4/pubdeploy-0.16.4-py3-none-any.whl",
-        "sha256": "110373f3002c43d548e9d7645a8b3454cae7af35c1ac4055b3036d6c5733ca3f"
+        "wheel": "https://github.com/Sustenaut/pubdeploy/releases/download/v0.17.2/pubdeploy-0.17.2-py3-none-any.whl",
+        "sha256": "ced1f5f6378982af8ca2ae98f967ab64feebd42287abf36423abaf4c37815724"
       },
       {
         "distribution": "pubsec",
-        "wheel": "https://github.com/Sustenaut/pubsec/releases/download/v0.6.1/pubsec-0.6.1-py3-none-any.whl",
-        "sha256": "e4864da64905775bc426483c6a8c723df0a315a8c3283ab4f2e6190fa6b93c96"
+        "wheel": "https://github.com/Sustenaut/pubsec/releases/download/v0.7.0/pubsec-0.7.0-py3-none-any.whl",
+        "sha256": "f2a1aaa6e3aa5522cdc0730289511ff6d45a0e66d7ded657b405b54a025d327d"
       }
     ],
     "namespace": "convergence",
@@ -118,9 +122,21 @@
         "type": "auth.sign-in-client",
         "realm": "team",
         "roles": [
-          {"name": "convergence", "description": "Use the convergence engine: runs, approvals, live run pages", "set": "convergence"},
-          {"name": "docs-reviewers", "description": "Sign off docs on the engine's approvals page", "set": "docs-reviewers"},
-          {"name": "access-proposer", "description": "Propose team access changes on the engine's access page, as pull requests", "set": "access-proposer"}
+          {
+            "name": "convergence",
+            "description": "Use the convergence engine: runs, approvals, live run pages",
+            "set": "convergence"
+          },
+          {
+            "name": "docs-reviewers",
+            "description": "Sign off docs on the engine's approvals page",
+            "set": "docs-reviewers"
+          },
+          {
+            "name": "access-proposer",
+            "description": "Propose team access changes on the engine's access page, as pull requests",
+            "set": "access-proposer"
+          }
         ],
         "auth": "https://auth.sustenaut.eu/realms/team",
         "domain": "sustenaut.eu",
