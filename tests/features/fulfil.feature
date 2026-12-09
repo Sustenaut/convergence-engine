@@ -8,11 +8,17 @@ Feature: A person's Fulfil
     Then the result's "tokens" is "["ghs_1", "ghs_1", "ghs_2"]"
     And the result's "asked.0" is "{"permissions": {"contents": "read", "metadata": "read", "actions": "read", "secrets": "read", "actions_variables": "read", "environments": "read", "deployments": "read"}}"
 
-  Scenario: A fulfils token has the installations permissions and is minted each time
+  Scenario: A fulfils token has the needs' write permissions, never a proposal's, and is minted each time
     Given GitHub's token mint
     When the fulfils token is asked for twice
     Then the result's "tokens" is "["ghs_1", "ghs_2"]"
-    And the result's "asked.0" is "null"
+    And the result's "asked.0" is "{"permissions": {"contents": "read", "metadata": "read", "actions": "write", "secrets": "write", "actions_variables": "write", "environments": "write", "deployments": "write"}}"
+
+  Scenario: An access proposal's token may push and open a pull request in one repository
+    Given GitHub's token mint
+    When the proposal token for release-state is asked for twice
+    Then the result's "tokens" is "["ghs_1", "ghs_2"]"
+    And the result's "asked.0" is "{"permissions": {"contents": "write", "pull_requests": "write"}, "repositories": ["release-state"]}"
 
   Scenario: A refused mint raises
     Given GitHub's token mint, which refuses
@@ -103,11 +109,16 @@ Feature: A person's Fulfil
     Examples:
       | situation                                   | viewer                      | why                                                  |
       | nothing more                                | no one signed in            | Sign in with the role convergence to fulfil          |
-      | nothing more                                | the person without the role | Sign in with the role convergence to fulfil          |
       | every need is ready                         | the person                  | Nothing to fulfil: every need is ready               |
       | the need left is a proposal                 | the person                  | Nothing the engine can fulfil                        |
       | a request to fulfil the unit is open        | the person                  | A request to fulfil this unit is already open        |
       | a walk of Sustenaut/notifier is running now | the person                  | A walk of this service is running                    |
+
+  Scenario: A signed-in person without the role is turned away from the service page
+    Given the engine has walked Sustenaut/notifier
+    When the person without the role opens the service page
+    Then the answer is 403
+    And the answer includes "is open to every team member"
 
   Scenario: An engine without a write token shows Fulfil disabled
     Given the engine without a write token has walked Sustenaut/notifier

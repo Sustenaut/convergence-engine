@@ -1,5 +1,6 @@
-"""The GitHub App's installation tokens: one that may only read, for the rounds, and
-one with every permission the installation has, for a person's Fulfil alone.
+"""The GitHub App's installation tokens: one that may only read, for the rounds; one with
+the write permissions the needs use, for a person's Fulfil alone; and one for an access
+proposal, which may push a branch and open a pull request in one repository and nothing else.
 
 GitHub mints an installation token limited to the permissions the request names, so
 the rounds' token cannot write even though the App may: a walk run by a round could
@@ -21,6 +22,13 @@ API = "https://api.github.com"
 # environments, and deployments (auth.access reads its last apply from one). Never any write.
 READ = {"contents": "read", "metadata": "read", "actions": "read", "secrets": "read",
         "actions_variables": "read", "environments": "read", "deployments": "read"}
+# What a person's Fulfil may do (github-app.json's permissions before proposals): named, so the
+# App's contents and pull-request write, there for proposals, never reach a walk.
+WRITE = {"contents": "read", "metadata": "read", "actions": "write", "secrets": "write",
+         "actions_variables": "write", "environments": "write", "deployments": "write"}
+# What an access proposal does: one commit on a new branch, and its pull request. Minted for
+# that proposal and that repository (release-state) alone, and not kept.
+PROPOSE = {"contents": "write", "pull_requests": "write"}
 REUSE_SECONDS = 45 * 60
 
 
@@ -34,13 +42,13 @@ class Tokens:
         self._read: tuple[str, float] = ("", 0.0)
         self._lock = threading.Lock()
 
-    def _mint(self, permissions: dict[str, str] | None) -> str:
+    def _mint(self, permissions: dict[str, str], repositories: list[str] | None = None) -> str:
         from integrations.calls import Refused, Request
-        body = json.dumps({"permissions": permissions}).encode() if permissions else None
+        body = json.dumps({"permissions": permissions, **({"repositories": repositories} if repositories else {})}).encode()
         response = self.caller.call(PLUGIN, "mint-in-app", Request(
             "POST", f"{API}/app/installations/{self.installation}/access_tokens",
             {"Authorization": f"Bearer {self.sign(self.app_id, self.key, int(self.clock()))}",
-             "Accept": "application/vnd.github+json", **({"Content-Type": "application/json"} if body else {})},
+             "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
             body))
         if not response.ok:
             raise Refused(PLUGIN, "mint-in-app", f"HTTP {response.status}")
@@ -56,5 +64,10 @@ class Tokens:
             return self._read[0]
 
     def write(self) -> str:
-        """A Fulfil's token: every permission the installation has, minted for that Fulfil."""
-        return self._mint(None)
+        """A Fulfil's token: the write permissions its needs use (WRITE), minted for that Fulfil."""
+        return self._mint(WRITE)
+
+    def propose(self, repository: str) -> str:
+        """An access proposal's token: contents and pull requests, on that repository (its name)
+        alone, minted for that proposal."""
+        return self._mint(PROPOSE, [repository])

@@ -83,6 +83,14 @@ def fulfils_tokens(ctx) -> None:
     ctx.attempt(ask)
 
 
+@when("the proposal token for release-state is asked for twice")
+def proposal_tokens(ctx) -> None:
+    def ask() -> dict:
+        tokens = _tokens(ctx)
+        return _minted(ctx, [tokens.propose("release-state"), tokens.propose("release-state")])
+    ctx.attempt(ask)
+
+
 POOL = "projects/1/locations/global/workloadIdentityPools/convergence"
 
 

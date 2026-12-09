@@ -2,8 +2,9 @@
 # passkey or an emailed code), as the client sustenaut.eu registered for its team sites
 # (the deploy walk's auth.sign-in-client puts its id and secret in the Secret
 # convergence-oidc).
-# It lets in only people with the role convergence, from the token's access claim
-# (the team access page at auth.sustenaut.eu/realms/team/access is the one list).
+# It lets in every team member; the engine shows one without the role convergence
+# (from the token's access claim, release-state's access block being the one list)
+# /access and nothing else (page.py's gate).
 # Open without sign-in: /healthz, and the callers' /requests (POST /requests and
 # GET /requests/ID), which the engine lets in by their bearer token alone (callers.py)
 # and where it reads no X-Forwarded-* header.
@@ -62,7 +63,8 @@ spec:
             # The access token, as X-Forwarded-Access-Token: its `sub`, the person's realm
             # subject id, is recorded with each decision (page.py's subject_of).
             - --pass-access-token=true
-            - --allowed-group=convergence
+            # No --allowed-group: every team member signs in, and the engine lets one without the
+            # role convergence see /access alone (page.py's gate).
             - --cookie-refresh=4m
             - --cookie-name=_convergence
             - --cookie-secure=true

@@ -86,7 +86,11 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     stop = threading.Event()
     threading.Thread(target=engine.loop, args=(stop,), daemon=True, name="rounds").start()
     threading.Thread(target=approvals.loop, args=(stop,), daemon=True, name="expiry").start()
-    return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs)
+    from .proposals import GitHub, Proposals
+    # The access page's proposals: read with the rounds' token, proposed with one minted for each.
+    proposals = Proposals(GitHub(caller, tokens.read, tokens.propose), lambda: engine.status.round_ended)
+    return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
+                      proposals=proposals)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

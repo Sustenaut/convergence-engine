@@ -1,8 +1,9 @@
 """The pages: plain HTML from the server, no script, nothing loaded from elsewhere.
 
-They sit behind oauth2-proxy and the team sign-in (k8s/oauth2-proxy.yaml), which
-lets in only people holding the role `convergence`. They show what the walks found
-and change nothing.
+They sit behind oauth2-proxy and the team sign-in (k8s/oauth2-proxy.yaml). Every
+signed-in team member may open /access (and the bundle and theme it loads); every other
+page is for people holding the role `convergence`, which the engine checks (`gate` below).
+They show what the walks found and change nothing, but for the buttons named here.
 
     /                                         every service, its units' counts
     /services/OWNER/NAME                      each unit's needs, and its walks
@@ -10,6 +11,7 @@ and change nothing.
     POST /services/OWNER/NAME/fulfil          a person's Fulfil of one unit: a request they approve
     /access                                   who is in which permission set (config), and what the
                                               access converger's last check found
+    POST /access/proposals                    a controller's or access-proposer's change: a pull request
     /approvals                                the open requests, then the last ended ones
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
@@ -89,6 +91,8 @@ REFRESH_S = 5
 AUTO = ("The engine fulfils this once a person approves its plan (the unit's Fulfil button). From a laptop: "
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
+# What every signed-in team member may open: the access page, its proposals, and what it loads.
+OPEN = re.compile(r"^/(access(/proposals)?|static/[^/]+|theme/.+|healthz)$")
 BODY_BYTES = 16384
 
 
@@ -287,8 +291,19 @@ def _plan_table(ask: Ask) -> str:
 
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
-               clock=time.time, runs: Any = None) -> FastAPI:
+               clock=time.time, runs: Any = None, proposals: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def gate(request: Request, call_next):
+        """A signed-in person without the role convergence sees /access and what it loads, and
+        nothing else. The paths the proxy lets through unsigned carry no X-Forwarded-Email, and
+        read only a bearer token; every other path the proxy reaches only signed in."""
+        signed_in = request.headers.get("x-forwarded-email", "").strip()
+        if signed_in and ROLE not in groups_of(request) and not OPEN.match(request.url.path):
+            return _page("Not for you yet", "<p>This page is for people with the role convergence. "
+                                            '<a href="/access">Team access</a> is open to every team member.</p>', 403)
+        return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
 
     def token(*parts: str) -> str:
@@ -406,14 +421,57 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return _page("Convergence", problem + _table(["Service", "Units", "Last walk", "Latest try failed"], rows,
                                                      "No service has the role deploy yet, or no round has run."))
 
+    def access_viewer(request: Request) -> dict[str, Any]:
+        """Who is looking at /access, and whether they may propose: a controller or access-proposer."""
+        from .proposals import may_propose  # noqa: PLC0415
+        address = request.headers.get("x-forwarded-email", "").strip()
+        may = bool(address) and proposals is not None and may_propose(groups_of(request))
+        why = "" if may else ("Sign in to propose changes" if not address else
+                              "This engine opens no pull requests" if proposals is None else
+                              "Proposing needs the controller role or the permission access-proposer")
+        return {"address": address, "may_propose": may, "why": why}
+
+    def head_of(repository: str) -> str:
+        ran = engine.clones.runner(["git", "rev-parse", "HEAD"], engine.clones.path(repository),
+                                   engine.clones.base_env, 30)
+        return ran.stdout.strip() if ran.code == 0 else ""
+
     @app.get("/access")
     def access_page(request: Request) -> Response:
         """The team's access: JSON (Accept: application/json), else the page (the bundle draws it)."""
         from . import access  # noqa: PLC0415
-        seen = access.view(engine.status.services, engine.clones.path)
+        seen = access.view(engine.status.services, engine.clones.path, head_of, proposals, access_viewer(request))
         if "application/json" in request.headers.get("accept", ""):
             return JSONResponse(seen, headers=HEADERS)
         return _run_page("Team access", _access_body(seen), {"kind": "access", "access": seen})
+
+    @app.post("/access/proposals")
+    async def propose_access(request: Request) -> JSONResponse:
+        """A change to the access config, as a pull request on the repository that holds it."""
+        from . import access  # noqa: PLC0415
+        from .proposals import Refusal, change_of  # noqa: PLC0415
+        viewer = access_viewer(request)
+        if not viewer["may_propose"]:
+            raise HTTPException(403, viewer["why"])
+        if request.headers.get("origin", "") != site:
+            raise HTTPException(403, "a button's form comes from this site's own page")
+        body = await json_of(request)
+        found = access.converger(engine.status.services)
+        try:
+            change = change_of(body)
+            if found is None:
+                raise Refusal("no walk has shown an auth.access need yet", status=503)
+            clone = engine.clones.path(found[0])
+            try:
+                text = (clone / access.FILE).read_text(encoding="utf-8")
+            except OSError:
+                raise Refusal(f"{access.FILE} could not be read", status=503) from None
+            realm, client = access.target(clone)
+            opened = proposals.propose(found[0], text, str(body.get("blob") or ""), change, viewer["address"],
+                                       realm, client)
+        except Refusal as e:
+            return JSONResponse({"refused": e.said, "lines": e.lines}, status_code=e.status, headers=HEADERS)
+        return JSONResponse(opened, status_code=201, headers=HEADERS)
 
     @app.get("/services/{owner}/{name}")
     def page(owner: str, name: str, request: Request) -> HTMLResponse:

@@ -60,8 +60,10 @@ failure beside it, and the round goes on.
 
 ## The pages
 
-Behind oauth2-proxy and the team sign-in, for people with the role `convergence`
-(the team access page at auth.sustenaut.eu/realms/team/access is the one list):
+Behind oauth2-proxy and the team sign-in. `/access` (and the bundle and theme it loads) is
+for every team member; every other page is for people with the role `convergence`, which
+the engine checks (page.py's `gate`: a signed-in person without it gets 403 and a link to
+`/access`). Who has which role is release-state's `access` block:
 
 | Path | What |
 |---|---|
@@ -69,7 +71,8 @@ Behind oauth2-proxy and the team sign-in, for people with the role `convergence`
 | `/services/OWNER/NAME` | each unit's needs: type, grade, state, when checked, what was found, and what makes it ready (the proposal or the person's step, or for an auto need the Fulfil button); and the unit's walks |
 | `/services/OWNER/NAME/walks/HASH` | one journaled walk, from storage |
 | `POST /services/OWNER/NAME/fulfil` | a person's Fulfil of one unit (the button): a request of theirs, which they approve once its plan is walked |
-| `/access` | the team's access, read only: each person in the access config (release-state's `access` block, from the engine's clone) with their permission sets as a table, the controllers, and the access converger's last check (its state and each difference it would apply or only reports); JSON with `Accept: application/json`. Behind the same sign-in as every page (the role `convergence`) |
+| `/access` | the team's access: each person in the access config (release-state's `access` block, from the engine's clone) against every set the access converger would hold (each declared permission's default set and the block's own, so a set nobody is in still has a column), the controllers, the access converger's last check, the open proposals (release-state's open pull requests from `access/` branches, read once a round), and state.json's commit and blob sha; JSON with `Accept: application/json`. Open to every signed-in team member |
+| `POST /access/proposals` | a change as a pull request on release-state, for a controller or a holder of the permission `access-proposer` (the engine declares it, in a set of its own): `{change: join\|leave, address, set}`, `{change: add-person, address, sets}`, `{change: describe, set, description}` or `{change: grant, set, permission}`, with the `blob` the page read. The engine checks the changed block as the converger would (pubdeploy's `access.problems` and `access.desired`), refusing with the check's lines; then, with a token minted for that proposal (contents and pull requests write, release-state alone), one commit on `access/<change>-<id>` and its pull request naming the proposer and what it grants and takes. A page behind GitHub answers "stale". Controllers are never proposed: changed by hand. Each proposal deletes the branches of closed proposals |
 | `/approvals` | the open requests a person may see (a gate for a group only to its members), oldest first, then the last 50 ended: kind, repository and unit (or the caller), who asked, age and state; the front page links here with the number awaiting |
 | `/approvals/ID` | one request (404 to a person not in a gate's group): its plan, a gate's https links as links, and the plan's sha256, where it came from (with a link to the GitHub run), Approve and Decline while it awaits, each state change with who and when, and a Fulfil's output and end states; it reloads itself while it works |
 | `POST /approvals/ID` | a person's Approve or Decline |
@@ -254,7 +257,7 @@ Actions: only the read account's token can read them, and only that child holds 
 
 | What | Where | For |
 |---|---|---|
-| GitHub App "Sustenaut convergence" (`github-app.json`): contents and metadata read; actions write (`deploy.rollout`, `service.health`: dispatching the deploy workflow), secrets write (`github.secret`, `github.deploy-settings`), variables write (`github.variable`, `github.gate`), environments write (`github.deploy-settings` in an environment), deployments write (`auth.access`: each apply recorded as a deployment in the environment `access`, which a round's check reads back) | Bitwarden `convergence-app-id`, `-app-key`, `-installation-id`; Secret `convergence-github-app` | the clones and `gh` in the walks: a round's token is minted with the read permissions alone (`tokens.py`), a Fulfil's with the installation's |
+| GitHub App "Sustenaut convergence" (`github-app.json`): contents write and pull requests write (access proposals alone: `tokens.py` mints those for one proposal on release-state; a round's and a Fulfil's tokens name their permissions, without them); metadata read; actions write (`deploy.rollout`, `service.health`: dispatching the deploy workflow), secrets write (`github.secret`, `github.deploy-settings`), variables write (`github.variable`, `github.gate`), environments write (`github.deploy-settings` in an environment), deployments write (`auth.access`: each apply recorded as a deployment in the environment `access`, which a round's check reads back) | Bitwarden `convergence-app-id`, `-app-key`, `-installation-id`; Secret `convergence-github-app` | the clones and `gh` in the walks: a round's token is minted with the read permissions alone (`tokens.py`), a Fulfil's with the write permissions its needs use, a proposal's with contents and pull requests on release-state |
 | The ServiceAccount's projected token, audience storage.sustenaut.eu | `/var/run/secrets/storage/token` | principal `k8s:convergence/app`: reads and writes tenant `plane`, writes `need-states` and `calls-convergence-engine` |
 | A read-only Bitwarden machine account's token (optional) | Bitwarden `convergence-bitwarden-read-token`; Secret `convergence-bitwarden` | `./pubsec run`, so the bitwarden.* needs are checked |
 | The write machine account's token, read and write on Sustenaut (optional) | Secret `convergence-bitwarden-write`, put there by hand (no item in Sustenaut, which the read account sees) | a Fulfil's walk alone, as `PUBSEC_WRITE_TOKEN_FILE`: `bitwarden.generated` and the other needs that write to Bitwarden |

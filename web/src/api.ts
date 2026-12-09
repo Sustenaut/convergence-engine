@@ -2,7 +2,14 @@
 // the page's Origin, which the engine checks; a refusal comes back as {"refused": why}.
 import type { Run } from "./view";
 
-export class Refused extends Error {}
+export class Refused extends Error {
+  /** The check's lines behind a refusal, when the engine gave them (an access proposal's). */
+  lines: string[];
+  constructor(message: string, lines: string[] = []) {
+    super(message);
+    this.lines = lines;
+  }
+}
 
 /** `path` as a URL on this site, and only on it: the page calls nothing else. */
 function here(path: string): string {
@@ -19,7 +26,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const text = await answer.text();
   const body = text ? JSON.parse(text) : {};
-  if (!answer.ok) throw new Refused(body.refused ?? body.detail ?? `the engine answered ${answer.status}`);
+  if (!answer.ok)
+    throw new Refused(body.refused ?? body.detail ?? `the engine answered ${answer.status}`, body.lines ?? []);
   return body as T;
 }
 
@@ -37,6 +45,9 @@ export const api = {
     call<{ needs: { name: string; grade: string; mode: "check" | "fulfil" }[] }>(
       `/runs/new/needs?repository=${encodeURIComponent(repository)}&unit=${encodeURIComponent(unit)}&mode=${mode}`,
     ),
+  /** An access change, proposed as a pull request on the repository that holds the access config. */
+  propose: (change: Record<string, unknown>) =>
+    post<{ number: number; url: string; branch: string; title: string }>("/access/proposals", change),
   start: async (body: unknown): Promise<string> => {
     const run = await post<Run>("/runs", body);
     return `/runs/${run.id}`;
