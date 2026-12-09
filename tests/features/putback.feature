@@ -41,6 +41,30 @@ Feature: Put back and Resend invitation, as live runs
     Then nothing was proposed
     And the access page shows "anna@example.org" put back, with no pull request: "they are still in config"
 
+  Scenario: A removal the record of what was applied still names says a Fulfil must follow its merge
+    When the controller removes "anna@example.org", typing "anna@example.org"
+    And the run's executor walks "auth.access:team" to ready saying "not amended: the last applied access could not be read", and exits 0
+    Then the removal's pull request says "run a Fulfil of auth.access after this merges"
+
+  Scenario: A person still in config whose removal was not taken out of the record cannot be put back
+    Given "anna@example.org" was removed, the record of what was applied not amended, their removal's pull request closed unmerged
+    When the controller puts back "anna@example.org", typing "anna@example.org"
+    Then the answer is 409, saying "no Fulfil would put them back in their sets: propose their removal first"
+
+  Scenario: Someone put back since the last check is removed again, though the check still shows them switched off
+    Given "anna@example.org" was removed, their removal's pull request closed unmerged
+    And the last check found anna@example.org switched off
+    And "anna@example.org" was put back since
+    When the controller removes "anna@example.org", typing "anna@example.org"
+    Then the answer is 201, naming the run
+
+  Scenario: Someone put back since the last check can have their invitation sent again
+    Given "anna@example.org" was removed, their removal's pull request closed unmerged
+    And the last check found anna@example.org switched off
+    And "anna@example.org" was put back since
+    When the controller resends "anna@example.org"'s invitation
+    Then the answer is 201, naming the run
+
   Scenario: A removal that recorded no sets is put back with no pull request
     Given "anna@example.org" is in no set in config
     And "anna@example.org" was removed, their removal's pull request merged

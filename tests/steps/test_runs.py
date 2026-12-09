@@ -1526,6 +1526,44 @@ def walks_to_ready(live: Live, need: str) -> None:
     posts_exit(live, 0)
 
 
+@when(parsers.parse('the run\'s executor walks "{need}" to ready saying "{said}", and exits 0'))
+def walks_to_ready_saying(live: Live, need: str, said: str) -> None:
+    for frm, to in (("waiting", "checking"), ("checking", "found"), ("found", "fulfilling"),
+                    ("fulfilling", "checking"), ("checking", "ready")):
+        live.event_body = {"seq": live.run.needs[need].seq + 1, "need": need, "from": frm, "to": to, "at": "now",
+                           **({"result": said} if to == "ready" else {})}
+        live.answers = [_event(live, live.event_body)]
+        assert live.answers[-1].status_code == 200, live.answers[-1].text
+    posts_exit(live, 0)
+
+
+@then(parsers.parse('the removal\'s pull request says "{said}"'))
+def removal_note_says(live: Live, said: str) -> None:
+    live.removals.wait()
+    (asked,) = live.proposed.asked
+    assert said in asked["note"], asked["note"]
+
+
+@given(parsers.parse('"{address}" was removed, the record of what was applied not amended, their removal\'s pull '
+                     'request closed unmerged'))
+def removed_unamended(live: Live, address: str) -> None:
+    removes(live, "the controller", address, address)
+    walks_to_ready_saying(live, "auth.access:team", "not amended: the last applied access could not be read")
+    live.removals.wait()
+    live.removed = live.run
+    live.proposed.asked.clear()
+
+
+@given(parsers.parse('"{address}" was put back since'))
+@when(parsers.parse('"{address}" was put back since'))
+def put_back_since(live: Live, address: str) -> None:
+    live.world.now += 60
+    puts_back(live, "the controller", address, address)
+    assert live.answer.status_code == 201, live.answer.text
+    walks_to_ready(live, "auth.access:team")
+    live.removals.wait()
+
+
 @when("the engine's executor is asked to walk an operation's run on a unit not fulfilled as a Job")
 def chooser_refuses(live: Live) -> None:
     from convergence.approvals import Ask, Requester  # noqa: PLC0415

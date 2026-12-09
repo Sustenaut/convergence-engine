@@ -31,7 +31,9 @@ removal within its 30 days, the same way: a live run whose operation is `{kind:
 access-restore, need, address, sets}`, which switches the account on again, takes its stamp
 away and sends a new invitation, in no set. Refused unless the address's latest is a done
 removal whose account Keycloak has not deleted yet, and while any proposal for the address is
-pending (merge or close it first). Once done, the engine proposes adding the person back with
+pending (merge or close it first). Refused too while the person is still in config (their
+removal's pull request closed unmerged) and their removal said the record of what was last
+applied still names them ("not amended"): no Fulfil would put them back in. Once done, the engine proposes adding the person back with
 the sets the removal recorded; with none recorded, or with the person still in config (their
 removal's pull request closed unmerged), it opens nothing, and the page says why.
 
@@ -75,6 +77,14 @@ def _epoch(text: str) -> float:
     return float(calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ")))
 
 
+def _amended(run: Any) -> bool:
+    """Whether a done Remove person took the person out of the record of what was last applied
+    (pubdeploy's access-remove says "not amended" first when it could not): else a later Fulfil
+    reports their sets as narrowing drift rather than putting them back in."""
+    need = run.needs.get(run.operation.get("need", ""))
+    return need is None or "not amended" not in need.result
+
+
 class Removals:
     """The removals: pressed, run, and proposed once done."""
 
@@ -98,10 +108,7 @@ class Removals:
             raise Refusal(f"{address} is a controller: controllers are changed by hand")
         if address not in (block.get("people") or {}):
             raise Refusal(f"{address} is not in the access config")
-        latest = self.of().get(address, {})
-        checked = str(found[1].get("checked_at") or "")
-        if address in access.switched_off(found[1]) or latest.get("switched_off_at", "") > checked:
-            # The check says so, or a removal done since the check did (the next round's check will).
+        if self._switched_off(address, found):
             raise Refusal(f"{address}'s account is already switched off: propose their removal from config")
         entry = block["people"][address]
         sets = sorted(str(x) for x in (entry.get("sets") or [] if isinstance(entry, dict) else []))
@@ -115,12 +122,16 @@ class Removals:
             raise Refusal(f"type the address, {address}, to put them back", 400)
         if address == actor.strip().lower():
             raise Refusal("you cannot put yourself back")
-        repository, unit, need, _, _ = self._where()
+        repository, unit, need, block, _ = self._where()
         latest = self.of().get(address)
         if latest is None or latest["kind"] != "remove" or latest["state"] != "done":
             raise Refusal(f"{address} has no done Remove person to undo")
         if latest.get("deleted_on", "") <= _day(self.clock()):
             raise Refusal(f"{address}'s account was deleted on {latest.get('deleted_on')}: add them as a new person")
+        if not latest.get("amended", True) and address in (block.get("people") or {}):
+            raise Refusal(f"{address}'s removal was not merged, and their removal could not be taken out of the "
+                          "record of what was applied, so no Fulfil would put them back in their sets: propose "
+                          "their removal first")
         waiting = [p for p in self.pending(repository) if (p.get("change") or {}).get("address") == address]
         if waiting:
             raise Refusal(f"a proposal for {address} is pending (#{waiting[0]['number']}): merge or close it first")
@@ -133,9 +144,21 @@ class Removals:
         repository, unit, need, block, found = self._where()
         if address not in (block.get("people") or {}):
             raise Refusal(f"{address} is not in the access config")
-        if address in access.switched_off(found[1]):
+        if self._switched_off(address, found):
             raise Refusal(f"{address}'s account is switched off: put them back first")
         return self._operate(repository, unit, {"kind": RESEND, "need": need, "address": address}, actor)
+
+    def _switched_off(self, address: str, found: Any) -> bool:
+        """Whether the address's account is switched off: as the converger's last check says,
+        unless a Remove person or Put back done since the check says otherwise (the next round's
+        check will)."""
+        latest = self.of().get(address, {})
+        checked = str(found[1].get("checked_at") or "")
+        if latest.get("switched_off_at", "") > checked:
+            return True
+        if latest.get("put_back_at", "") > checked:
+            return False
+        return address in access.switched_off(found[1])
 
     @staticmethod
     def _address(body: Any, shape: str) -> str:
@@ -193,7 +216,10 @@ class Removals:
         note = (f"Remove person switched the account off at {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(at))} "
                 f"([its run]({self.site}/runs/{run.id})). Keycloak deletes the account {DAYS} days later, on "
                 f"{_day(at + DAYS * 86400)}, unless it is put back."
-                + (f" They were in: {', '.join(sets)}." if sets else ""))
+                + (f" They were in: {', '.join(sets)}." if sets else "")
+                + ("" if _amended(run) else
+                   " The record of what was applied could not be changed to leave them out: run a Fulfil of "
+                   "auth.access after this merges, or a later Put back cannot put them in their sets again."))
         self._open(run, {"change": "remove", "address": address}, note)
 
     def _propose_back(self, run: Any) -> None:
@@ -206,8 +232,9 @@ class Removals:
                                             "adding them on this page"}
             return
         if block is not None and address in (block.get("people") or {}):
-            self.opened[run.id] = {"error": "they are still in config (their removal was not merged): the next "
-                                            "Fulfil puts them in their sets"}
+            self.opened[run.id] = {"error": "they are still in config (their removal was not merged), so there is "
+                                            "nothing to propose: the next Fulfil of auth.access puts them back in "
+                                            "their sets"}
             return
         if not sets:
             self.opened[run.id] = {"error": "no sets were recorded at their removal: propose adding them on this "
@@ -260,7 +287,8 @@ class Removals:
                 entry["sets"] = list(run.operation.get("sets") or [])
             if run.state == "done" and ended and kind == OPERATION:
                 at = _epoch(ended[-1]["at"])
-                entry.update(switched_off_at=ended[-1]["at"], deleted_on=_day(at + DAYS * 86400))
+                entry.update(switched_off_at=ended[-1]["at"], deleted_on=_day(at + DAYS * 86400),
+                             amended=_amended(run))
             if run.state == "done" and ended and kind == RESTORE:
                 entry["put_back_at"] = ended[-1]["at"]
             if run.id in self.opened:

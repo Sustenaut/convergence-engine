@@ -559,6 +559,10 @@ function ResendInvitation({
           ))}
         </select>
       </Field>
+      <p className="m-0 text-sm text-muted">
+        This emails them a new link that asks them to register a passkey, for someone who never finished
+        signing up or who has lost theirs (a new phone, say).
+      </p>
       {last && (
         <p className="m-0 text-sm text-muted">
           Last sent again by{" "}
