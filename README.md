@@ -69,6 +69,7 @@ Behind oauth2-proxy and the team sign-in, for people with the role `convergence`
 | `/services/OWNER/NAME` | each unit's needs: type, grade, state, when checked, what was found, and what makes it ready (the proposal or the person's step, or for an auto need the Fulfil button); and the unit's walks |
 | `/services/OWNER/NAME/walks/HASH` | one journaled walk, from storage |
 | `POST /services/OWNER/NAME/fulfil` | a person's Fulfil of one unit (the button): a request of theirs, which they approve once its plan is walked |
+| `/access` | the team's access, read only: each person in the access config (release-state's `access` block, from the engine's clone) with their permission sets as a table, the controllers, and the access converger's last check (its state and each difference it would apply or only reports); JSON with `Accept: application/json`. Behind the same sign-in as every page (the role `convergence`) |
 | `/approvals` | the open requests a person may see (a gate for a group only to its members), oldest first, then the last 50 ended: kind, repository and unit (or the caller), who asked, age and state; the front page links here with the number awaiting |
 | `/approvals/ID` | one request (404 to a person not in a gate's group): its plan, a gate's https links as links, and the plan's sha256, where it came from (with a link to the GitHub run), Approve and Decline while it awaits, each state change with who and when, and a Fulfil's output and end states; it reloads itself while it works |
 | `POST /approvals/ID` | a person's Approve or Decline |

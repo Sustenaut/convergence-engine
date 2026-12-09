@@ -8,6 +8,8 @@ and change nothing.
     /services/OWNER/NAME                      each unit's needs, and its walks
     /services/OWNER/NAME/walks/HASH           one walk's journal, from storage
     POST /services/OWNER/NAME/fulfil          a person's Fulfil of one unit: a request they approve
+    /access                                   who is in which permission set (config), and what the
+                                              access converger's last check found
     /approvals                                the open requests, then the last ended ones
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
@@ -192,6 +194,25 @@ def _needs(document: dict[str, Any]) -> str:
             f"{escape(document['service']['pubdeploy'])}: {_counts(document['summary'])}.</p>")
     return said + _table(["Need", "Type", "Grade", "State", "Checked", "Found", "To make it ready"], rows,
                          "This unit declares no needs.")
+
+
+def _access_body(seen: dict[str, Any]) -> str:
+    """The access page for a reader without script: the converger's last check, then each
+    person's sets, then the controllers."""
+    check = seen.get("check") or {}
+    out = ""
+    if check:
+        found = check.get("lines", [])
+        lines = "".join(f"<br><span class=why>{escape(line)}</span>" for line in found[:50])
+        lines += f"<br><span class=why>and {len(found) - 50} more</span>" if len(found) > 50 else ""
+        out += (f"<p>The access converger's last check ({escape(check.get('checked_at', ''))}): "
+                f"{_state(check.get('state', 'unknown'))} {escape(check.get('summary', ''))}{lines}</p>")
+    if seen.get("problem"):
+        return out + f"<p class=missing>{escape(seen['problem'])}</p>"
+    out += _table(["Person", "Sets"], [[escape(p["address"]), escape(", ".join(p["sets"]) or "none")]
+                                       for p in seen.get("people", [])], "The access config names nobody.")
+    controllers = ", ".join(seen.get("controllers", []))
+    return out + f"<p>Controllers (changed by hand): {escape(controllers or 'none')}.</p>"
 
 
 def _service_link(repository: str) -> str:
@@ -381,8 +402,18 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                          escape(s.last.started_at if s.last else ""), escape(s.failure)])
         problem = f"<p class=missing>{escape(status.problem)}</p>" if status.problem else ""
         problem += f'<p><a href="/approvals">Approvals</a>: {approvals.awaiting()} awaiting a decision.</p>'
+        problem += '<p><a href="/access">Team access</a>: who is in which permission set.</p>'
         return _page("Convergence", problem + _table(["Service", "Units", "Last walk", "Latest try failed"], rows,
                                                      "No service has the role deploy yet, or no round has run."))
+
+    @app.get("/access")
+    def access_page(request: Request) -> Response:
+        """The team's access: JSON (Accept: application/json), else the page (the bundle draws it)."""
+        from . import access  # noqa: PLC0415
+        seen = access.view(engine.status.services, engine.clones.path)
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse(seen, headers=HEADERS)
+        return _run_page("Team access", _access_body(seen), {"kind": "access", "access": seen})
 
     @app.get("/services/{owner}/{name}")
     def page(owner: str, name: str, request: Request) -> HTMLResponse:

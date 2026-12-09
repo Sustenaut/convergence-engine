@@ -148,3 +148,42 @@ Feature: A page per service
     When the theme is loaded
     Then the result does not include "base.css"
     And the result includes "tokens.css"
+
+  Scenario: The access page shows who is in which set, and the access converger's last check
+    Given the access converger's last check in Sustenaut/release-state was drift, saying "take anna@example.org out of the set docs"
+    And Sustenaut/release-state's state.json gives anna@example.org the sets "data, docs" and the controller "owner@example.eu"
+    When I GET "/access"
+    Then the answer is 200
+    And the answer includes "anna@example.org<td>data, docs"
+    And the answer includes "take anna@example.org out of the set docs"
+    And the answer includes "Controllers (changed by hand): owner@example.eu."
+    And the answer includes "/static/run.js"
+
+  Scenario: The access page's data, as JSON
+    Given the access converger's last check in Sustenaut/release-state was ready, saying "access-converge.py from Sustenaut/auth"
+    And Sustenaut/release-state's state.json gives anna@example.org the sets "data" and the controller "owner@example.eu"
+    And requests carry the header "Accept" set to "application/json"
+    When I GET "/access"
+    Then the answer is 200
+    And the answer's "Content-Type" is "application/json"
+    And the answer includes "Explore the datasets"
+    And the answer includes "access-converge.py from Sustenaut/auth"
+
+  Scenario: Before any walk shows the access converger, the access page says so
+    When I GET "/access"
+    Then the answer is 200
+    And the answer includes "no walk has shown an auth.access need yet"
+
+  Scenario: A state.json without an access block is said
+    Given the access converger's last check in Sustenaut/release-state was blocked, saying "the access block is not sound"
+    And Sustenaut/release-state's state.json has no access block
+    When I GET "/access"
+    Then the answer is 200
+    And the answer includes "state.json has no access block"
+
+  Scenario: A state.json that cannot be read is said
+    Given the access converger's last check in Sustenaut/release-state was unknown, saying "no status"
+    And Sustenaut/release-state's state.json is not JSON
+    When I GET "/access"
+    Then the answer is 200
+    And the answer includes "state.json could not be read (JSONDecodeError)"
