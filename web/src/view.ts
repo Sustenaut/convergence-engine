@@ -41,6 +41,7 @@ export type Run = {
   github_run_url: string;
   image?: string;
   commit?: string; // the service's commit a Job walks
+  operation?: { kind: string; need: string; address?: string }; // its one operation, through its one need
   expires_at: string;
   stopping?: boolean;
   poll_ms: number;

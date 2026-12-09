@@ -12,6 +12,7 @@ They show what the walks found and change nothing, but for the buttons named her
     /access                                   who is in which permission set (config), and what the
                                               access converger's last check found
     POST /access/proposals                    a controller's or access-proposer's change: a pull request
+    POST /access/removals                     a controller's Remove person: a live run, then a pull request
     /approvals                                the open requests, then the last ended ones
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
@@ -92,7 +93,7 @@ AUTO = ("The engine fulfils this once a person approves its plan (the unit's Ful
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
-OPEN = re.compile(r"^/(access(/proposals)?|static/[^/]+|theme/.+|healthz)$")
+OPEN = re.compile(r"^/(access(/proposals|/removals)?|static/[^/]+|theme/.+|healthz)$")
 BODY_BYTES = 16384
 
 
@@ -291,7 +292,7 @@ def _plan_table(ask: Ask) -> str:
 
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
-               clock=time.time, runs: Any = None, proposals: Any = None) -> FastAPI:
+               clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -429,7 +430,9 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         why = "" if may else ("Sign in to propose changes" if not address else
                               "This engine opens no pull requests" if proposals is None else
                               "Proposing needs the controller role or the permission access-proposer")
-        return {"address": address, "may_propose": may, "why": why}
+        from .removals import may_remove  # noqa: PLC0415
+        remove = bool(address) and removals is not None and may_remove(groups_of(request))
+        return {"address": address, "may_propose": may, "why": why, "may_remove": remove}
 
     def head_of(repository: str) -> str:
         ran = engine.clones.runner(["git", "rev-parse", "HEAD"], engine.clones.path(repository),
@@ -440,7 +443,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def access_page(request: Request) -> Response:
         """The team's access: JSON (Accept: application/json), else the page (the bundle draws it)."""
         from . import access  # noqa: PLC0415
-        seen = access.view(engine.status.services, engine.clones.path, head_of, proposals, access_viewer(request))
+        seen = access.view(engine.status.services, engine.clones.path, head_of, proposals, access_viewer(request),
+                           removals)
         if "application/json" in request.headers.get("accept", ""):
             return JSONResponse(seen, headers=HEADERS)
         return _run_page("Team access", _access_body(seen), {"kind": "access", "access": seen})
@@ -466,12 +470,33 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                 text = (clone / access.FILE).read_text(encoding="utf-8")
             except OSError:
                 raise Refusal(f"{access.FILE} could not be read", status=503) from None
+            if change["change"] == "remove" and change["address"] not in access.switched_off(found[1]):
+                raise Refusal(f"{change['address']}'s account is not switched off: a controller's Remove person "
+                              "switches it off first, then proposes this")
             realm, client = access.target(clone)
             opened = proposals.propose(found[0], text, str(body.get("blob") or ""), change, viewer["address"],
                                        realm, client)
         except Refusal as e:
             return JSONResponse({"refused": e.said, "lines": e.lines}, status_code=e.status, headers=HEADERS)
-        return JSONResponse(opened, status_code=201, headers=HEADERS)
+        return JSONResponse(opened, status_code=200 if opened.get("already") else 201, headers=HEADERS)
+
+    @app.post("/access/removals")
+    async def remove_person(request: Request) -> JSONResponse:
+        """A controller's Remove person: the account switched off now, by a live run; its removal
+        from config proposed once the run is done (removals.py)."""
+        from .removals import Refusal  # noqa: PLC0415
+        viewer = access_viewer(request)
+        if not viewer["may_remove"]:
+            raise HTTPException(403, "Remove person is a controller's" if removals is not None
+                                else "This engine removes nobody")
+        if request.headers.get("origin", "") != site:
+            raise HTTPException(403, "a button's form comes from this site's own page")
+        body = await json_of(request)
+        try:
+            taken = removals.remove(body, viewer["address"])
+        except Refusal as e:
+            return JSONResponse({"refused": e.said}, status_code=e.status, headers=HEADERS)
+        return JSONResponse({"id": taken.id, "run": f"/runs/{taken.id}"}, status_code=201, headers=HEADERS)
 
     @app.get("/services/{owner}/{name}")
     def page(owner: str, name: str, request: Request) -> HTMLResponse:

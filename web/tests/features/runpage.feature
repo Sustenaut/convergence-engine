@@ -91,6 +91,12 @@ Feature: The live run page in a browser
     Then the header says "commit 0123456789ab"
     And the header says "ghcr.io/sustenaut/convergence-executor:1"
 
+  Scenario: A run with an operation names it, and the address, in its header
+    Given a run awaiting approval, with a need to fulfil and a need for a person
+    And the run carries the operation "access-remove" of "anna@example.org" through "auth.access:team"
+    When the page is drawn
+    Then the header says "access-remove anna@example.org through auth.access:team"
+
   Scenario: A run that failed says why, in its header and its journal
     Given a run that failed at its plan, saying "this service's pubdeploy compiles no machine"
     When the page is drawn

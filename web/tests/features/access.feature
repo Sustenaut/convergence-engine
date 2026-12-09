@@ -1,7 +1,8 @@
 Feature: The access page
   /access drawn in jsdom from what the engine embeds: who is in which permission set as the
-  access config gives them, the controllers, and the access converger's last check. It only
-  shows: nothing on it can be pressed to change access.
+  access config gives them, the controllers, and the access converger's last check. A person
+  who may propose proposes changes as pull requests; a controller removes a person, by a run
+  that switches their account off, then a pull request.
 
   Scenario: Each person's sets show as a row, with the converger's last check above
     Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
@@ -64,3 +65,74 @@ Feature: The access page
     When the access page is drawn
     Then the page shows "Proposing needs the controller role or the permission access-proposer."
     And nothing on the page can be pressed
+
+  Scenario: A controller removes a person, typing their address
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    When the access page is drawn
+    And I choose "bob@example.org" as "Person", open "Remove bob@example.org", type "bob@example.org" and press "Remove now"
+    Then the engine was asked to remove "bob@example.org"
+    And the page shows "Removing bob@example.org: follow its run"
+    And the page shows "the account is active until this ends"
+
+  Scenario: Remove now stays disabled until the address is typed
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    When the access page is drawn
+    And I open "Remove anna@example.org" and type "anna@"
+    Then "Remove now" cannot be pressed
+
+  Scenario: A refused removal shows why
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And the engine refuses removals, saying "that is already running: wait for its run to end"
+    When the access page is drawn
+    And I open "Remove anna@example.org", type "anna@example.org" and press "Remove now"
+    Then the page shows "that is already running: wait for its run to end"
+
+  Scenario: A removal done shows when Keycloak deletes the account, and its pull request
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", with pull request #12
+    When the access page is drawn
+    Then the page shows "Keycloak deletes the account on 2027-01-08 unless it is put back"
+    And the page shows "#12 removes them from config"
+
+  Scenario: A removal done whose pull request was not opened says why, and offers to propose again
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may propose
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", its pull request refused: "GitHub refused the proposal (no)"
+    And the converger's last check found bob@example.org switched off
+    When the access page is drawn
+    Then the page shows "No pull request: GitHub refused the proposal (no)."
+    And the page shows "bob@example.org: removed in the realm, still in config."
+    When I press "Propose removing bob@example.org from config"
+    Then the engine was asked to propose '{"change":"remove","address":"bob@example.org","blob":"b10b"}'
+
+  Scenario: After the engine restarts, a done removal shows its open pull request
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", its pull request unknown
+    And the open proposal #14 removes bob@example.org
+    When the access page is drawn
+    Then the page shows "#14 removes them from config"
+
+  Scenario: A removal already proposed is said so
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may propose
+    And the converger's last check found bob@example.org switched off
+    And the engine answers that removal is already pull request #9
+    When the access page is drawn
+    And I press "Propose removing bob@example.org from config"
+    Then the page shows "Already proposed as pull request #9"
+
+  Scenario: A removal that did not finish is red, and says the account is still active
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org's removal ended "failed", saying "not ready: auth.access:team failed"
+    When the access page is drawn
+    Then the page shows "Removing bob@example.org did not finish (failed: not ready: auth.access:team failed"
+    And the page shows "switch it off in the Keycloak admin console"
+
+  Scenario: A removal running past a minute says so
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org's removal started 2 minutes ago and still runs
+    When the access page is drawn
+    Then the page shows "still running; the account is active until this ends"

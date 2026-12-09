@@ -343,6 +343,9 @@ class Chooser:
         except ValueError as e:  # not known where it runs: refused, never moved to the engine's own process
             self.runs.lost(run, f"not started: {e}")
             return
+        if run.operation and not wants:  # the engine's own executor would walk its need as a fulfil
+            self.runs._finish(run, "failed", "not started: an operation runs only as the unit's Job")  # noqa: SLF001
+            return
         chosen = self.job if wants else self.default
         self.by[run.id] = chosen
         chosen.start(run)

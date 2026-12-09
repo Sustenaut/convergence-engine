@@ -6,7 +6,16 @@ import { After, Given, Then, When } from "quickpickle";
 import { AccessPage, type AccessView, type Change, type Opened } from "../src/AccessPage";
 import { Refused } from "../src/api";
 
-type World = { access: AccessView; asked: string[]; refusal?: Refused };
+type World = {
+  access: AccessView;
+  asked: string[];
+  removed: string[];
+  refusal?: Refused;
+  removeRefusal?: Refused;
+  already?: number;
+};
+
+const NOW = Date.parse("2026-12-09T20:10:00Z");
 
 const config = (people: AccessView["people"]): AccessView => ({
   repository: "Sustenaut/release-state",
@@ -68,14 +77,22 @@ Given("the open proposal #{int} adds {word} in {word}", (world: World, n: number
 
 When("the access page is drawn", (world: World) => {
   world.asked = [];
+  world.removed = [];
+  const remove = async (address: string) => {
+    if (world.removeRefusal) throw world.removeRefusal;
+    world.removed.push(address);
+    return { id: "r1", run: "/runs/r1" };
+  };
   const propose = async (change: Change & { blob: string }): Promise<Opened> => {
     world.asked.push(JSON.stringify(change));
     if (world.refusal) throw world.refusal;
+    if (world.already)
+      return { number: world.already, url: "https://github.com/o/r/pull/9", branch: "", title: "access: remove", already: true };
     const title =
       change.change === "join" ? `access: put ${change.address} in ${change.set}` : `access: ${change.change}`;
     return { number: 12, url: "https://github.com/o/r/pull/12", branch: "access/x", title };
   };
-  render(<AccessPage view={world.access} propose={propose} />);
+  render(<AccessPage view={world.access} propose={propose} remove={remove} now={() => NOW} />);
 });
 
 When("I press {string}", async (_w: World, name: string) => {
@@ -119,6 +136,110 @@ Then("nothing on the page can be pressed", () => {
 
 Then("there is no table", () => {
   expect(screen.queryByRole("table")).toBeNull();
+});
+
+Given("I may remove people", (world: World) => {
+  world.access.viewer = { address: "owner@example.eu", may_propose: false, why: "", may_remove: true };
+});
+
+Given("the engine refuses removals, saying {string}", (world: World, said: string) => {
+  world.removeRefusal = new Refused(said);
+});
+
+Given("the engine answers that removal is already pull request #{int}", (world: World, n: number) => {
+  world.already = n;
+});
+
+Given("the converger's last check found {word} switched off", (world: World, address: string) => {
+  world.access.switched_off = [address];
+});
+
+const done = (at: string) => ({
+  run: "/runs/r1",
+  state: "done",
+  ended: true,
+  why: "",
+  started_at: at,
+  switched_off_at: at,
+  deleted_on: "2027-01-08",
+});
+
+Given(
+  "{word}'s removal ended {string}, switched off {string}, with pull request #{int}",
+  (world: World, address: string, _state: string, at: string, n: number) => {
+    world.access.removals = { [address]: { ...done(at), pull: { number: n, url: `https://github.com/o/r/pull/${n}` } } };
+  },
+);
+
+Given(
+  "{word}'s removal ended {string}, switched off {string}, its pull request refused: {string}",
+  (world: World, address: string, _state: string, at: string, error: string) => {
+    world.access.removals = { [address]: { ...done(at), pull: { error } } };
+  },
+);
+
+Given(
+  "{word}'s removal ended {string}, switched off {string}, its pull request unknown",
+  (world: World, address: string, _state: string, at: string) => {
+    world.access.removals = { [address]: done(at) };
+  },
+);
+
+Given("the open proposal #{int} removes {word}", (world: World, n: number, address: string) => {
+  const change: Change = { change: "remove", address };
+  world.access.pending = [
+    ...(world.access.pending ?? []),
+    { number: n, url: `https://github.com/o/r/pull/${n}`, title: `access: remove ${address}`, change },
+  ];
+});
+
+Given("{word}'s removal ended {string}, saying {string}", (world: World, address: string, state: string, why: string) => {
+  world.access.removals = {
+    [address]: { run: "/runs/r1", state, ended: true, why, started_at: "2026-12-09T20:00:00Z" },
+  };
+});
+
+Given("{word}'s removal started {int} minutes ago and still runs", (world: World, address: string, minutes: number) => {
+  world.access.removals = {
+    [address]: {
+      run: "/runs/r1",
+      state: "running",
+      ended: false,
+      why: "",
+      started_at: new Date(NOW - minutes * 60_000).toISOString(),
+    },
+  };
+});
+
+async function openAndType(summary: string, typed: string) {
+  await userEvent.click(screen.getByText(summary));
+  await userEvent.type(screen.getByLabelText(new RegExp(`^Type`)), typed);
+}
+
+When(
+  "I choose {string} as {string}, open {string}, type {string} and press {string}",
+  async (_w: World, choice: string, label: string, summary: string, typed: string, button: string) => {
+    await userEvent.selectOptions(screen.getByLabelText(label), choice);
+    await openAndType(summary, typed);
+    await userEvent.click(screen.getByRole("button", { name: button }));
+  },
+);
+
+When("I open {string}, type {string} and press {string}", async (_w: World, summary: string, typed: string, button: string) => {
+  await openAndType(summary, typed);
+  await userEvent.click(screen.getByRole("button", { name: button }));
+});
+
+When("I open {string} and type {string}", async (_w: World, summary: string, typed: string) => {
+  await openAndType(summary, typed);
+});
+
+Then("{string} cannot be pressed", (_w: World, name: string) => {
+  expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+Then("the engine was asked to remove {string}", (world: World, address: string) => {
+  expect(world.removed).toEqual([address]);
 });
 
 After(async () => {

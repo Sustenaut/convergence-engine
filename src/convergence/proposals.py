@@ -13,6 +13,9 @@ proposal alone (contents and pull requests, release-state only), one commit on a
 `access/<change>-<id>` and its pull request, which names the proposer and what the change
 grants and takes. `expect` holds state.json's blob sha as the page read it, so a page that is
 behind answers "stale" and changes nothing. Controllers are never proposed: changed by hand.
+A removal (`remove`, the person's entry deleted) is proposed only for an account the
+converger's last check shows switched off: by the engine once a Remove person run is done
+(removals.py), or by a person when that pull request was never opened or was closed.
 
 The pending proposals are release-state's open pull requests from `access/` branches: each
 carries its change in its body, so the page can mark the cells it touches. They and what the
@@ -37,7 +40,7 @@ PLUGIN = "github.edit-pr"
 API = "https://api.github.com"
 FILE = "state.json"
 MARK = re.compile(r"<!-- access-change: (\{.*?\}) -->")
-KINDS = ("join", "leave", "add-person", "describe", "grant")
+KINDS = ("join", "leave", "add-person", "describe", "grant", "remove")
 # How many of release-state's open pull requests are read: one page.
 PAGE = 100
 
@@ -71,6 +74,8 @@ def change_of(body: Any) -> dict[str, Any]:
     if not isinstance(body, dict) or body.get("change") not in KINDS:
         raise Refusal(f"a proposal is {{change: {'|'.join(KINDS)}, ...}}", status=400)
     kind = body["change"]
+    if kind == "remove":
+        return {"change": kind, "address": _text(body.get("address"), "person").lower()}
     if kind in ("join", "leave"):
         return {"change": kind, "address": _text(body.get("address"), "person").lower(), "set": _text(body.get("set"), "set")}
     if kind == "add-person":
@@ -96,6 +101,12 @@ def apply(block: dict[str, Any], change: dict[str, Any]) -> tuple[dict[str, Any]
     if change.get("address") in controllers:
         raise Refusal(f"{change['address']} is a controller: a controller is in no set, and controllers are "
                       "changed by hand")
+    if kind == "remove":
+        address = change["address"]
+        if address not in people:
+            raise Refusal(f"{address} is not in the access config")
+        del people[address]
+        return block, f"access: remove {address}"
     if kind in ("join", "leave"):
         address, name = change["address"], change["set"]
         if address not in people:
@@ -148,9 +159,10 @@ def plan_lines(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return lines
 
 
-def body_of(change: dict[str, Any], actor: str, lines: list[str]) -> str:
+def body_of(change: dict[str, Any], actor: str, lines: list[str], note: str = "") -> str:
     said = "\n".join(f"- {line}" for line in lines) or "- nothing the realm would notice"
-    return (f"Proposed on the access page by {actor}.\n\nWhat the access converger would apply once this merges "
+    return (f"Proposed on the access page by {actor}.\n\n{note + chr(10) * 2 if note else ''}"
+            "What the access converger would apply once this merges "
             f"and the access converger is fulfilled:\n\n{said}\n\n"
             f"<!-- access-change: {json.dumps(change, sort_keys=True)} -->\n")
 
@@ -287,10 +299,20 @@ class Proposals:
         return roles, clashes
 
     def propose(self, repository: str, state_text: str, blob: str, change: dict[str, Any], actor: str,
-                realm: str, client: str) -> dict[str, Any]:
-        """Open the pull request the change makes; its number, link and branch. Refused with why."""
+                realm: str, client: str, note: str = "") -> dict[str, Any]:
+        """Open the pull request the change makes; its number, link and branch. Refused with why.
+        A removal already open for the address is answered with that pull request (`already`):
+        the engine's own after its run, and a person's press after it, make one between them.
+        `note` is a paragraph the body carries before what the converger would apply."""
         from integrations.calls import IntegrationError
         from pubdeploy.access import desired, problems
+        if change["change"] == "remove":
+            self.forget()
+            pending, _ = self.pending(repository)
+            for pull in pending:
+                if pull["change"] == change:
+                    return {"number": pull["number"], "url": pull["url"], "branch": "", "title": pull["title"],
+                            "already": True}
         if blob != blob_sha(state_text.encode("utf-8")):
             raise Refusal("stale: state.json changed since this page was read; reload")
         state = json.loads(state_text)
@@ -306,13 +328,13 @@ class Proposals:
         want_after, stops, _ = desired(roles, changed, client)
         if stops:
             raise Refusal("the access converger could not apply the change", stops)
-        if want_after == want_before:
+        if want_after == want_before and change["change"] != "remove":  # a removal tidies config regardless
             raise Refusal("the change makes no difference to what the access converger applies")
         text = json.dumps({**state, "access": changed}, indent=2, ensure_ascii=False) + "\n"
         branch = f"{PREFIX}{change['change']}-{self.new_id()}"
         try:
             opened = self.github.propose(repository, branch, title, text,
-                                         body_of(change, actor, plan_lines(want_before, want_after)), blob)
+                                         body_of(change, actor, plan_lines(want_before, want_after), note), blob)
         except IntegrationError as e:
             raise Refusal(f"GitHub refused the proposal ({e.detail})", status=502) from e
         if opened.get("status") == "stale":
