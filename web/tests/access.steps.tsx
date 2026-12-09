@@ -10,7 +10,7 @@ const config = (people: AccessView["people"]): AccessView => ({
   repository: "Sustenaut/release-state",
   controllers: ["owner@example.eu"],
   people,
-  sets: [...new Set((people ?? []).flatMap((p) => p.sets))].sort(),
+  sets: [...new Set((people ?? []).flatMap((p) => p.sets))].sort((a, b) => a.localeCompare(b)),
   described: { data: "Explore the datasets" },
   check: { state: "ready", summary: "the realm team holds the access config", lines: [], checked_at: "2026-12-09T08:00:00Z", fix: "" },
 });
