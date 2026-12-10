@@ -11,7 +11,13 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /services/OWNER/NAME/fulfil          a person's Fulfil of one unit: a request they approve
     /access                                   who is in which permission set (config), and what the
                                               access converger's last check found
-    POST /access/proposals                    a controller's or access-proposer's change: a pull request
+    /access/people                            one page of the Team tab: filtered by name, domain and sets
+    /access/SLUG                              one person's access (SLUG: their address, @ as [at], . as [dot])
+    /access/SLUG/log                          every change of that person's access, newest first
+    POST /access/changes                      a controller's or access-proposer's confirmed change: a pull
+                                              request, merged, then the Fulfil (changes.py), one at a time
+    GET /access/changes/ID                    where a change is
+    POST /access/changes/ID/cancel            a cancel asked for: acted on, and read back, by its next step
     POST /access/removals                     a controller's Remove person: a live run, then a pull request
     POST /access/restorations                 a controller's Put back: a live run, then a pull request
     POST /access/resends                      a controller's Resend invitation: a live run
@@ -96,7 +102,7 @@ AUTO = ("The engine fulfils this once a person approves its plan (the unit's Ful
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
-OPEN = re.compile(r"^/(access(/proposals|/removals|/restorations|/resends)?|static/[^/]+|theme/.+|healthz)$")
+OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz)$")
 BODY_BYTES = 16384
 
 
@@ -295,7 +301,8 @@ def _plan_table(ask: Ask) -> str:
 
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
-               clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None) -> FastAPI:
+               clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
+               changes: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -448,40 +455,109 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         from . import access  # noqa: PLC0415
         seen = access.view(engine.status.services, engine.clones.path, head_of, proposals, access_viewer(request),
                            removals)
+        seen["holder"] = changes.holder() if changes is not None else None
         if "application/json" in request.headers.get("accept", ""):
             return JSONResponse(seen, headers=HEADERS)
         return _run_page("Team access", _access_body(seen), {"kind": "access", "access": seen})
 
-    @app.post("/access/proposals")
-    async def propose_access(request: Request) -> JSONResponse:
-        """A change to the access config, as a pull request on the repository that holds it."""
+    def access_seen(request: Request) -> dict[str, Any]:
         from . import access  # noqa: PLC0415
-        from .proposals import Refusal, change_of  # noqa: PLC0415
+        return access.view(engine.status.services, engine.clones.path, head_of, proposals, access_viewer(request),
+                           removals)
+
+    @app.get("/access/people")
+    def access_people(request: Request, name: str = "", domain: str = "", page: int = 1) -> JSONResponse:
+        """One page of the Team tab: `set` may come more than once (people in every one)."""
+        from . import access  # noqa: PLC0415
+        seen = access_seen(request)
+        if "problem" in seen:
+            return JSONResponse({"refused": seen["problem"]}, status_code=503, headers=HEADERS)
+        return JSONResponse(access.listing(seen, name, domain, request.query_params.getlist("set"), page),
+                            headers=HEADERS)
+
+    @app.post("/access/changes")
+    async def start_change(request: Request) -> JSONResponse:
+        """A confirmed change: its pull request opened, then merged and applied (changes.py)."""
+        from .changes import PAGE_KINDS, Busy  # noqa: PLC0415
+        from .proposals import Refusal  # noqa: PLC0415
         viewer = access_viewer(request)
         if not viewer["may_propose"]:
             raise HTTPException(403, viewer["why"])
+        if changes is None:
+            raise HTTPException(503, "This engine opens no pull requests")
         if request.headers.get("origin", "") != site:
             raise HTTPException(403, "a button's form comes from this site's own page")
         body = await json_of(request)
-        found = access.converger(engine.status.services)
+        asked = body.get("asked") if isinstance(body, dict) else None
+        if not isinstance(asked, list) or not all(isinstance(a, dict) for a in asked) or \
+                body.get("kind") not in PAGE_KINDS:
+            return JSONResponse({"refused": f"a change is {{kind: {'|'.join(PAGE_KINDS)}, subject, asked: [...], "
+                                            "blob}"}, status_code=400, headers=HEADERS)
         try:
-            change = change_of(body)
-            if found is None:
-                raise Refusal("no walk has shown an auth.access need yet", status=503)
-            clone = engine.clones.path(found[0])
-            try:
-                text = (clone / access.FILE).read_text(encoding="utf-8")
-            except OSError:
-                raise Refusal(f"{access.FILE} could not be read", status=503) from None
-            if change["change"] == "remove" and change["address"] not in access.switched_off(found[1]):
-                raise Refusal(f"{change['address']}'s account is not switched off: a controller's Remove person "
-                              "switches it off first, then proposes this")
-            realm, client = access.target(clone)
-            opened = proposals.propose(found[0], text, str(body.get("blob") or ""), change, viewer["address"],
-                                       realm, client)
+            change = changes.start(str(body.get("kind") or ""), str(body.get("subject") or "").strip().lower(),
+                                   asked, viewer["address"], str(body.get("blob") or ""))
+        except Busy as e:
+            return JSONResponse({"refused": str(e), "held": e.held.shown()}, status_code=409, headers=HEADERS)
         except Refusal as e:
             return JSONResponse({"refused": e.said, "lines": e.lines}, status_code=e.status, headers=HEADERS)
-        return JSONResponse(opened, status_code=200 if opened.get("already") else 201, headers=HEADERS)
+        return JSONResponse(change.shown(), status_code=201, headers=HEADERS)
+
+    @app.get("/access/changes/{id_}")
+    def change_state(id_: str) -> JSONResponse:
+        """Where a change is: the page's Log asks every few seconds while it is in flight."""
+        if changes is None:
+            raise HTTPException(404)
+        changes.tick()
+        found = changes.get(id_)
+        if found is None:
+            raise HTTPException(404, "no such change")
+        return JSONResponse(found.shown(), headers=HEADERS)
+
+    @app.post("/access/changes/{id_}/cancel")
+    def cancel_change(id_: str, request: Request) -> JSONResponse:
+        """Request cancel: a controller's, or the person's who confirmed it."""
+        from .proposals import Refusal  # noqa: PLC0415
+        viewer = access_viewer(request)
+        found = changes.get(id_) if changes is not None else None
+        if found is None:
+            raise HTTPException(404, "no such change")
+        if not viewer["may_remove"] and viewer["address"] != found.by:
+            raise HTTPException(403, "Cancelling is a controller's, or the person's who confirmed it")
+        if request.headers.get("origin", "") != site:
+            raise HTTPException(403, "a button's form comes from this site's own page")
+        try:
+            asked = changes.ask_cancel(id_, viewer["address"])
+        except Refusal as e:
+            return JSONResponse({"refused": e.said}, status_code=e.status, headers=HEADERS)
+        return JSONResponse(asked.shown(), status_code=202, headers=HEADERS)
+
+    @app.get("/access/{segment}/log")
+    def person_log(segment: str, request: Request) -> JSONResponse:
+        """Every change of a person's access, newest first: the changes confirmed here, the commits
+        that changed their entry in config, and their Remove person, Put back and Resend runs."""
+        from . import access, history  # noqa: PLC0415
+        address = access.email_of(segment)
+        seen = access_seen(request)
+        if address is None or access.person(seen, address) is None:
+            raise HTTPException(404, "config names nobody by that address")
+        return JSONResponse({"entries": history.log(address, seen.get("repository", ""), changes, proposals,
+                                                    approvals, runs)}, headers=HEADERS)
+
+    @app.get("/access/{segment}")
+    def person_page(segment: str, request: Request) -> Response:
+        """One person's access: JSON (Accept: application/json), else the page (the bundle draws it)."""
+        from . import access  # noqa: PLC0415
+        address = access.email_of(segment)
+        seen = access_seen(request)
+        found = access.person(seen, address) if address else None
+        if found is None:
+            raise HTTPException(404, "config names nobody by that address")
+        found["holder"] = changes.holder() if changes is not None else None
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse(found, headers=HEADERS)
+        body = _table(["Set", "Holds"], [[escape(name), escape(", ".join(found["holds"].get(name, [])) or "—")]
+                                         for name in found["sets"]], "They are in no set.")
+        return _run_page(address, body, {"kind": "access-person", "person": found})
 
     async def person_action(request: Request, name: str, act: Callable[[Any, str], Any]) -> JSONResponse:
         """A controller's action on one person (removals.py), as a live run: its page, or why not."""

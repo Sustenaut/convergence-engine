@@ -397,15 +397,16 @@ class Approvals:
             raise Refused(409, reason)
         return self.begin(new)
 
-    def press(self, repository: str, unit: str, actor: str) -> Ask | str:
-        """A signed-in person's Fulfil from the service page: their request, approved by them."""
+    def press(self, repository: str, unit: str, actor: str, approve: bool = True) -> Ask | str:
+        """A signed-in person's Fulfil from the service page: their request, approved by them. Without
+        `approve` (an access change whose plan is not what was confirmed), it awaits a decision."""
         reason = self.engine.can_fulfil(repository, unit)
         if reason:
             return REASONS[reason]
         now = self.clock()
         new = Ask(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", "fulfil",
                   Requester("person", actor, actor=actor), repository, unit, now, now + self.seconds,
-                  approve_on_plan=actor)
+                  approve_on_plan=actor if approve else "")
         try:  # a unit whose block names its executor's namespace is fulfilled by its Job: a live run
             job = self.engine.wants_job(repository, unit)
         except ValueError as e:

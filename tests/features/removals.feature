@@ -3,8 +3,8 @@ Feature: Remove person, as a live run
   of the auth.access need alone that carries the operation access-remove, walked by the unit's
   Job (pubdeploy's executor runs `pubdeploy access-remove` in place of the need's fulfil walk,
   as the controller). The press approves it once its plan is walked, and the operation is in
-  the plan's key. Once the run is done, the engine proposes taking the person out of config,
-  saying when Keycloak deletes the account. A run that ends otherwise proposes nothing, and the
+  the plan's key. Once the run is done, the engine takes the person out of config as an access
+  change (changes.feature), saying when Keycloak deletes the account. A run that ends otherwise proposes nothing, and the
   page says the account is still active.
 
   Background:
@@ -57,18 +57,18 @@ Feature: Remove person, as a live run
     When the controller removes "anna@example.org", typing "anna@example.org"
     Then switching "auth.access:team" to check is refused with 409, saying "no mode to switch"
 
-  Scenario Outline: A pull request that is not opened is said on the page
+  Scenario Outline: A change that is not started is said on the page
     Given proposing <fails>
     When the controller removes "anna@example.org", typing "anna@example.org"
     And the run's executor walks "auth.access:team" to ready, and exits 0
     Then the run ends "done" with "auth.access:team" ready
     And the access page shows the pull request of "anna@example.org"'s removal failed: "<said>"
-    And the log says "no pull request"
+    And the log says "not proposed"
 
     Examples:
       | fails                   | said                                         |
       | is refused              | GitHub refused the proposal (no)             |
-      | fails on its own        | the pull request could not be opened (RuntimeError) |
+      | fails on its own        | the change could not be started (RuntimeError) |
 
   Scenario Outline: A press that is wrong is refused, and nothing runs
     Given <given>

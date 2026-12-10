@@ -1397,7 +1397,7 @@ CONTROLLER = "owner@example.eu"
 
 
 class Proposed:
-    """Propose, as removals.py asks it: what it was asked, or how it fails."""
+    """Access changes, as removals.py asks them (changes.Changes): what it was asked, or how it fails."""
 
     def __init__(self) -> None:
         self.asked: list[dict] = []
@@ -1406,30 +1406,29 @@ class Proposed:
         self.problem = ""
         self.forgotten = 0
 
-    def forget(self) -> None:
-        self.forgotten += 1
-
-    def pending(self, repository):
-        return self.pulls, self.problem
-
-    def propose(self, repository, text, blob, change, actor, realm, client, note=""):
-        from convergence.proposals import Refusal  # noqa: PLC0415
+    def queue(self, kind, subject, asked, by, note=""):
         if self.fails == "is refused":
-            raise Refusal("GitHub refused the proposal (no)", status=502)
+            return "GitHub refused the proposal (no)"
         if self.fails == "fails on its own":
             raise RuntimeError("no")
-        self.asked.append({"repository": repository, "blob": blob, "change": change, "actor": actor, "realm": realm,
-                           "client": client, "note": note, "text": text})
-        return {"number": 12, "url": "https://github.com/Sustenaut/release-state/pull/12", "branch": "access/remove-1",
-                "title": f"access: remove {change['address']}"}
+        (change,) = asked
+        self.asked.append({"kind": kind, "subject": subject, "change": change, "actor": by, "note": note})
+        return ""
+
+    def holder(self):
+        """The change in flight: one for the address of the pending pull, if any."""
+        for pull in self.pulls:
+            change = pull["change"]
+            return {"subject": change["address"], "asked": [change], "pull": {"url": pull["url"]}}
+        return None
 
 
 def _removal_bind(live: Live) -> None:
     from convergence.removals import Removals  # noqa: PLC0415
     w = live.world
     live.proposed = getattr(live, "proposed", None) or Proposed()
-    live.removals = Removals(w.approvals, live.runs, live.proposed, w.engine, site=SITE, log=w.lines.append,
-                             clock=lambda: w.now)
+    live.removals = Removals(w.approvals, live.runs, None, w.engine, site=SITE, log=w.lines.append,
+                             clock=lambda: w.now, changes=live.proposed)
     w.client = TestClient(create_app(w.engine, Journals(w.storage), w.approvals, w.callers, site=SITE,
                                      key=b"k" * 32, clock=lambda: w.now, runs=live.runs, removals=live.removals))
 
@@ -1660,12 +1659,10 @@ def proposed_removal(live: Live, address: str) -> None:
     (asked,) = live.proposed.asked
     day = time.strftime("%Y-%m-%d", time.gmtime(int(live.world.now) + 30 * 86400))
     assert asked["change"] == {"change": "remove", "address": address} and asked["actor"] == CONTROLLER, asked
-    assert (asked["realm"], asked["client"]) == ("team", "sustenaut.eu"), asked
+    assert (asked["kind"], asked["subject"]) == ("remove", address), asked
     assert f"Keycloak deletes the account 30 days later, on {day}, unless it is put back" in asked["note"], asked
     assert f"{SITE}/runs/{live.run.id}" in asked["note"], asked
     assert asked["note"].endswith("They were in: data."), asked
-    from convergence.proposals import blob_sha  # noqa: PLC0415
-    assert asked["blob"] == blob_sha(asked["text"].encode()), asked
 
 
 @then("nothing was proposed")
@@ -1688,7 +1685,7 @@ def page_removed(live: Live, address: str) -> None:
     entry = seen["removals"][address]
     day = time.strftime("%Y-%m-%d", time.gmtime(int(live.world.now) + 30 * 86400))
     assert entry["state"] == "done" and entry["deleted_on"] == day and entry["run"] == f"/runs/{live.run.id}", entry
-    assert entry["pull"] == {"number": 12, "url": "https://github.com/Sustenaut/release-state/pull/12"}, entry
+    assert entry["pull"] == {"queued": True}, entry
     assert seen["viewer"]["may_remove"] is True
 
 
@@ -1782,15 +1779,10 @@ def in_no_set(live: Live, address: str) -> None:
     _state(live, live.block)
 
 
-@given(parsers.parse("a proposal for {address} is pending as #{number:d}"))
-def proposal_pending(live: Live, address: str, number: int) -> None:
-    live.proposed.pulls = [{"number": number, "url": "", "title": "", "change": {"change": "join", "address": address,
-                                                                                 "set": "data"}}]
-
-
-@given("the open proposals cannot be read")
-def pending_unreadable(live: Live) -> None:
-    live.proposed.problem = "GitHub 502"
+@given(parsers.parse("a change for {address} is in flight as #{number:d}"))
+def change_in_flight(live: Live, address: str, number: int) -> None:
+    live.proposed.pulls = [{"number": number, "url": f"https://github.com/Sustenaut/release-state/pull/{number}",
+                            "change": {"change": "join", "address": address, "set": "data"}}]
 
 
 @given(parsers.parse("{days:d} days pass"))
@@ -1864,7 +1856,7 @@ def proposed_back(live: Live, address: str, sets: str) -> None:
 def page_put_back(live: Live, address: str) -> None:
     entry = _access(live)["removals"][address]
     assert entry["kind"] == "restore" and entry["state"] == "done" and entry["put_back_at"], entry
-    assert entry["pull"] == {"number": 12, "url": "https://github.com/Sustenaut/release-state/pull/12"}, entry
+    assert entry["pull"] == {"queued": True}, entry
 
 
 @then(parsers.parse('the access page shows "{address}" put back, with no pull request: "{said}"'))
@@ -1880,7 +1872,3 @@ def page_resent(live: Live, address: str) -> None:
     assert seen["resends"][address]["kind"] == "resend" and seen["resends"][address]["state"] == "done", seen
     assert address not in seen["removals"], seen["removals"]
 
-
-@then("the open proposals were read afresh")
-def read_afresh(live: Live) -> None:
-    assert live.proposed.forgotten >= 1

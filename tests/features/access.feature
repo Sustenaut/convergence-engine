@@ -1,8 +1,9 @@
-Feature: Proposing access changes
-  On /access, a controller or a person holding the permission access-proposer proposes a
+Feature: Confirming access changes
+  On /access, a controller or a person holding the permission access-proposer confirms a
   change to release-state's access block: the engine checks it as the converger would, then
-  opens a pull request with a token minted for that proposal alone. Every team member may see
-  the page; every other page stays for the role convergence.
+  opens a pull request with a token minted for that change alone, and takes it from there
+  (changes.feature). Every team member may see the page; every other page stays for the role
+  convergence.
 
   Background:
     Given release-state's access block names the controller "owner@example.eu", anna@example.org in "data" and the set "docs" described "Reviewers of docs"
@@ -75,45 +76,65 @@ Feature: Proposing access changes
       | {"change": "grant", "set": "data", "permission": "sustenaut.eu/data"}       | 409    | makes no difference                                 |
       | {"change": "grant", "set": "docs", "permission": "sustenaut.eu/docs"}       | 409    | docs already holds sustenaut.eu/docs                |
       | {"change": "controllers"}                                                   | 400    | a proposal is                                       |
-      | {"change": "remove"}                                                        | 400    | a person is needed                                  |
-      | {"change": "remove", "address": "anna@example.org"}                         | 409    | anna@example.org's account is not switched off      |
+      | {"change": "remove"}                                                        | 400    | a change is                                         |
+      | {"change": "remove", "address": "anna@example.org"}                         | 400    | a change is                                         |
       | {"change": "join", "address": "anna@example.org", "set": "Not A Set"}       | 409    | the access config would not be sound                |
       | {"change": "join", "address": "anna@example.org", "set": "ghosts"}          | 409    | a set no permission reaches                         |
       | {"change": "grant", "set": "docs", "permission": "sustenaut.eu/nothing"}    | 409    | which no need declares                              |
 
-  Scenario: A switched-off account is proposed out of config
+  Scenario: A person's Save carries every change for them in one pull request
     Given I am a controller
-    And the converger's last check found anna@example.org switched off
-    When I propose:
+    When I confirm:
       """
-      {"change": "remove", "address": "anna@example.org"}
+      {"kind": "person", "subject": "anna@example.org", "asked": [
+        {"change": "join", "address": "anna@example.org", "set": "docs"},
+        {"change": "leave", "address": "anna@example.org", "set": "data"}]}
       """
     Then the answer is 201
-    And the pull request is titled "access: remove anna@example.org"
-    And the pull request's body includes "- take anna@example.org out of the set data"
-    And the commit's state.json names no anna@example.org
+    And the answer includes "access/save-0a1b2c3d"
+    And the pull request is titled "access: 2 changes for anna@example.org"
+    And the commit's state.json gives anna@example.org the sets "docs"
+    And the change in flight expects "put anna@example.org in the set docs" and "take anna@example.org out of the set data"
 
-  Scenario: A removal already proposed is answered with its pull request, and nothing more is opened
+  Scenario Outline: A change the page may not ask for is refused
     Given I am a controller
-    And the converger's last check found anna@example.org switched off
-    And release-state has the open proposal #9 removing anna@example.org
-    When I propose:
+    When I confirm:
       """
-      {"change": "remove", "address": "anna@example.org"}
+      <body>
       """
-    Then the answer is 200
-    And the answer includes "pull/9"
+    Then the answer is 400
+    And the answer includes "<said>"
     And no pull request was opened
 
-  Scenario: A switched-off account config no longer names is not proposed out of it
+    Examples:
+      | body                                                                                                        | said                                   |
+      | {"kind": "remove", "subject": "anna@example.org", "asked": [{"change": "remove", "address": "anna@example.org"}]} | a change is {kind: person\|invite\|set |
+      | {"kind": "person", "subject": "anna@example.org", "asked": "join"}                                           | a change is                            |
+      | {"kind": "person", "subject": "anna@example.org", "asked": []}                                               | nothing to change                      |
+      | {"kind": "person", "subject": "anna@example.org", "asked": [{"change": "join", "address": "bob@example.org", "set": "docs"}]} | a person change is join or leave of anna@example.org alone |
+      | {"kind": "set", "subject": "docs", "asked": [{"change": "join", "address": "anna@example.org", "set": "docs"}]} | a set change is describe or grant of docs alone |
+
+  Scenario: A second change while one is in flight is refused, naming who holds it
     Given I am a controller
-    And the converger's last check found bob@example.org switched off
-    When I propose:
+    And a change for anna@example.org is in flight
+    When I confirm:
       """
-      {"change": "remove", "address": "bob@example.org"}
+      {"kind": "set", "subject": "docs", "asked": [{"change": "describe", "set": "docs", "description": "Sign off"}]}
       """
     Then the answer is 409
-    And the answer includes "bob@example.org is not in the access config"
+    And the answer includes "owner@example.eu's change is in flight since"
+    And the answer includes "pull/12"
+
+  Scenario: The journal refusing a change closes its pull request again
+    Given I am a controller
+    And storage refuses the next write
+    When I propose:
+      """
+      {"change": "join", "address": "anna@example.org", "set": "docs"}
+      """
+    Then the answer is 503
+    And the answer includes "the pull request was closed"
+    And the pull request #12 was closed and its branch deleted
 
   Scenario: An engine that removes nobody refuses Remove person
     Given I am a controller
@@ -225,42 +246,54 @@ Feature: Proposing access changes
   Scenario: A state.json the engine cannot read proposes nothing
     Given I am a controller
     And the clone has no state.json
-    When I POST to "/access/proposals" with:
+    When I POST to "/access/changes" with:
       """
-      {"change": "join", "address": "anna@example.org", "set": "docs", "blob": "x"}
+      {"kind": "person", "subject": "anna@example.org", "asked": [{"change": "join", "address": "anna@example.org", "set": "docs"}], "blob": "x"}
       """
     Then the answer is 503
 
-  Scenario: The page's data: every set the converger holds, the open proposals, and who may propose
+  Scenario: An engine that opens no pull requests takes no change
     Given I am a controller
-    And release-state has the open proposal #7 putting anna@example.org in docs
-    And release-state has an open pull request #8 from the branch "nightly/bump"
-    And release-state has the open proposal #9 whose body carries no change
+    And the engine takes no changes
+    When I propose:
+      """
+      {"change": "join", "address": "anna@example.org", "set": "docs"}
+      """
+    Then the answer is 503
+
+  Scenario: An engine that takes no changes knows none
+    Given the engine takes no changes
+    When I GET "/access/changes/ch1"
+    Then the answer is 404
+
+  Scenario: A new pod with nothing journaled has nothing in flight
+    When the engine starts again
+    Then no change is in flight
+
+  Scenario: The page's data: every set the converger holds, what each holds, and who may propose
+    Given I am a controller
     And requests carry the header "Accept" set to "application/json"
     When I GET "/access"
     Then the answer is 200
     And the data's "sets" is "["access-proposer", "data", "docs"]"
-    And the data's "pending" has 2 items
-    And the data's "pending.0.change.set" is "docs"
-    And the data's "pending.1.change" is "None"
+    And the data's "holds.docs" is "["docs"]"
     And the data's "viewer.may_propose" is "True"
     And the data's "permissions" includes "sustenaut.eu/access-proposer"
     And the data's "blob" is the clone's state.json blob
     And the data's "commit" is "c0ffee0000000000000000000000000000000000"
+    And the data's "holder" is "None"
 
-  Scenario: Open proposals that cannot be read are said
+  Scenario: A member without the right is told why
     Given I am a team member with the role convergence
-    And GitHub refuses to list open pull requests
     And requests carry the header "Accept" set to "application/json"
     When I GET "/access"
-    Then the data's "pending_problem" includes "the open proposals could not be read"
-    And the data's "viewer.why" is "Proposing needs the controller role or the permission access-proposer"
+    Then the data's "viewer.why" is "Proposing needs the controller role or the permission access-proposer"
 
   Scenario: The page reads GitHub once a round
     Given I am a controller
     And requests carry the header "Accept" set to "application/json"
     When I GET "/access" twice
-    Then GitHub was asked for open pull requests once
+    Then GitHub was asked for Sustenaut/data's pubrules.json once
 
   Scenario: A team member without the role convergence sees /access and nothing else
     Given I am a team member without the role convergence
