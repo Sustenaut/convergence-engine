@@ -105,6 +105,12 @@ class GitHubStandIn:
             if "close" not in self.refuse:
                 self.pull["state"] = "closed"
             return ok(self.pull)
+        if path == f"{at}/rules/branches/main":
+            if "rules" in self.refuse:
+                return Response(404, b"{}")
+            return ok([{"type": "pull_request", "parameters": {}},
+                       {"type": "required_status_checks", "parameters": {"required_status_checks": [
+                           {"context": "state / valid"}, {"context": "integrations / scan"}]}}])
         if path == f"{at}/commits/head1/check-runs":
             return ok({"check_runs": self.checks})
         if path == f"{at}/pulls/12/files":
@@ -427,6 +433,11 @@ def refuse_next(world: World) -> None:
     world.storage.refuse_upload()
 
 
+@given("storage refuses the write after next")
+def refuse_after_next(world: World) -> None:
+    world.storage.refuse_upload(2)
+
+
 @then(parsers.parse('the change in flight expects "{first}" and "{second}"'))
 def expects(world: World, first: str, second: str) -> None:
     assert world.changes.current.lines == sorted([first, second]), world.changes.current.lines
@@ -565,6 +576,23 @@ def check_ended(world: World, name: str, conclusion: str) -> None:
                            {"name": name, "status": "completed", "conclusion": conclusion}]
 
 
+@given("GitHub will not give main's rules")
+def no_rules(world: World) -> None:
+    world.github.refuse.add("rules")
+
+
+@when(parsers.parse("the engine queues putting back {address} in {name}"))
+def queue_put_back(world: World, address: str, name: str) -> None:
+    assert world.changes.queue("put-back", address, [{"change": "add-person", "address": address, "sets": [name]}],
+                               "owner@example.eu", note="Put back.") == ""
+
+
+@then(parsers.parse('the change in flight expects only "{line}"'))
+def expects(world: World, line: str) -> None:
+    assert world.changes.current is not None and world.changes.current.lines == [line], \
+        world.changes.current and world.changes.current.lines
+
+
 @given(parsers.parse('the pull request is clean and changes "{files}"'))
 def other_files(world: World, files: str) -> None:
     world.github.pull["mergeable_state"] = "clean"
@@ -691,11 +719,12 @@ def ask_cancel(world: World, by: str) -> None:
 @when("the engine starts again")
 def restart(world: World) -> None:
     again = Changes(world.asks, world.asks, world.proposals, world.engine,
-                    Ledger(world.storage, head=CHANGES, name="access-change.json"))
+                    Ledger(world.storage, head=CHANGES, name="access-change.json"), new_id=lambda: "ch1")
     again.start_up()
     world._changes = again
 
 
+@given(parsers.parse("the engine queues the removal of {address}"))
 @when(parsers.parse("the engine queues the removal of {address}"))
 def queue_removal(world: World, address: str) -> None:
     assert world.changes.queue("remove", address, [{"change": "remove", "address": address}], "owner@example.eu",

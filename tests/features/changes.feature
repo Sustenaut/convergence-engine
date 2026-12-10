@@ -33,6 +33,20 @@ Feature: A confirmed access change, from pull request to Fulfil
       And no change is in flight
       And the change's history reads "opened, merged, fulfilling, applied"
 
+    Scenario: A check main's rules do not require may fail: the change still merges
+      Given the check "SonarCloud Code Analysis" ended "failure"
+      And GitHub shows the pull request unstable
+      When the engine takes a step
+      Then GitHub merged #12 by squash at "head1"
+      And the change is "merged"
+
+    Scenario: When GitHub will not give main's rules, no check fails the change; GitHub holds the merge
+      Given GitHub will not give main's rules
+      And the check "state / valid" ended "failure"
+      When the engine takes a step
+      Then the change is "opened"
+      And GitHub merged nothing
+
     Scenario: Behind main, the branch is brought up to date first
       Given GitHub shows the pull request behind
       When the engine takes a step
@@ -305,11 +319,38 @@ Feature: A confirmed access change, from pull request to Fulfil
       When the engine takes a step
       Then the change in flight is "ch1", "opened" for "anna@example.org" removed
 
+    Scenario: A new pod keeps the line
+      When the engine queues the removal of anna@example.org
+      And the engine starts again
+      Given the pull request is closed on GitHub
+      When the engine takes a step
+      Then the change in flight is "ch1", "opened" for "anna@example.org" removed
+
+    Scenario: A Put back expects no new account: its run switched the account on
+      Given the pull request is closed on GitHub
+      And the engine takes a step
+      When the engine queues putting back dora@example.org in docs
+      Then the change in flight expects only "put dora@example.org in the set docs"
+
     Scenario: A queued change that cannot be proposed is logged
       Given the pull request is closed on GitHub
       When the engine queues the removal of carl@example.org
       And the engine takes a step
       Then the engine logged "not proposed: carl@example.org is not in the access config"
+      And no change is in flight
+
+    Scenario: A place in line the journal refuses is kept in this pod, and logged
+      Given storage refuses the next write
+      When the engine queues the removal of anna@example.org
+      Then the engine logged "waiting, not journaled"
+      And the change in flight is "ch1", "opened"
+
+    Scenario: A change taken out of line that cannot be proposed, with the journal refusing, is logged
+      Given the pull request is closed on GitHub
+      And the engine queues the removal of carl@example.org
+      And storage refuses the write after next
+      When the engine takes a step
+      Then the engine logged "the journal still lists it"
       And no change is in flight
 
     Scenario: A start with nothing in flight takes the next in line

@@ -161,10 +161,14 @@ class Changes:
         current = found.get("current")
         self.current = Change.from_record(current) if current else None
         self.done = [Change.from_record(c) for c in found.get("done") or []]
+        self.waiting = [(w["kind"], w["subject"], w["asked"], w["by"], w.get("note", ""))
+                        for w in found.get("waiting") or []]
 
     def _save(self) -> None:
         self.ledger.append({"schema": SCHEMA, "current": self.current.record() if self.current else None,
-                            "done": [c.record() for c in self.done[-KEEP_ENDED:]]})
+                            "done": [c.record() for c in self.done[-KEEP_ENDED:]],
+                            "waiting": [{"kind": k, "subject": s, "asked": a, "by": b, "note": n}
+                                        for k, s, a, b, n in self.waiting]})
 
     def _step(self, change: Change, step: str, said: str = "", **changed: Any) -> None:
         """One step, journaled before it counts; an ended change frees the lock."""
@@ -216,7 +220,10 @@ class Changes:
             opened = self.proposals.propose_all(repository, text, blob or blob_sha(text.encode("utf-8")), changes,
                                                 by, realm, client, note=note,
                                                 title=self._title(kind, subject, changes))
-            change = Change(self.new_id(), kind, subject, changes, expected(*opened["want"]), by, self.clock(),
+            lines = expected(*opened["want"])
+            if kind == "put-back":  # the Put back run switched the account on already: no account to make
+                lines = [line for line in lines if not line.startswith("make an account for ")]
+            change = Change(self.new_id(), kind, subject, changes, lines, by, self.clock(),
                             pull={"number": opened["number"], "url": opened["url"], "branch": opened["branch"]},
                             block=opened["block"])
             change.history.append({"step": "opened", "at": _iso(change.at), "said": f"pull request #{opened['number']}"})
@@ -237,6 +244,10 @@ class Changes:
         except Busy:
             with self.lock:
                 self.waiting.append((kind, subject, asked, by, note))
+                try:
+                    self._save()
+                except JournalRefused as e:  # kept in this pod's memory; lost only if it restarts first
+                    self.log(f"convergence: access change for {subject}: waiting, not journaled ({e})")
             return ""
         except Refusal as e:
             return e.said
@@ -308,6 +319,10 @@ class Changes:
             refused = self.queue(kind, subject, asked, by, note)
             if refused:
                 self.log(f"convergence: access change for {subject}: not proposed: {refused}")
+                try:
+                    self._save()  # out of the journaled line too
+                except JournalRefused as e:
+                    self.log(f"convergence: access change for {subject}: the journal still lists it ({e})")
 
     def _opened(self, change: Change) -> None:
         repository, _, _ = self.where()
@@ -333,8 +348,10 @@ class Changes:
             return  # the next tick reads back what GitHub did
         head = str((pull.get("head") or {}).get("sha") or "")
         runs = github.call(github.read_token(), "GET", f"/repos/{repository}/commits/{head}/check-runs?per_page=100")
+        required = self._required(repository)
         failed = sorted({r.get("name") or "?" for r in (runs or {}).get("check_runs") or []
-                         if r.get("status") == "completed" and r.get("conclusion") in BAD})
+                         if r.get("status") == "completed" and r.get("conclusion") in BAD
+                         and r.get("name") in required})
         if failed:
             self._close(repository, change)
             self._step(change, "failed", f"checks failed: {', '.join(failed)}; the pull request was closed")
@@ -349,8 +366,8 @@ class Changes:
             self._close(repository, change)
             self._step(change, "failed", "the pull request conflicts with main; it was closed")
             return
-        if state != "clean":
-            return  # checks still running, or GitHub still computing
+        if state not in ("clean", "unstable"):  # unstable: a check main's rules do not require is red
+            return  # required checks still running, or GitHub still computing
         problem = self._only_access(repository, change, head)
         if problem:
             self._close(repository, change)
@@ -360,6 +377,15 @@ class Changes:
                              operation="open-pr", body={"merge_method": "squash", "sha": head})
         if merged and merged.get("merged"):
             self._step(change, "merged", "merged", merged=str(merged.get("sha") or ""))
+
+    def _required(self, repository: str) -> set[str]:
+        """The checks main's rules require: only these fail a change (SonarCloud, say, reports
+        too, and its outage must not close a confirmed change). None known when GitHub will not
+        say: then GitHub's mergeable_state alone holds the merge back."""
+        github = self.proposals.github
+        rules = github.call(github.read_token(), "GET", f"/repos/{repository}/rules/branches/main") or []
+        return {c.get("context") for r in rules if r.get("type") == "required_status_checks"
+                for c in (r.get("parameters") or {}).get("required_status_checks") or []}
 
     def _only_access(self, repository: str, change: Change, head: str) -> str:
         """Why the pull request may not merge, or "": it must change state.json alone, and in
