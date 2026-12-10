@@ -1,5 +1,6 @@
 // The engine's endpoints the run page calls, all on this site (connect-src 'self'). A POST carries
 // the page's Origin, which the engine checks; a refusal comes back as {"refused": why}.
+import type { AccessClient, Asked, ChangeView, LogEntry, PeoplePage } from "./access/types";
 import type { Run } from "./view";
 
 export class Refused extends Error {
@@ -45,9 +46,6 @@ export const api = {
     call<{ needs: { name: string; grade: string; mode: "check" | "fulfil" }[] }>(
       `/runs/new/needs?repository=${encodeURIComponent(repository)}&unit=${encodeURIComponent(unit)}&mode=${mode}`,
     ),
-  /** An access change, proposed as a pull request on the repository that holds the access config. */
-  propose: (change: Record<string, unknown>) =>
-    post<{ number: number; url: string; branch: string; title: string }>("/access/proposals", change),
   /** Remove person: the account switched off by a live run, whose page `run` is. */
   remove: (address: string) => post<{ id: string; run: string }>("/access/removals", { address, confirm: address }),
   /** Put back: a removed account switched on again by a live run, whose page `run` is. */
@@ -59,4 +57,17 @@ export const api = {
     const run = await post<Run>("/runs", body);
     return `/runs/${run.id}`;
   },
+};
+
+/** The access pages' calls: the Team tab's people, a person's Log, a confirmed change and where it is. */
+export const access: AccessClient = {
+  people: (query: string) => call<PeoplePage>(`/access/people${query ? `?${query}` : ""}`),
+  log: (slug: string) => call<{ entries: LogEntry[] }>(`/access/${slug}/log`),
+  change: (body: { kind: string; subject: string; asked: Asked[]; blob: string }) =>
+    post<ChangeView>("/access/changes", body),
+  changeState: (id: string) => call<ChangeView>(`/access/changes/${encodeURIComponent(id)}`),
+  cancel: (id: string) => post<ChangeView>(`/access/changes/${encodeURIComponent(id)}/cancel`, {}),
+  remove: api.remove,
+  restore: api.restore,
+  resend: api.resend,
 };

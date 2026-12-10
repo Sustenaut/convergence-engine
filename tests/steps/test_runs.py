@@ -1689,6 +1689,17 @@ def page_removed(live: Live, address: str) -> None:
     assert seen["viewer"]["may_remove"] is True
 
 
+@then(parsers.parse('once config no longer names "{address}", their page still shows the removal, for Put back'))
+def page_after_config(live: Live, address: str) -> None:
+    from convergence import access
+    seen = _access(live)
+    seen["people"] = [p for p in seen.get("people") or [] if p["address"] != address]
+    found = access.person(seen, address)
+    assert found is not None and found["sets"] == [] and found["removal"]["state"] == "done", found
+    seen["removals"] = {}
+    assert access.person(seen, address) is None
+
+
 @then(parsers.re(r'the access page shows "(?P<address>[^"]+)"\'s removal "(?P<state>\w+)", saying "(?P<said>[^"]*)"$'))
 def page_removal_state(live: Live, address: str, state: str, said: str) -> None:
     entry = _access(live)["removals"][address]

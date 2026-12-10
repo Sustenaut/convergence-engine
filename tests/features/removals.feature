@@ -29,6 +29,7 @@ Feature: Remove person, as a live run
     Then the run ends "done" with "auth.access:team" ready
     And the engine proposed removing "anna@example.org" as the controller, saying Keycloak deletes the account 30 days later
     And the access page shows "anna@example.org" removed, with the day Keycloak deletes the account and the pull request
+    And once config no longer names "anna@example.org", their page still shows the removal, for Put back
 
   Scenario: A removal done since the last check is not pressed again
     When the controller removes "anna@example.org", typing "anna@example.org"

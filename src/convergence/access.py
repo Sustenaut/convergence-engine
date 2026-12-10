@@ -84,17 +84,19 @@ def listing(seen: dict[str, Any], name: str = "", domain: str = "", sets: list[s
 def person(seen: dict[str, Any], address: str) -> dict[str, Any] | None:
     """A person's page: their sets, the sets they could join, whether they are a controller or
     switched off, and their latest Remove person, Put back and Resend invitation; None when
-    config names nobody by that address."""
+    config names nobody by that address and nobody removed them (a removed person keeps a page, for
+    Put back, once their removal from config has merged)."""
     controllers = set(seen.get("controllers") or [])
     rows = {r["address"]: r["sets"] for r in seen.get("people") or []}
-    if address not in rows and address not in controllers:
+    removals = seen.get("removals") or {}
+    if address not in rows and address not in controllers and address not in removals:
         return None
     held = rows.get(address, [])
     return {"address": address, "slug": slug_of(address), "controller": address in controllers,
             "sets": held, "available": [s for s in seen.get("sets") or [] if s not in held],
             "described": seen.get("described") or {}, "holds": seen.get("holds") or {},
             "switched_off": address in set(seen.get("switched_off") or []),
-            "removal": (seen.get("removals") or {}).get(address), "resend": (seen.get("resends") or {}).get(address),
+            "removal": removals.get(address), "resend": (seen.get("resends") or {}).get(address),
             "viewer": seen.get("viewer") or {}, "blob": seen.get("blob", ""), "repository": seen.get("repository", "")}
 
 
