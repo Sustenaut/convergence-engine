@@ -801,16 +801,27 @@ def also_many(world: World, count: int, held: str) -> None:
     (world.clone / "state.json").write_text(json.dumps(state, indent=2) + "\n")
 
 
-@then("every slug vector holds")
-def slug_vectors() -> None:
+@given("the slug vectors @sustenaut/ui ships", target_fixture="vectors")
+def slug_vectors() -> dict:
+    return json.loads((Path(__file__).parent.parent / "slug-vectors.json").read_text())
+
+
+@when("each vector is read through slug_of and email_of", target_fixture="read")
+def slug_read(vectors: dict) -> dict:
     from convergence.access import email_of, slug_of
-    vectors = json.loads((Path(__file__).parent.parent / "slug-vectors.json").read_text())
+    forms = [f for p in vectors["pairs"] for f in [p["slug"], *p["also"]]] + vectors["none"]
+    return {"slugs": {p["email"]: slug_of(p["email"]) for p in vectors["pairs"]},
+            "emails": {f: email_of(f) for f in forms}}
+
+
+@then("each address gives its slug, each form reads back, and no other entry names an address")
+def slug_holds(vectors: dict, read: dict) -> None:
     for pair in vectors["pairs"]:
-        assert slug_of(pair["email"]) == pair["slug"]
+        assert read["slugs"][pair["email"]] == pair["slug"]
         for form in [pair["slug"], *pair["also"]]:
-            assert email_of(form) == pair["email"], form
+            assert read["emails"][form] == pair["email"], form
     for form in vectors["none"]:
-        assert email_of(form) is None, form
+        assert read["emails"][form] is None, form
 
 
 @given(parsers.parse('state.json\'s history put {address} in "{first}" at {one} and in "{second}" at {two}, '

@@ -85,7 +85,9 @@ Feature: The Team tab and a person's page
       And the answer includes "access-person"
 
     Scenario: The slug, both ways, as @sustenaut/ui makes it
-      Then every slug vector holds
+      Given the slug vectors @sustenaut/ui ships
+      When each vector is read through slug_of and email_of
+      Then each address gives its slug, each form reads back, and no other entry names an address
 
   Rule: A person's Log
 
