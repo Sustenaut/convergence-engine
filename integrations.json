@@ -6,8 +6,8 @@
       "paths": [
         ".github/workflows/deploy.yml",
         ".github/workflows/executor-image.yml",
-        "src/convergence/walker.py",
-        "with-secrets.json"
+        "pubrules.json",
+        "src/convergence/walker.py"
       ],
       "mode": "required"
     },
