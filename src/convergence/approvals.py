@@ -425,7 +425,7 @@ class Approvals:
 
     def operate(self, repository: str, unit: str, operation: dict[str, str], actor: str) -> Ask | str:
         """A signed-in person's operation through one need of a unit (runs.py: such as Remove person,
-        `access-remove`), approved by them once planned: a live run of that need alone, walked by the
+        `access-remove`), one at a time per address, approved by them once planned: a live run of that need alone, walked by the
         unit's Job, or why not. Only a unit fulfilled as a Job runs one: the engine's own executor
         walks needs, and would walk the need as a fulfil."""
         reason = self.engine.can_fulfil(repository, unit)
@@ -446,7 +446,8 @@ class Approvals:
                   Requester("person", actor, actor=actor), repository, unit, now, now + self.seconds,
                   approve_on_plan=actor, mode="live", operation=dict(operation))
         with self._lock:  # one at a time: a second press while the first's run lasts is refused
-            if any(not a.ended and a.operation == operation for a in self.asks.values()):
+            if any(not a.ended and a.operation and a.operation.get("need") == operation.get("need")
+                   and a.operation.get("address") == operation.get("address") for a in self.asks.values()):
                 return "that is already running: wait for its run to end"
             try:
                 taken = self._take(new, "planning")

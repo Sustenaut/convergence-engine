@@ -119,7 +119,7 @@ Feature: Proposing access changes
     Given I am a controller
     When I remove "anna@example.org"
     Then the answer is 403
-    And the answer includes "This engine removes nobody"
+    And the answer includes "This engine acts on nobody"
 
   Scenario: A page read before state.json changed is stale
     Given I am a controller

@@ -136,3 +136,92 @@ Feature: The access page
     And bob@example.org's removal started 2 minutes ago and still runs
     When the access page is drawn
     Then the page shows "still running; the account is active until this ends"
+
+  Scenario: A controller puts back a removed person, typing their address
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", with pull request #12
+    And bob@example.org's removal recorded the sets "data"
+    When the access page is drawn
+    And I open "Put bob@example.org back", type "bob@example.org" and press "Put back now"
+    Then the engine was asked to put back "bob@example.org"
+    And the page shows "Putting back bob@example.org: follow its run"
+    And the page shows "the account stays switched off until this ends"
+
+  Scenario: Put back says which sets the pull request puts them back in
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", with pull request #12
+    And bob@example.org's removal recorded the sets "data"
+    When the access page is drawn
+    And I open "Put bob@example.org back" and type "bob@"
+    Then the page shows "adds them back to config in data"
+    And "Put back now" cannot be pressed
+
+  Scenario: An account Keycloak has deleted offers no Put back
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And bob@example.org's removal ended "done", switched off "2026-11-01T20:00:00Z", deleted on "2026-12-01"
+    When the access page is drawn
+    Then the page has no "Put bob@example.org back"
+
+  Scenario: Someone who may not remove sees no Put back
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org's removal ended "done", switched off "2026-12-09T20:00:00Z", with pull request #12
+    When the access page is drawn
+    Then the page has no "Put bob@example.org back"
+
+  Scenario: A put back done shows the pull request that adds them back
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org was put back, with pull request #15
+    When the access page is drawn
+    Then the page shows "bob@example.org: put back 2026-12-09T20:06:00Z"
+    And the page shows "#15 adds them back to config"
+
+  Scenario: A put back done with no pull request says why
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And bob@example.org was put back, its pull request refused: "they are still in config"
+    When the access page is drawn
+    Then the page shows "No pull request: they are still in config."
+
+  Scenario: A put back that did not finish is red
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And putting bob@example.org back ended "failed", saying "not ready: auth.access:team failed"
+    When the access page is drawn
+    Then the page shows "Putting bob@example.org back did not finish (failed: not ready: auth.access:team failed"
+
+  Scenario: A put back still running says the account is still off
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And putting bob@example.org back still runs
+    When the access page is drawn
+    Then the page shows "the account stays switched off until this ends"
+
+  Scenario: A controller sends an invitation again
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    When the access page is drawn
+    And I choose "bob@example.org" as "Invited person" and press "Send the invitation again"
+    Then the engine was asked to send "bob@example.org" the invitation again
+    And the page shows "Sending the invitation again to bob@example.org: follow its run"
+
+  Scenario: The last resend shows how it ended
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And anna@example.org's invitation was last sent again by a run that ended "done"
+    When the access page is drawn
+    Then the page shows "that ended done"
+
+  Scenario: A resend still running says so
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And anna@example.org's invitation is being sent again
+    When the access page is drawn
+    Then the page shows "that is still running"
+
+  Scenario: A refused resend shows why
+    Given the access config gives anna@example.org the sets "data, docs" and bob@example.org the set "data"
+    And I may remove people
+    And the engine refuses removals, saying "anna@example.org's account is switched off: put them back first"
+    When the access page is drawn
+    And I choose "anna@example.org" as "Invited person" and press "Send the invitation again"
+    Then the page shows "put them back first"

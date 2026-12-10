@@ -90,7 +90,7 @@ def view(services: dict[str, Any], clone_of: Any, head_of: Any = None, proposals
     is the engine's clone of a repository (a Path); `head_of(repository)` its commit;
     `proposals` (proposals.Proposals) reads what the needs declare and the open proposals;
     `viewer` is who is looking and whether they may propose or remove; `removals`
-    (removals.Removals) each address's latest Remove person."""
+    (removals.Removals) each address's latest Remove person or Put back, and Resend invitation."""
     found = converger(services)
     if found is None:
         return {"problem": "no walk has shown an auth.access need yet: the page fills in after the next round"}
@@ -113,7 +113,8 @@ def view(services: dict[str, Any], clone_of: Any, head_of: Any = None, proposals
     described = {name: str(o.get("description") or "") for name, o in overrides.items() if isinstance(o, dict)}
     out: dict[str, Any] = {"repository": repository, "controllers": controllers, "viewer": viewer or {},
                            "check": check, "switched_off": sorted(switched_off(need) & set(people)),
-                           "removals": removals.of() if removals is not None else {}}
+                           "removals": removals.of() if removals is not None else {},
+                           "resends": removals.resends() if removals is not None else {}}
     clone = clone_of(repository)
     out["blob"] = blob_sha((clone / FILE).read_bytes())
     out["commit"] = head_of(repository) if head_of else ""

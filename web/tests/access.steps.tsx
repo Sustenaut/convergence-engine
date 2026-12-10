@@ -10,6 +10,8 @@ type World = {
   access: AccessView;
   asked: string[];
   removed: string[];
+  restored: string[];
+  resent: string[];
   refusal?: Refused;
   removeRefusal?: Refused;
   already?: number;
@@ -78,10 +80,22 @@ Given("the open proposal #{int} adds {word} in {word}", (world: World, n: number
 When("the access page is drawn", (world: World) => {
   world.asked = [];
   world.removed = [];
+  world.restored = [];
+  world.resent = [];
   const remove = async (address: string) => {
     if (world.removeRefusal) throw world.removeRefusal;
     world.removed.push(address);
     return { id: "r1", run: "/runs/r1" };
+  };
+  const restore = async (address: string) => {
+    if (world.removeRefusal) throw world.removeRefusal;
+    world.restored.push(address);
+    return { id: "r2", run: "/runs/r2" };
+  };
+  const resend = async (address: string) => {
+    if (world.removeRefusal) throw world.removeRefusal;
+    world.resent.push(address);
+    return { id: "r3", run: "/runs/r3" };
   };
   const propose = async (change: Change & { blob: string }): Promise<Opened> => {
     world.asked.push(JSON.stringify(change));
@@ -92,7 +106,9 @@ When("the access page is drawn", (world: World) => {
       change.change === "join" ? `access: put ${change.address} in ${change.set}` : `access: ${change.change}`;
     return { number: 12, url: "https://github.com/o/r/pull/12", branch: "access/x", title };
   };
-  render(<AccessPage view={world.access} propose={propose} remove={remove} now={() => NOW} />);
+  render(
+    <AccessPage view={world.access} propose={propose} remove={remove} restore={restore} resend={resend} now={() => NOW} />,
+  );
 });
 
 When("I press {string}", async (_w: World, name: string) => {
@@ -212,8 +228,10 @@ Given("{word}'s removal started {int} minutes ago and still runs", (world: World
 });
 
 async function openAndType(summary: string, typed: string) {
-  await userEvent.click(screen.getByText(summary));
-  await userEvent.type(screen.getByLabelText(new RegExp(`^Type`)), typed);
+  const opened = screen.getByText(summary);
+  await userEvent.click(opened);
+  const box = (opened.closest("details") as HTMLElement | null) ?? document.body;
+  await userEvent.type(within(box).getByLabelText(new RegExp(`^Type`)), typed);
 }
 
 When(
@@ -240,6 +258,89 @@ Then("{string} cannot be pressed", (_w: World, name: string) => {
 
 Then("the engine was asked to remove {string}", (world: World, address: string) => {
   expect(world.removed).toEqual([address]);
+});
+
+Given(
+  "{word}'s removal ended {string}, switched off {string}, deleted on {string}",
+  (world: World, address: string, _state: string, at: string, day: string) => {
+    world.access.removals = { [address]: { ...done(at), deleted_on: day } };
+  },
+);
+
+Given("{word}'s removal recorded the sets {string}", (world: World, address: string, sets: string) => {
+  const r = world.access.removals?.[address];
+  if (r) r.sets = sets.split(", ");
+});
+
+Given("{word} was put back, with pull request #{int}", (world: World, address: string, n: number) => {
+  world.access.removals = {
+    [address]: {
+      kind: "restore",
+      run: "/runs/r2",
+      state: "done",
+      ended: true,
+      why: "",
+      started_at: "2026-12-09T20:05:00Z",
+      put_back_at: "2026-12-09T20:06:00Z",
+      pull: { number: n, url: `https://github.com/o/r/pull/${n}` },
+    },
+  };
+});
+
+Given("{word} was put back, its pull request refused: {string}", (world: World, address: string, error: string) => {
+  world.access.removals = {
+    [address]: {
+      kind: "restore",
+      run: "/runs/r2",
+      state: "done",
+      ended: true,
+      why: "",
+      started_at: "2026-12-09T20:05:00Z",
+      put_back_at: "2026-12-09T20:06:00Z",
+      pull: { error },
+    },
+  };
+});
+
+Given("putting {word} back ended {string}, saying {string}", (world: World, address: string, state: string, why: string) => {
+  world.access.removals = {
+    [address]: { kind: "restore", run: "/runs/r2", state, ended: true, why, started_at: "2026-12-09T20:05:00Z" },
+  };
+});
+
+Given("putting {word} back still runs", (world: World, address: string) => {
+  world.access.removals = {
+    [address]: { kind: "restore", run: "/runs/r2", state: "running", ended: false, why: "", started_at: "2026-12-09T20:05:00Z" },
+  };
+});
+
+Given("{word}'s invitation was last sent again by a run that ended {string}", (world: World, address: string, state: string) => {
+  world.access.resends = {
+    [address]: { kind: "resend", run: "/runs/r3", state, ended: true, why: "", started_at: "2026-12-09T20:05:00Z" },
+  };
+});
+
+Given("{word}'s invitation is being sent again", (world: World, address: string) => {
+  world.access.resends = {
+    [address]: { kind: "resend", run: "/runs/r3", state: "running", ended: false, why: "", started_at: "2026-12-09T20:05:00Z" },
+  };
+});
+
+When("I choose {string} as {string} and press {string}", async (_w: World, choice: string, label: string, button: string) => {
+  await userEvent.selectOptions(screen.getByLabelText(label), choice);
+  await userEvent.click(screen.getByRole("button", { name: button }));
+});
+
+Then("the engine was asked to put back {string}", (world: World, address: string) => {
+  expect(world.restored).toEqual([address]);
+});
+
+Then("the engine was asked to send {string} the invitation again", (world: World, address: string) => {
+  expect(world.resent).toEqual([address]);
+});
+
+Then("the page has no {string}", (_w: World, text: string) => {
+  expect(screen.queryByText(text)).toBeNull();
 });
 
 After(async () => {

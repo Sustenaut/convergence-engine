@@ -50,6 +50,11 @@ export const api = {
     post<{ number: number; url: string; branch: string; title: string }>("/access/proposals", change),
   /** Remove person: the account switched off by a live run, whose page `run` is. */
   remove: (address: string) => post<{ id: string; run: string }>("/access/removals", { address, confirm: address }),
+  /** Put back: a removed account switched on again by a live run, whose page `run` is. */
+  restore: (address: string) =>
+    post<{ id: string; run: string }>("/access/restorations", { address, confirm: address }),
+  /** Resend invitation, by a live run, whose page `run` is. */
+  resend: (address: string) => post<{ id: string; run: string }>("/access/resends", { address }),
   start: async (body: unknown): Promise<string> => {
     const run = await post<Run>("/runs", body);
     return `/runs/${run.id}`;
