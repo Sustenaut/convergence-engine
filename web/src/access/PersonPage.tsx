@@ -108,7 +108,7 @@ function applied(sets: string[], asked: Asked[], address: string): string[] {
     if (a.change === "join" && a.address === address && !next.includes(a.set)) next.push(a.set);
     if (a.change === "leave" && a.address === address) next = next.filter((s) => s !== a.set);
   }
-  return next.sort();
+  return next.sort((a, b) => a.localeCompare(b));
 }
 
 /** The Access tab: their sets, each with the permissions it holds and a ×; Add access adds a row
