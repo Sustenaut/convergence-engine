@@ -17,24 +17,24 @@ one the converger's last check already shows switched off (propose its removal f
 instead). The script refuses the realm's registrant, and the run says so. The operation
 records the sets the person was in (`sets`), for the pull request and for Put back.
 
-When the run ends done, the engine opens the removal's pull request through Propose
-(proposals.py, change `remove`: the person's entry deleted), naming the controller, when
-the account was switched off, and the date Keycloak deletes it, 30 days later, unless it is
-put back. A run that ends otherwise opens nothing: the page shows it red, the account still
-active, with the Keycloak admin console as the way out. If the engine restarts between the
-run's end and the pull request, or the pull request is closed unmerged, the converger's
-check still reports the switched-off account in config, and the page offers to propose its
-removal again; one open removal per address, so a second proposal finds the first.
+When the run ends done, the engine takes the person out of config as an access change
+(changes.py, change `remove`: the person's entry deleted): its pull request names the
+controller, when the account was switched off, and the date Keycloak deletes it, 30 days
+later, unless it is put back; it merges and is applied like any change, in line after the
+change in flight, if any. A run that ends otherwise changes nothing: the page shows it red,
+the account still active, with the Keycloak admin console as the way out. If the engine
+restarts between the run's end and the change, or the change fails, the converger's check
+still reports the switched-off account in config.
 
 Put back (POST /access/restorations {address, confirm}, a controller's alone) undoes a done
 removal within its 30 days, the same way: a live run whose operation is `{kind:
 access-restore, need, address, sets}`, which switches the account on again, takes its stamp
 away and sends a new invitation, in no set. Refused unless the address's latest is a done
-removal whose account Keycloak has not deleted yet, and while any proposal for the address is
-pending (merge or close it first). Refused too while the person is still in config (their
+removal whose account Keycloak has not deleted yet, and while an access change naming the
+address is in flight. Refused too while the person is still in config (their
 removal's pull request closed unmerged) and their removal said the record of what was last
-applied still names them ("not amended"): no Fulfil would put them back in. Once done, the engine proposes adding the person back with
-the sets the removal recorded; with none recorded, or with the person still in config (their
+applied still names them ("not amended"): no Fulfil would put them back in. Once done, the
+engine adds the person back with the sets the removal recorded, as an access change; with none recorded, or with the person still in config (their
 removal's pull request closed unmerged), it opens nothing, and the page says why.
 
 Resend invitation (POST /access/resends {address}, a controller's alone) sends someone in
@@ -50,7 +50,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import access
-from .proposals import CONTROLLER, blob_sha
+from .proposals import CONTROLLER
 
 OPERATION = "access-remove"
 RESTORE = "access-restore"
@@ -89,8 +89,9 @@ class Removals:
     """The removals: pressed, run, and proposed once done."""
 
     def __init__(self, approvals: Any, runs: Any, proposals: Any, engine: Any, *, site: str = "",
-                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time):
+                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time, changes: Any = None):
         self.approvals, self.runs, self.proposals, self.engine = approvals, runs, proposals, engine
+        self.changes = changes
         self.site, self.log, self.clock = site, log, clock
         self.opened: dict[str, dict[str, Any]] = {}  # run id -> its pull request, or why there is none
         self.threads: list[threading.Thread] = []
@@ -132,9 +133,9 @@ class Removals:
             raise Refusal(f"{address}'s removal was not merged, and their removal could not be taken out of the "
                           "record of what was applied, so no Fulfil would put them back in their sets: propose "
                           "their removal first")
-        waiting = [p for p in self.pending(repository) if (p.get("change") or {}).get("address") == address]
-        if waiting:
-            raise Refusal(f"a proposal for {address} is pending (#{waiting[0]['number']}): merge or close it first")
+        held = self.changes.holder() if self.changes is not None else None
+        if held and (held["subject"] == address or any(a.get("address") == address for a in held["asked"])):
+            raise Refusal(f"a change for {address} is in flight ({held['pull'].get('url')}): wait for it to end")
         return self._operate(repository, unit, {"kind": RESTORE, "need": need, "address": address,
                                                 "sets": list(latest.get("sets") or [])}, actor)
 
@@ -178,14 +179,6 @@ class Removals:
             raise Refusal(why, 503)
         return repository, unit, need, block, found
 
-    def pending(self, repository: str) -> list[dict[str, Any]]:
-        """The open access proposals, read afresh; refused when they could not be read."""
-        self.proposals.forget()
-        pulls, problem = self.proposals.pending(repository)
-        if problem:
-            raise Refusal(f"the open proposals could not be read ({problem}): try again", 503)
-        return list(pulls)
-
     def _operate(self, repository: str, unit: str, operation: dict[str, Any], actor: str) -> Any:
         taken = self.approvals.operate(repository, unit, operation, actor)
         if isinstance(taken, str):
@@ -218,8 +211,8 @@ class Removals:
                 f"{_day(at + DAYS * 86400)}, unless it is put back."
                 + (f" They were in: {', '.join(sets)}." if sets else "")
                 + ("" if _amended(run) else
-                   " The record of what was applied could not be changed to leave them out: run a Fulfil of "
-                   "auth.access after this merges, or a later Put back cannot put them in their sets again."))
+                   " The record of what was applied could not be changed to leave them out: the Fulfil that "
+                   "applies this change must run, or a later Put back cannot put them in their sets again."))
         self._open(run, {"change": "remove", "address": address}, note)
 
     def _propose_back(self, run: Any) -> None:
@@ -245,22 +238,16 @@ class Removals:
         self._open(run, {"change": "add-person", "address": address, "sets": sets}, note)
 
     def _open(self, run: Any, asked: dict[str, Any], note: str) -> None:
-        from .proposals import Refusal as Refused
-        from .proposals import change_of
+        """The removal's (or Put back's) change to config, as an access change (changes.py): merged and
+        applied like any, once the change in flight, if any, has ended."""
+        kind = "remove" if asked["change"] == "remove" else "put-back"
         try:
-            clone = self.engine.clones.refresh(run.repository, self.engine.github_token())
-            text = (clone / access.FILE).read_text(encoding="utf-8")
-            realm, client = access.target(clone)
-            opened = self.proposals.propose(run.repository, text, blob_sha(text.encode("utf-8")),
-                                            change_of(asked), run.approver, realm, client, note=note)
-        except Refused as e:
-            self.opened[run.id] = {"error": e.said}
-        except Exception as e:  # noqa: BLE001 - the page says it, and offers to propose again
-            self.opened[run.id] = {"error": f"the pull request could not be opened ({type(e).__name__})"}
-        else:
-            self.opened[run.id] = {"number": opened["number"], "url": opened["url"]}
-            return
-        self.log(f"convergence: {run.operation['kind']} {run.id}: no pull request: {self.opened[run.id]['error']}")
+            refused = self.changes.queue(kind, asked["address"], [asked], run.approver, note=note)
+        except Exception as e:  # noqa: BLE001 - the page says it
+            refused = f"the change could not be started ({type(e).__name__})"
+        self.opened[run.id] = {"error": refused} if refused else {"queued": True}
+        if refused:
+            self.log(f"convergence: {run.operation['kind']} {run.id}: not proposed: {refused}")
 
     # --- What the page shows
 

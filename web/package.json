@@ -9,7 +9,7 @@
     "test": "npm run typecheck && vitest run"
   },
   "dependencies": {
-    "@sustenaut/ui": "github:Sustenaut/ui#v0.1.4",
+    "@sustenaut/ui": "github:Sustenaut/ui#v0.1.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.91.0"

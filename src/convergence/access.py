@@ -30,6 +30,76 @@ BLOCK = "access"
 OFF = re.compile(r"^(\S+) is in config for .*, and their account is switched off or removed")
 
 
+PAGE_SIZE = 25
+
+
+def slug_of(email: str) -> str:
+    """A person's address as one path segment: lowercase, "@" as "[at]" and "." as "[dot]"
+    (@sustenaut/ui's slugOf; both are tested against the same vectors)."""
+    return email.strip().lower().replace("@", "[at]").replace(".", "[dot]")
+
+
+def email_of(segment: str) -> str | None:
+    """The address a path segment names, or None: "[" and "]" literally or as %5B and %5D, in any case."""
+    from urllib.parse import unquote
+    try:
+        text = unquote(segment, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    email = text.strip().lower().replace("[at]", "@").replace("[dot]", ".")
+    if re.search(r"[\[\]\s/]", email):
+        return None
+    parts = email.split("@")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return email
+
+
+def listing(seen: dict[str, Any], name: str = "", domain: str = "", sets: list[str] | None = None,
+            page: int = 1) -> dict[str, Any]:
+    """One page of the Team tab: the people (controllers too) whose address's name part holds
+    `name`, whose domain is `domain`, and who are in every set of `sets`, 25 to a page; with the
+    domains and sets the filters offer."""
+    controllers = set(seen.get("controllers") or [])
+    off = set(seen.get("switched_off") or [])
+    rows = [{"address": r["address"], "sets": r["sets"], "controller": False} for r in seen.get("people") or []]
+    rows += [{"address": c, "sets": [], "controller": True} for c in controllers]
+    rows.sort(key=lambda r: r["address"])
+    domains = sorted({r["address"].rsplit("@", 1)[-1] for r in rows})
+    wanted = set(sets or [])
+    name, domain = name.strip().lower(), domain.strip().lower()
+    found = [r for r in rows
+             if name in r["address"].rsplit("@", 1)[0]
+             and (not domain or r["address"].rsplit("@", 1)[-1] == domain)
+             and wanted <= set(r["sets"])]
+    pages = max(1, -(-len(found) // PAGE_SIZE))
+    page = min(max(1, page), pages)
+    shown = found[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
+    return {"people": [{**r, "slug": slug_of(r["address"]), "switched_off": r["address"] in off} for r in shown],
+            "total": len(found), "page": page, "pages": pages, "domains": domains,
+            "sets": seen.get("sets") or [], "described": seen.get("described") or {},
+            "holds": seen.get("holds") or {}}
+
+
+def person(seen: dict[str, Any], address: str) -> dict[str, Any] | None:
+    """A person's page: their sets, the sets they could join, whether they are a controller or
+    switched off, and their latest Remove person, Put back and Resend invitation; None when
+    config names nobody by that address and nobody removed them (a removed person keeps a page, for
+    Put back, once their removal from config has merged)."""
+    controllers = set(seen.get("controllers") or [])
+    rows = {r["address"]: r["sets"] for r in seen.get("people") or []}
+    removals = seen.get("removals") or {}
+    if address not in rows and address not in controllers and address not in removals:
+        return None
+    held = rows.get(address, [])
+    return {"address": address, "slug": slug_of(address), "controller": address in controllers,
+            "sets": held, "available": [s for s in seen.get("sets") or [] if s not in held],
+            "described": seen.get("described") or {}, "holds": seen.get("holds") or {},
+            "switched_off": address in set(seen.get("switched_off") or []),
+            "removal": removals.get(address), "resend": (seen.get("resends") or {}).get(address),
+            "viewer": seen.get("viewer") or {}, "blob": seen.get("blob", ""), "repository": seen.get("repository", "")}
+
+
 def converger(services: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
     """The repository that declares the auth.access need, the need as its last walk found it,
     and that walk's facts (when and from where); None when no walk has shown one."""
@@ -128,8 +198,8 @@ def view(services: dict[str, Any], clone_of: Any, head_of: Any = None, proposals
             sets |= set(want["sets"])
             described = {name: entry["description"] for name, entry in want["sets"].items()} | \
                 {k: v for k, v in described.items() if v}
+            out["holds"] = {name: sorted(entry["permissions"]) for name, entry in want["sets"].items()}
             out["permissions"] = sorted(f"{client}/{name}" for name in roles)
         out["declared_problem"] = "; ".join(failed)
-        out["pending"], out["pending_problem"] = proposals.pending(repository)
     out.update(people=rows, sets=sorted(sets), described=described)
     return out
