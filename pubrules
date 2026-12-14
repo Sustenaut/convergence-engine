@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.57.1: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.58.1: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pubrules: the version its managed files and
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 if ! command -v uvx >/dev/null 2>&1; then
-  echo "pubrules: ./pubrules runs pubrules 0.57.1 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+  echo "pubrules: ./pubrules runs pubrules 0.58.1 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
   exit 127
 fi
 
@@ -48,14 +48,14 @@ provider() {
   fetch "$1" "$2" providers deploy.providers
   with+=(--with "$fetched")
 }
-provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.17.2/pubdeploy-0.17.2-py3-none-any.whl ced1f5f6378982af8ca2ae98f967ab64feebd42287abf36423abaf4c37815724
-provider https://github.com/Sustenaut/pubsec/releases/download/v0.7.0/pubsec-0.7.0-py3-none-any.whl f2a1aaa6e3aa5522cdc0730289511ff6d45a0e66d7ded657b405b54a025d327d
+provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.18.0/pubdeploy-0.18.0-py3-none-any.whl a72b7acf12cff2c73d9460032d8d0f69c0fa43f12600b823ac5213f53014eca0
+provider https://github.com/Sustenaut/pubsec/releases/download/v0.8.0/pubsec-0.8.0-py3-none-any.whl 637d5e508a067e6b0b21f9216fa421413ece6229a412e6c68e273aa20f852f7e
 
 # pubrules' own wheel, by the sha256 tests/requirements.lock pins, from the mirror when GitHub fails.
-from="pubrules==0.57.1"
-pin=$(sed -n "/^pubrules==0.57.1 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
+from="pubrules==0.58.1"
+pin=$(sed -n "/^pubrules==0.58.1 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
 if [ -n "$pin" ]; then
-  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.57.1/pubrules-0.57.1-py3-none-any.whl" "$pin" wheels tests/requirements.lock
+  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.58.1/pubrules-0.58.1-py3-none-any.whl" "$pin" wheels tests/requirements.lock
   from="$fetched"
 fi
 exec uvx --from "$from" "${with[@]}" pubrules "$@"
