@@ -30,7 +30,8 @@
     {
       "plugin": "github.edit-pr",
       "paths": [
-        "src/convergence/proposals.py"
+        "src/convergence/proposals.py",
+        "tests/steps/upgrade_steps.py"
       ],
       "mode": "required"
     },
@@ -43,8 +44,10 @@
         "executor/Dockerfile",
         "k8s/engine.yaml",
         "k8s/kustomization.yaml",
+        "src/convergence/upgrades.py",
         "tests/golden/job.json",
-        "tests/steps/test_runs.py"
+        "tests/steps/test_runs.py",
+        "tests/steps/upgrade_steps.py"
       ],
       "mode": "required"
     },

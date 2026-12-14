@@ -44,6 +44,7 @@ export function RunPage({ initial, mayAct, now = () => Date.now() }: { initial: 
   const [run, setRun] = useState(initial);
   const [problem, setProblem] = useState("");
   const [settling, setSettling] = useState(false);
+  const [askedAgain, setAskedAgain] = useState(false);
   const [, tick] = useState(0);
   const held = useRef(run);
   held.current = run;
@@ -144,11 +145,20 @@ export function RunPage({ initial, mayAct, now = () => Date.now() }: { initial: 
               }
             : undefined
         }
-        secondary={{
-          label: run.stopping ? "Stop pressed" : "Stop",
-          disabled: !mayAct || !STOPPABLE.includes(run.state) || !!run.stopping,
-          onClick: () => act(() => api.stop(run.id)),
-        }}
+        secondary={
+          run.operation?.automatic && ENDED.includes(run.state)
+            ? {
+                // The engine's own upgrade check: its head is checked again on the next night's round.
+                label: askedAgain ? "Checked again next night" : "Check again next night",
+                disabled: !mayAct || askedAgain,
+                onClick: () => act(async () => (await api.again(run.id), setAskedAgain(true))),
+              }
+            : {
+                label: run.stopping ? "Stop pressed" : "Stop",
+                disabled: !mayAct || !STOPPABLE.includes(run.state) || !!run.stopping,
+                onClick: () => act(() => api.stop(run.id)),
+              }
+        }
       />
       {problem && <Callout tone="danger">{problem}</Callout>}
       <Panel as="div">

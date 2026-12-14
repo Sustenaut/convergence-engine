@@ -27,6 +27,7 @@ from convergence.page import create_app
 from convergence.runs import HEAD, Runs
 
 from .fakes import Storage, journal
+from .upgrade_steps import *  # noqa: F403 - upgrades.feature's steps, on this module's live world
 from .world import REPOSITORY, SITE, WHO, World, answered, person
 
 scenarios("runs.feature")
@@ -34,6 +35,7 @@ scenarios("runpage.feature")
 scenarios("jobs.feature")
 scenarios("removals.feature")
 scenarios("putback.feature")
+scenarios("upgrades.feature")
 
 WARNING = "it migrates the database"
 

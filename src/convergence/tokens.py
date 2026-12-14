@@ -1,6 +1,7 @@
 """The GitHub App's installation tokens: one that may only read, for the rounds; one with
 the write permissions the needs use, for a person's Fulfil alone; and one for an access
-proposal, which may push a branch and open a pull request in one repository and nothing else.
+proposal, which may push a branch and open a pull request in one repository and nothing else;
+and one for a commit status on one repository (the nightly upgrade check's).
 
 GitHub mints an installation token limited to the permissions the request names, so
 the rounds' token cannot write even though the App may: a walk run by a round could
@@ -30,6 +31,9 @@ WRITE = {"contents": "read", "metadata": "read", "actions": "write", "secrets": 
 # What an access proposal does: one commit on a new branch, and its pull request. Minted for
 # that proposal and that repository (release-state) alone, and not kept.
 PROPOSE = {"contents": "write", "pull_requests": "write"}
+# What the nightly upgrade check's commit status needs (upgrades.py): minted for one status on one
+# repository, used by the engine's own call, never given to a Job, and not kept.
+STATUS = {"statuses": "write"}
 REUSE_SECONDS = 45 * 60
 
 
@@ -67,6 +71,10 @@ class Tokens:
     def write(self) -> str:
         """A Fulfil's token: the write permissions its needs use (WRITE), minted for that Fulfil."""
         return self._mint(WRITE)
+
+    def status(self, repository: str) -> str:
+        """A commit status's token: statuses write on that repository (its name) alone."""
+        return self._mint(STATUS, [repository])
 
     def propose(self, repository: str) -> str:
         """An access proposal's token: contents and pull requests, on that repository (its name)

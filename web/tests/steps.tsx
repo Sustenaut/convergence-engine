@@ -168,6 +168,11 @@ After(async () => {
     world.run = { ...world.run, operation: { kind, address, need } };
   });
 
+  Given("the run is the engine's own upgrade check of {string}, ended {string}", (world: World, address: string, state: string) => {
+    world.run = { ...world.run, state, operation: { kind: "upgrade-check", address, need: "pg.database:postgres", automatic: true } };
+    world.answers["POST /runs/r1/again"] = { again: "on the next round inside its window" };
+  });
+
   Given("the run is walked by a Job at commit {string} in the image {string}", (world: World, commit: string, image: string) => {
     world.run = { ...world.run, commit, image };
   });

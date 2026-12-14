@@ -2,7 +2,7 @@
   "name": "Sustenaut convergence",
   "url": "https://convergence.sustenaut.eu",
   "public": false,
-  "description": "The convergence engine. Rounds mint a token limited to read. A person's Fulfil mints one with: actions write (deploy.rollout, service.health: dispatch the deploy workflow), secrets write (github.secret, github.deploy-settings), variables write (github.variable, github.gate), environments write (github.deploy-settings in an environment), deployments write (auth.access: records each apply). An access proposal mints one with contents and pull requests write on release-state alone.",
+  "description": "The convergence engine. Rounds mint a token limited to read. A person's Fulfil mints one with: actions write (deploy.rollout, service.health: dispatch the deploy workflow), secrets write (github.secret, github.deploy-settings), variables write (github.variable, github.gate), environments write (github.deploy-settings in an environment), deployments write (auth.access: records each apply). An access proposal mints one with contents and pull requests write on release-state alone. The nightly upgrade check mints one with commit statuses write on the checked repository alone, for its upgrade-on-backup status.",
   "default_permissions": {
     "contents": "write",
     "metadata": "read",
@@ -11,7 +11,8 @@
     "actions_variables": "write",
     "environments": "write",
     "deployments": "write",
-    "pull_requests": "write"
+    "pull_requests": "write",
+    "statuses": "write"
   },
   "pubrules": {
     "org": "Sustenaut",

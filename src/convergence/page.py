@@ -24,6 +24,7 @@ They show what the walks found and change nothing, but for the buttons named her
     /approvals                                the open requests, then the last ended ones
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
+    POST /runs/ID/again                       an upgrade check's head checked again, next night (upgrades.py)
     POST /requests                            a caller's request (a bearer token, no sign-in)
     GET /requests/ID                          its state, for the caller that asked
     /healthz                                  open: has a round ended lately
@@ -309,7 +310,7 @@ def _plan_table(ask: Ask) -> str:
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
-               changes: Any = None) -> FastAPI:
+               changes: Any = None, upgrades: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -852,6 +853,17 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if run.ended:
             return Response(status_code=204, headers=HEADERS)
         return answered(lambda: (runs.stop(run, actor), runs.view(run, viewer=actor))[1])
+
+    @app.post("/runs/{id_}/again")
+    def check_again(id_: str, request: Request) -> JSONResponse:
+        """A person's ask to check an upgrade check's head again, on the next round inside its
+        window (upgrades.py)."""
+        actor_of(request)
+        run_of(id_)
+        refused = upgrades.again(id_) if upgrades is not None else "this engine runs no upgrade checks"
+        if refused:
+            return JSONResponse({"refused": refused}, status_code=409, headers=HEADERS)
+        return JSONResponse({"again": "on the next round inside its window"}, status_code=202, headers=HEADERS)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")
     async def cancel_need(id_: str, name: str, request: Request) -> JSONResponse:

@@ -91,6 +91,11 @@ def proposal_tokens(ctx) -> None:
     ctx.attempt(ask)
 
 
+@when("the status token for auth is asked for")
+def status_token(ctx) -> None:
+    ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).status("auth")]))
+
+
 POOL = "projects/1/locations/global/workloadIdentityPools/convergence"
 
 

@@ -102,3 +102,11 @@ Feature: The live run page in a browser
     When the page is drawn
     Then the header says "This run ended failed: this service's pubdeploy compiles no machine"
     And the journal's last line reads "20:26:34 · run · planning → failed: this service's pubdeploy compiles no machine · engine"
+
+  Scenario: The engine's own upgrade check, ended, offers to check its head again next night
+    Given a run awaiting approval, with a need to fulfil and a need for a person
+    And the run is the engine's own upgrade check of "ghcr.io/x/app:candidate-abc", ended "failed"
+    When the page is drawn
+    And the person presses "Check again next night"
+    Then the page told the engine "POST" "/runs/r1/again" with '{}'
+    And the button "Checked again next night" is disabled
