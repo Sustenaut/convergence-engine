@@ -68,10 +68,24 @@ def job_name(run_id: str) -> str:
     return f"run-{run_id.lower()}"
 
 
+def automatic(run: Run) -> bool:
+    """Whether the engine started the run by itself (approvals.operate_automatic): no person approved it."""
+    return bool(run.operation.get("automatic"))
+
+
 def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: int,
                  walk_secrets: tuple[str, ...] = ()) -> dict[str, Any]:
     """The run's Job. `walk_secrets`: the names of the secrets this repository's walks are given
-    (CONVERGENCE_WALK_SECRETS), each read from the run's Secret under "walk.NAME"."""
+    (CONVERGENCE_WALK_SECRETS), each read from the run's Secret under "walk.NAME".
+
+    An automatic run's Job (one no person approved) is stripped: it runs as the account its
+    declaration names, with that account's own token mounted, for the declaration's deadline, and
+    gets none of the namespace's fulfil credentials (no Secret pubdeploy-executor), no walk secrets
+    and no GitHub token, so it can do only what that account may."""
+    stripped = automatic(run)
+    if stripped:
+        walk_secrets = ()
+        deadline_seconds = int(run.operation.get("deadline_seconds") or deadline_seconds)
     name = job_name(run.id)
     labels = {"app.kubernetes.io/name": ACCOUNT, "app.kubernetes.io/managed-by": "convergence-engine",
               LABEL: name}
@@ -87,7 +101,7 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
            # The installation token minted for this run, as an inline Fulfil gets one: it checks the
            # repository out and is the walk's GitHub token. Optional: an engine that may not write has none.
            *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": "github_token", "optional": True}}}
-             for var in ("GITHUB_TOKEN", "GH_TOKEN")),
+             for var in (() if stripped else ("GITHUB_TOKEN", "GH_TOKEN"))),
            *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": f"walk.{var}"}}}
              for var in walk_secrets)]
     return {
@@ -98,13 +112,15 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
             "template": {
                 "metadata": {"labels": labels},
                 "spec": {
-                    "serviceAccountName": ACCOUNT, "restartPolicy": "Never",
+                    "serviceAccountName": str(run.operation["account"]) if stripped else ACCOUNT,
+                    **({"automountServiceAccountToken": True} if stripped else {}),
+                    "restartPolicy": "Never",
                     "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
                                         "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{
                         "name": "executor", "image": run.image, "workingDir": "/work",
                         "command": ["sh", "-c", SCRIPT], "env": env,
-                        "envFrom": [{"secretRef": {"name": ACCOUNT, "optional": True}}],
+                        **({} if stripped else {"envFrom": [{"secretRef": {"name": ACCOUNT, "optional": True}}]}),
                         "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                         "resources": {"requests": {"cpu": "100m", "memory": "256Mi"}, "limits": {"memory": "1Gi"}},
                         "volumeMounts": [{"name": "work", "mountPath": "/work"}]}],
@@ -266,17 +282,21 @@ class JobExecutor:
         namespace, run.commit = self.engine.job_place(run.repository, run.unit)
         if not run.image:
             raise ValueError("the engine names no executor image")
-        # Minted before the Job, so a refusal makes nothing; an engine that may not write mints none.
-        github_token = self.engine.fulfil_token() if self.engine.fulfil_token is not None else ""
+        # Minted before the Job, so a refusal makes nothing; an engine that may not write mints none,
+        # and an automatic run's Job gets none (job_manifest).
+        stripped = automatic(run)
+        github_token = self.engine.fulfil_token() if self.engine.fulfil_token is not None and not stripped else ""
         # The secrets the engine gives this repository's walks (the view-only reader's, for the
         # check before a fulfil): only those, only this repository's, held as long as the run.
-        given = self.engine.walk_secrets(run.repository)
+        given = {} if stripped else self.engine.walk_secrets(run.repository)
         job = self.kube.create(job_manifest(run, namespace, self.engine_url, self.deadline_seconds, tuple(sorted(given))))
         self.kube.create(token_manifest(run, namespace, job["metadata"]["uid"], github_token, given))
         with self.runs.lock:
             self.runs._note(run, {"need": "", "from": run.state, "to": run.state, "by": "engine",  # noqa: SLF001
                                   "result": f"its Job {job_name(run.id)} walks commit {run.commit[:12]} "
-                                            f"in {namespace}, image {run.image}"})
+                                            f"in {namespace}, image {run.image}"
+                                            + (f", as {run.operation['account']}, no credentials of the namespace's"
+                                               if stripped else "")})
         return namespace
 
     def _follow(self, run: Run, namespace: str) -> None:
@@ -331,13 +351,18 @@ class JobExecutor:
 class Chooser:
     """The engine's executor (inline or job), except for a unit whose block asks for a Job (an
     off-cluster block's executor.namespace): that unit's runs are always the Job executor's, so
-    the secrets its fulfils read stay in its namespace and never reach the engine's process."""
+    the secrets its fulfils read stay in its namespace and never reach the engine's process. An
+    automatic run (upgrades.py) is always a Job's too, stripped (job_manifest)."""
 
     def __init__(self, runs: Runs, default: Any, job: JobExecutor, wants_job: Callable[[str, str], bool]):
         self.runs, self.default, self.job, self.wants_job = runs, default, job, wants_job
         self.by: dict[str, Any] = {}  # run id -> the executor it was given
 
     def start(self, run: Run) -> None:
+        if automatic(run):  # the engine's own: always the stripped Job, never the engine's process
+            self.by[run.id] = self.job
+            self.job.start(run)
+            return
         try:
             wants = self.wants_job(run.repository, run.unit)
         except ValueError as e:  # not known where it runs: refused, never moved to the engine's own process

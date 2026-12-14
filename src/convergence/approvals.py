@@ -66,6 +66,9 @@ GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a team-realm group's n
 KEEP_ENDED = 50
 CHANGED = "plan changed since approval"
 # Why a fulfil cannot be asked for (Engine.can_fulfil's names), as said on a page.
+# The operations the engine may start by itself, each with a declaration of its own in the state
+# repository (upgrades.py's upgrade-checks.json): never a person's operation, such as Remove person.
+AUTOMATIC = frozenset({"upgrade-check"})
 REASONS = {"not-walked": "that service has not been walked yet",
            "no-such-unit": "that service has no such unit",
            "fulfils-nothing": "this engine fulfils nothing: it has no installation token that may write"}
@@ -450,6 +453,39 @@ class Approvals:
             if any(not a.ended and a.operation and a.operation.get("need") == operation.get("need")
                    and a.operation.get("address") == operation.get("address") for a in self.asks.values()):
                 return "that is already running: wait for its run to end"
+            try:
+                taken = self._take(new, "planning")
+            except Refused:
+                return "the journal refused it: nothing was started"
+        self.runs.create(taken)
+        self._thread(self._plan, taken)
+        return taken
+
+    def operate_automatic(self, repository: str, unit: str, operation: dict[str, Any], declared: str,
+                          seconds: float) -> Ask | str:
+        """An operation the engine starts by itself (upgrades.py): no person approves it. Allowed
+        only for a kind with a declaration of its own in the state repository (AUTOMATIC), named
+        by the declaration's commit (`declared`), and only as the unit's Job, whose pubdeploy
+        refuses (operate --read-only) any operation the need type does not mark read. Its
+        requester and approver are "engine"; it expires, and its Job ends, after `seconds`.
+        The run, or why not."""
+        if operation.get("kind") not in AUTOMATIC or not declared:
+            return f"the engine starts no {operation.get('kind')} by itself without a declaration of its own"
+        reason = self.engine.can_fulfil(repository, unit)
+        if reason and reason != "fulfils-nothing":  # it fulfils nothing: the engine's write token is not needed
+            return REASONS[reason]
+        documents = self.engine.status.services[repository].last.documents
+        if not any(n["id"] == operation["need"] for d in documents if d["service"]["unit"] == unit
+                   for n in d["needs"]):
+            return f"the unit {unit} has no need {operation['need']}"
+        if self.runs is None:
+            return "this engine has no live runs"
+        now = self.clock()
+        new = Ask(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", "fulfil",
+                  Requester("engine", "engine", sha=declared), repository, unit, now, now + seconds,
+                  approve_on_plan="engine", mode="live",
+                  operation={**operation, "automatic": True, "deadline_seconds": int(seconds)})
+        with self._lock:
             try:
                 taken = self._take(new, "planning")
             except Refused:

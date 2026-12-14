@@ -74,6 +74,7 @@ the engine checks (page.py's `gate`: a signed-in person without it gets 403 and 
 | `/access` | the team's access: each person in the access config (release-state's `access` block, from the engine's clone) against every set the access converger would hold (each declared permission's default set and the block's own, so a set nobody is in still has a column), the controllers, the access converger's last check, the open proposals (release-state's open pull requests from `access/` branches, read once a round), and state.json's commit and blob sha; JSON with `Accept: application/json`. Open to every signed-in team member |
 | `POST /access/proposals` | a change as a pull request on release-state, for a controller or a holder of the permission `access-proposer` (the engine declares it, in a set of its own): `{change: join\|leave, address, set}`, `{change: add-person, address, sets}`, `{change: describe, set, description}`, `{change: grant, set, permission}` or `{change: remove, address}` (only for an account the converger's last check shows switched off; one open removal per address, so a second answers 200 with the first), with the `blob` the page read. The engine checks the changed block as the converger would (pubdeploy's `access.problems` and `access.desired`), refusing with the check's lines; then, with a token minted for that proposal (contents and pull requests write, release-state alone), one commit on `access/<change>-<id>` and its pull request naming the proposer and what it grants and takes. A page behind GitHub answers "stale". Controllers are never proposed: changed by hand. Each proposal deletes the branches of closed proposals. What the needs declare and the open proposals are read once a round (and again after a proposal), so a repository's changed `pubrules.json` shows at the next round |
 | `POST /access/removals` | a controller's Remove person, `{address, confirm}` with the address typed again (never oneself, a controller, an address not in config, one with a removal running, or one already switched off): a live run on the unit that declares the auth.access need, of that need alone, carrying the operation `{kind: access-remove, need, address}` (in the plan's key, so the approval binds to the address), approved by the press once planned, and walked only by the unit's Job (in `auth`), whose pubdeploy executor runs `pubdeploy access-remove` as the controller in place of the fulfil walk. Once the run is done, the engine proposes `{change: remove}` (removals.py), its body saying when the account was switched off and the day Keycloak deletes it (30 days later) unless it is put back. A run that ends otherwise proposes nothing, and the page says the account is still active (switch it off in the Keycloak admin console). If the engine restarts before the pull request, the converger's check still reports the account in config, and the page offers to propose its removal again |
+| `POST /runs/ID/again` | a person's ask (role `convergence`) to check an upgrade check's head again on the next round inside its window (upgrades.py); refused while it runs, and for a run that is not one |
 | `POST /access/restorations` | a controller's Put back, `{address, confirm}`: only for an address whose latest is a done Remove person whose account Keycloak has not deleted yet (30 days), never oneself, and refused while any proposal for the address is pending; a live run like Remove person's, operation `access-restore` with the sets the removal recorded, which switches the account on again, unstamped, with a new invitation, in no set; once done, the engine proposes adding the person back in those sets (none when they are still in config, or none were recorded: the page says why) |
 | `POST /access/resends` | a controller's Resend invitation, `{address}`: someone in config whose account is not switched off; a live run, operation `access-resend`, and no pull request |
 | `/approvals` | the open requests a person may see (a gate for a group only to its members), oldest first, then the last 50 ended: kind, repository and unit (or the caller), who asked, age and state; the front page links here with the number awaiting |
@@ -343,3 +344,22 @@ make venv
 make functional   # the Gherkin suite, 100% line coverage
 make check        # and pubrules sync --check
 ```
+
+## The nightly upgrade check
+
+A state repository declares it in `upgrade-checks.json` beside state.json (upgrades.py's docstring has
+the shape): the repository, unit and need (`pg.database:postgres`), the candidate image's name, the
+workflows that make the candidate (`candidates`) and prove the head (`proofs`), a UTC window, the Job's
+ServiceAccount (`account`) and a deadline. Inside the window, once per head, each open pull request on
+the repository's own branches whose candidate was made and whose proofs passed gets one run of the
+need's operation `upgrade-check` with `<image>:candidate-<sha>`, one at a time across every
+declaration, started by the engine with no person's approval (`approvals.operate_automatic`, allowed
+only for a kind with a declaration of its own). Its Job is stripped: the declared account with its
+token mounted, none of the namespace's `pubdeploy-executor` credentials, no walk secrets, no GitHub
+token, the declaration's deadline; its pubdeploy runs `operate upgrade-check IMAGE --read-only`, which
+refuses an operation the need type does not mark read. The head gets the commit status
+`upgrade-on-backup` (pending, then success "passed", failure "failed", or error "could not run: see
+run"; a token minted with statuses write on that repository alone), linked to the run page. Each
+head's row, with the `fact:` lines the operation printed, is journaled in storage's head
+`convergence.upgrade-checks`; an error is tried again the next night, and a person may ask any head
+again from its run page.

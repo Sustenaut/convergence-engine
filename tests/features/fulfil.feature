@@ -20,6 +20,12 @@ Feature: A person's Fulfil
     Then the result's "tokens" is "["ghs_1", "ghs_2"]"
     And the result's "asked.0" is "{"permissions": {"contents": "write", "pull_requests": "write"}, "repositories": ["release-state"]}"
 
+  Scenario: A commit status's token may write statuses in one repository, and nothing else
+    Given GitHub's token mint
+    When the status token for auth is asked for
+    Then the result's "tokens" is "["ghs_1"]"
+    And the result's "asked.0" is "{"permissions": {"statuses": "write"}, "repositories": ["auth"]}"
+
   Scenario: A refused mint raises
     Given GitHub's token mint, which refuses
     When the rounds token is asked for

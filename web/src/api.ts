@@ -39,6 +39,8 @@ export const api = {
   mode: (id: string, need: string, mode: string) =>
     post<{ plan_key: string }>(`/runs/${encodeURIComponent(id)}/needs/${encodeURIComponent(need)}/mode`, { mode }),
   approve: (id: string, plan_key: string) => post<Run>(`/runs/${encodeURIComponent(id)}/approve`, { plan_key }),
+  /** An upgrade check the engine started: its head checked again on the next night's round. */
+  again: (id: string) => post<{ again: string }>(`/runs/${encodeURIComponent(id)}/again`, {}),
   stop: (id: string) => post<Run | Record<string, never>>(`/runs/${encodeURIComponent(id)}/stop`, {}),
   cancel: (id: string, need: string) =>
     post<Run>(`/runs/${encodeURIComponent(id)}/needs/${encodeURIComponent(need)}/cancel`, { confirm: need }),

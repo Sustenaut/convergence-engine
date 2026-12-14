@@ -97,8 +97,15 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     from .removals import Removals
     # Remove person: a live run switches the account off, then an access change takes it out of config.
     removals = Removals(approvals, runs, proposals, engine, site=s.site, changes=changes)
+    from .upgrades import HEAD as UPGRADES, GitHub as UpgradeGitHub, Upgrades
+    # The nightly upgrade check: started by the engine itself where a state repository declares one.
+    upgrades = Upgrades(approvals, runs, engine, UpgradeGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read,
+                                                               tokens.status),
+                        Ledger(plane, head=UPGRADES, name="upgrade-check.json"), site=s.site)
+    upgrades.start()
+    threading.Thread(target=upgrades.loop, args=(stop,), daemon=True, name="upgrade checks").start()
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
-                      proposals=proposals, removals=removals, changes=changes)
+                      proposals=proposals, removals=removals, changes=changes, upgrades=upgrades)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None
