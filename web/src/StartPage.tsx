@@ -36,7 +36,7 @@ export function StartPage({ services, go = (to: string) => window.location.assig
     }
   };
 
-  const select = "min-h-11 rounded-control border border-rule-strong bg-surface px-2.5";
+  const select = "min-h-control rounded-control border border-rule-strong bg-surface px-2.5";
   if (repositories.length === 0) {
     return (
       <Panel title="Start a run" as="section">

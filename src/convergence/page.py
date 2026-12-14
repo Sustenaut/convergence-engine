@@ -87,6 +87,12 @@ STYLE = ("body{margin:0;padding:2rem 1rem}main{margin:0 auto;max-width:76rem}"
          "cursor:not-allowed}.why{color:var(--color-muted);font-size:.9em}"
          ".callout{padding:.75rem 1rem;border-radius:var(--radius-control);background:var(--color-warn-soft)}"
          "pre{background:var(--color-sunken);padding:.75rem;border-radius:var(--radius-control);overflow:auto}")
+# On a run page, STYLE is for the view a reader without script sees. Unlayered it would beat every
+# Tailwind utility the bundle draws with (tabs drawn as buttons, a stray scrollbar on the tab row),
+# so it sits in a layer of its own, after Tailwind's base (preflight) and before its components and
+# utilities: declared first, this order is the one the page keeps. Served as /static/page.css,
+# linked before run.css.
+LAYERED_STYLE = f"@layer theme, base, page, components, utilities;@layer page{{{STYLE}}}"
 THEME = ("fonts.css", "tokens.css", "base.css")
 HEADERS = {"Cache-Control": "private, no-store",
            "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'"}
@@ -96,7 +102,8 @@ RUN_HEADERS = {**HEADERS, "Content-Security-Policy": HEADERS["Content-Security-P
 # The run page's bundle and styles (web/, built into static/ when the image is built): React on
 # @sustenaut/ui. A page without them still works: it shows the run as it is and refreshes.
 STATIC_DIR = Path(__file__).parent / "static"
-STATIC_TYPES = {"run.js": "text/javascript; charset=utf-8", "run.css": "text/css; charset=utf-8"}
+STATIC_TYPES = {"run.js": "text/javascript; charset=utf-8", "run.css": "text/css; charset=utf-8",
+                "page.css": "text/css; charset=utf-8"}
 REFRESH_S = 5
 AUTO = ("The engine fulfils this once a person approves its plan (the unit's Fulfil button). From a laptop: "
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
@@ -128,8 +135,8 @@ def _run_page(title: str, body: str, data: dict[str, Any], status: int = 200) ->
                         f'<noscript><meta http-equiv="refresh" content="{REFRESH_S}"></noscript>'
                         f"<title>{escape(title)}</title>"
                         + "".join(f'<link rel="stylesheet" href="/theme/{name}">' for name in THEME)
-                        + '<link rel="stylesheet" href="/static/run.css">'
-                        f"<style>{STYLE}</style>"
+                        + '<link rel="stylesheet" href="/static/page.css">'
+                        '<link rel="stylesheet" href="/static/run.css">'
                         f'<script type="application/json" id="page-data">{_data(data)}</script>'
                         f'<main><div id="page"><h1>{escape(title)}</h1>{body}</div></main>'
                         '<script src="/static/run.js"></script></html>',
@@ -403,6 +410,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                         headers={"Cache-Control": "private, max-age=86400"})
 
     static = {name: (STATIC_DIR / name).read_bytes() for name in STATIC_TYPES if (STATIC_DIR / name).is_file()}
+    static["page.css"] = LAYERED_STYLE.encode()
 
     @app.get("/static/{name}")
     def static_file(name: str) -> Response:

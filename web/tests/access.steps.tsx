@@ -148,6 +148,12 @@ Given("the team holds anna@example.org in data and bob@example.org in data and d
   };
 });
 
+Given("bob@example.org was removed by the run {string}", (world: World, run: string) => {
+  world.access.removals = {
+    "bob@example.org": { kind: "remove", run, state: "done", ended: true, why: "", started_at: "2026-12-09T10:00:00Z" },
+  };
+});
+
 Given("I am a controller", (world: World) => {
   world.access.viewer = OWNER;
   world.person.viewer = OWNER;
@@ -299,8 +305,41 @@ Then("the URL is {string}", (world: World, url: string) => {
 Then("the row {string} links to {string} and has dots in {string}", async (_w: World, name: string, href: string, sets: string) => {
   const link = await screen.findByRole("link", { name });
   expect(link.getAttribute("href")).toBe(href);
-  const dots = within(link.closest("tr")!).queryAllByRole("img").map((d) => d.getAttribute("aria-label"));
+  const dots = within(link.closest("tr")!)
+    .queryAllByRole("img")
+    .map((d) => d.getAttribute("aria-label"))
+    .filter((label) => label?.startsWith("in "));
   expect(dots).toEqual(sets ? sets.split(", ").map((s) => `in ${s}`) : []);
+});
+
+Then("the row {string} has rings in {string}", async (_w: World, name: string, sets: string) => {
+  const link = await screen.findByRole("link", { name });
+  const rings = within(link.closest("tr")!)
+    .queryAllByRole("img")
+    .map((d) => d.getAttribute("aria-label"))
+    .filter((label) => label?.endsWith(" as a controller"));
+  expect(rings).toEqual(sets ? sets.split(", ").map((s) => `has ${s} as a controller`) : []);
+});
+
+Then("the filter row {string} is the search {string}", (_w: World, testId: string, name: string) => {
+  expect(screen.getByTestId(testId)).toBe(screen.getByRole("search", { name }));
+});
+
+Then("the filter row's name field, domain list and Sets button are each the shared control height", async () => {
+  const row = screen.getByTestId("team-filters");
+  await within(row).findByText(/^Sets/);
+  expect(within(row).getByLabelText("Name").className).toMatch(/\bmin-h-control\b/);
+  expect(within(row).getByLabelText("Domain").className).toMatch(/\bmin-h-control\b/);
+  expect(row.querySelector("summary")!.className).toMatch(/\bh-control\b/);
+});
+
+Then("the tab {string} shows the warning icon", (_w: World, name: string) => {
+  expect(screen.getByRole("tab", { name }).querySelector('svg[data-icon="warning"]')).not.toBeNull();
+});
+
+Then("the help for {string} says {string}", (_w: World, field: string, text: string) => {
+  const mark = screen.getByRole("button", { name: `Help: ${field}` });
+  expect(document.getElementById(mark.getAttribute("aria-describedby")!)?.textContent).toBe(text);
 });
 
 Then("the button {string} is disabled, saying {string}", (_w: World, name: string, why: string) => {

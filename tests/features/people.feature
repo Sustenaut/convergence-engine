@@ -12,13 +12,15 @@ Feature: The Team tab and a person's page
 
   Rule: The Team tab
 
-    Scenario: Everyone, controllers too, with the filters' choices
+    Scenario: Everyone, controllers first, with the filters' choices
       When I GET "/access/people"
       Then the answer is 200
       And the data's "total" is "4"
       And the data's "domains" is "["example.eu", "example.org", "other.example"]"
-      And the data's "people.0.slug" is "anna[at]example[dot]org"
-      And the data's "people.3.controller" is "True"
+      And the data's "people.0.controller" is "True"
+      And the data's "people.0.slug" is "owner[at]example[dot]eu"
+      And the data's "people.1.slug" is "anna[at]example[dot]org"
+      And the data's "people.3.controller" is "False"
       And the data's "holds.docs" is "["docs"]"
 
     Scenario Outline: Filtered by <by>

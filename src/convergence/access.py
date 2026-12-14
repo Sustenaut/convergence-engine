@@ -57,14 +57,14 @@ def email_of(segment: str) -> str | None:
 
 def listing(seen: dict[str, Any], name: str = "", domain: str = "", sets: list[str] | None = None,
             page: int = 1) -> dict[str, Any]:
-    """One page of the Team tab: the people (controllers too) whose address's name part holds
+    """One page of the Team tab: the people (controllers too, first) whose address's name part holds
     `name`, whose domain is `domain`, and who are in every set of `sets`, 25 to a page; with the
     domains and sets the filters offer."""
     controllers = set(seen.get("controllers") or [])
     off = set(seen.get("switched_off") or [])
     rows = [{"address": r["address"], "sets": r["sets"], "controller": False} for r in seen.get("people") or []]
     rows += [{"address": c, "sets": [], "controller": True} for c in controllers]
-    rows.sort(key=lambda r: r["address"])
+    rows.sort(key=lambda r: (not r["controller"], r["address"]))  # controllers first: they can do everything
     domains = sorted({r["address"].rsplit("@", 1)[-1] for r in rows})
     wanted = set(sets or [])
     name, domain = name.strip().lower(), domain.strip().lower()
