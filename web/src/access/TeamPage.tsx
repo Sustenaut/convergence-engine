@@ -43,6 +43,15 @@ export function TeamPage({
   const [holder, setHolder] = useState<ChangeView | null>(view.holder ?? null);
   const mayEdit = Boolean(view.viewer?.may_propose) && !view.problem;
   const tab = query.get("tab") ?? "team";
+  const shut = tab === "danger" && !mayEdit && !view.problem;
+  // A link to the Danger zone opened without edit rights shows Team: the URL says so too.
+  useEffect(() => {
+    if (shut)
+      update((q) => {
+        q.delete("tab");
+        q.delete("action");
+      });
+  }, [shut]); // eslint-disable-line react-hooks/exhaustive-deps
   const crumbs = [{ label: "Convergence", href: "/" }, { label: "Team access" }];
   if (view.problem)
     return (
@@ -246,7 +255,7 @@ function State({
             {check.checked_at && <span>checked {check.checked_at}</span>}
             {view.repository && (
               <a className="text-link underline" href={`/services/${view.repository}`}>
-                The walk that checked it
+                Runs of {view.repository}
               </a>
             )}
           </p>

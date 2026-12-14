@@ -58,7 +58,7 @@ Feature: The Team access page
     When the Team access page is drawn
     And I open the tab "State"
     Then the link "c0ffee000000" goes to "https://github.com/Sustenaut/release-state/commit/c0ffee0000000000000000000000000000000000"
-    And the link "The walk that checked it" goes to "/services/Sustenaut/release-state"
+    And the link "Runs of Sustenaut/release-state" goes to "/services/Sustenaut/release-state"
     And the link "removed (done)" goes to "/runs/r0"
 
   Scenario: The Danger zone tab carries the warning icon and opens on Invite, saying what each tab does
@@ -75,6 +75,12 @@ Feature: The Team access page
     And the help for "Name" says "Short, lower case, with dashes, like docs-reviewers. It cannot be renamed later."
     When I open the tab "Team"
     Then the URL is "/access"
+
+  Scenario: A link to a Danger zone tab, opened without edit rights, shows Team and drops it from the URL
+    Given the URL's query is "tab=danger&action=new-set&name=bo"
+    When the Team access page is drawn
+    Then the tab "Team" is open
+    And the URL is "/access?name=bo"
 
   Scenario: A link to a Danger zone tab opens it
     Given I am a controller
