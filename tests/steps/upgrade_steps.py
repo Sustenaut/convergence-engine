@@ -326,11 +326,22 @@ def row_saying(live: Any, state: str, said: str) -> None:
     assert row["state"] == state and said in row["why"], row
 
 
-@then(parsers.parse("the window is open at {a} and {b} UTC, and shut at {c} and {d} UTC"))
+@when(parsers.parse("the window is looked at, at {a}, {b}, {c} and {d} UTC"))
 def window(live: Any, a: str, b: str, c: str, d: str) -> None:
     clone = live.world.engine.clones.path(_STATE)
     declaration, = _upgrades.declarations((clone / "upgrade-checks.json").read_text())
-    assert [declaration.open_at(_at(t)) for t in (a, b, c, d)] == [True, True, False, False]
+    live.open = ["open" if declaration.open_at(_at(t)) else "shut" for t in (a, b, c, d)]
+
+
+@then(parsers.parse('the upgrade journal\'s last row says the status "{state}" was not set'))
+def row_status_not_set(live: Any, state: str) -> None:
+    row = _last_row(live)
+    assert row["status_not_set"].startswith(f"{state} ("), row
+
+
+@then(parsers.parse("the window was {a}, {b}, {c} and {d}"))
+def window_is(live: Any, a: str, b: str, c: str, d: str) -> None:
+    assert live.open == [a, b, c, d], live.open
 
 
 class _Calls:
@@ -369,14 +380,21 @@ def workflow_runs(live: Any, sha: str, good: str, bad: str) -> None:
         {"path": path.format(bad), "conclusion": "failure", "created_at": "2026-12-14T02:00:00Z"}]
 
 
+@when("GitHub is read for Sustenaut/notifier's heads and their workflows")
+def github_read(live: Any) -> None:
+    live.read = {"heads": live.github.heads(_REPOSITORY),
+                 "passed": {w: live.github.passed(_REPOSITORY, "abc123", w)
+                            for w in ("notifier-candidate", "notifier-proofs", "other")}}
+
+
 @then(parsers.parse('GitHub\'s heads of Sustenaut/notifier are {number:d} at "{sha}"'))
 def github_heads(live: Any, number: int, sha: str) -> None:
-    assert live.github.heads(_REPOSITORY) == [(number, sha)]
+    assert live.read["heads"] == [(number, sha)]
 
 
 @then(parsers.parse('on "{sha}" "{good}" passed, "{bad}" did not, and "{never}" never ran'))
 def github_passed(live: Any, sha: str, good: str, bad: str, never: str) -> None:
-    assert [live.github.passed(_REPOSITORY, sha, w) for w in (good, bad, never)] == [True, False, False]
+    assert live.read["passed"] == {good: True, bad: False, never: False}
 
 
 @when(parsers.parse('the status "{state}" is set on "{sha}"'))

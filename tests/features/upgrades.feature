@@ -112,6 +112,7 @@ Feature: The nightly upgrade check, started by the engine itself
     When the upgrade checker looks
     Then the upgrade journal's last row is "started" for pull request 7 at "abc123", naming release-state's commit
     And the log says "status pending not set"
+    And the upgrade journal's last row says the status "pending" was not set
 
   Scenario: After a restart, a check whose run ended or is gone is closed as an error
     Given the pull request 7 at "abc123" made its candidate and passed its proofs
@@ -168,13 +169,18 @@ Feature: The nightly upgrade check, started by the engine itself
 
   Scenario: A window may pass midnight
     Given release-state declares an upgrade check of "pg.database:postgres" for Sustenaut/notifier, from 23:00 to 02:00
-    Then the window is open at 23:30 and 01:00 UTC, and shut at 02:00 and 12:00 UTC
+    When the window is looked at, at 23:30, 01:00, 02:00 and 12:00 UTC
+    Then the window was open, open, shut and shut
 
-  Scenario: GitHub's side: open pull requests, workflow runs and the status, through the Caller
+  Scenario: GitHub's side: open pull requests and workflow runs, through the Caller
     Given GitHub answers for Sustenaut/notifier: pull request 7 at "abc123" from itself, 8 at "def456" from a fork
     And on "abc123" the workflow "notifier-candidate" ran twice, the latest passing, and "notifier-proofs" failed
+    When GitHub is read for Sustenaut/notifier's heads and their workflows
     Then GitHub's heads of Sustenaut/notifier are 7 at "abc123"
     And on "abc123" "notifier-candidate" passed, "notifier-proofs" did not, and "other" never ran
+
+  Scenario: GitHub's side: the status, through the Caller, with a token of its own
+    Given GitHub answers for Sustenaut/notifier: pull request 7 at "abc123" from itself, 8 at "def456" from a fork
     When the status "success" is set on "abc123"
     Then GitHub was asked "POST /repos/Sustenaut/notifier/statuses/abc123" as "status", with a token for "notifier"
     And the status said "passed", in the context "upgrade-on-backup", linked to "https://convergence.example/runs/r1"

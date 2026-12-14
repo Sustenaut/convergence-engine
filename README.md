@@ -362,4 +362,5 @@ refuses an operation the need type does not mark read. The head gets the commit 
 run"; a token minted with statuses write on that repository alone), linked to the run page. Each
 head's row, with the `fact:` lines the operation printed, is journaled in storage's head
 `convergence.upgrade-checks`; an error is tried again the next night, and a person may ask any head
-again from its run page.
+again from its run page. The Job gets no GitHub token, so a declared repository must be public; a status
+GitHub refused is logged and recorded on the row (`status_not_set`).

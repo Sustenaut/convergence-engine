@@ -27,6 +27,9 @@ lines: the backup and its time, the live and candidate image ids). The head gets
 only the role convergence reads. A head that could not run is tried again the next night; a person
 may ask any head again (POST /runs/ID/again), on the next round inside the window.
 
+The Job gets no GitHub token, so it checks out only a public repository: a declared repository
+must be public (auth is).
+
 At start, a row still open whose run has ended (the engine restarted while it ran) or is gone is
 closed as error, and its status says so.
 """
@@ -261,9 +264,12 @@ class Upgrades:
         url = f"{self.site}/runs/{row['run']}" if row["run"] else self.site
         try:
             self.github.status(row["repository"], row["head"], state, url)
-        except Exception as e:  # noqa: BLE001 - the row keeps the outcome; the status is said missing
+        except Exception as e:  # noqa: BLE001 - the row keeps the outcome, and says the status is missing
             self.log(f"convergence: upgrade check: {row['repository']} {row['head'][:12]}: status {state} not "
                       f"set ({type(e).__name__})")
+            with self.lock:
+                row["status_not_set"] = f"{state} ({type(e).__name__})"
+                self._write()
 
     # --- A run's end
 
