@@ -14,6 +14,7 @@ Feature: The live run's page
     And the page shows the run's state "awaiting" and the need "k8s.secret:a"
     And the page's data block holds the run's public view, its plan_key among it
     And the page loads /static/run.js and /static/run.css
+    And the page's own style sits in a layer below the bundle's utilities, before /static/run.css
 
   Scenario: The run's page runs script and connects to this site only
     Given the live needs "k8s.secret:a" missing

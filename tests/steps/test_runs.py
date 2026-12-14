@@ -923,6 +923,16 @@ def loads_bundle(live: Live) -> None:
     assert '<link rel="stylesheet" href="/static/run.css">' in live.answer.text
 
 
+@then("the page's own style sits in a layer below the bundle's utilities, before /static/run.css")
+def layered_style(live: Live) -> None:
+    text = live.answer.text
+    assert "<style>" not in text
+    assert text.index('href="/static/page.css"') < text.index('href="/static/run.css"')
+    css = live.world.client.get("/static/page.css", headers=person())
+    assert css.status_code == 200 and css.headers["content-type"] == "text/css; charset=utf-8"
+    assert css.text.startswith("@layer theme, base, page, components, utilities;@layer page{body{") and "button{" in css.text
+
+
 @then(parsers.parse('its Content-Security-Policy is exactly "{csp}"'))
 def csp_exact(live: Live, csp: str) -> None:
     assert live.answer.headers["Content-Security-Policy"] == csp

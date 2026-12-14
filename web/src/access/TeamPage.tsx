@@ -1,7 +1,7 @@
 // /access: the team's access. Tabs: Team (the default: who is in which set, as dots, filtered and
 // paged by the engine), State (the converger's last check and the change in flight) and Danger zone
-// (invite a person, make or edit a set: for a controller or access-proposer). Each tab's content is
-// drawn only while it is open; the tab and the filters are the URL's query.
+// (invite a person, make or edit a set, each its own tab: for a controller or access-proposer). Each
+// tab's content is drawn only while it is open; the tabs and the filters are the URL's query.
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Breadcrumbs,
@@ -10,12 +10,14 @@ import {
   ConfirmDialog,
   DotMatrix,
   Field,
+  FilterBar,
+  FilterMenu,
   FormSection,
   Pager,
   Panel,
   Tabs,
   Tag,
-  inputClass,
+  WarningIcon,
   slugOf,
   type Tone,
 } from "@sustenaut/ui";
@@ -55,7 +57,13 @@ export function TeamPage({
       <Tabs
         label="Team access"
         value={tab === "danger" && !mayEdit ? "team" : tab}
-        onChange={(id) => update((q) => (id === "team" ? q.delete("tab") : q.set("tab", id)))}
+        onChange={(id) =>
+          update((q) => {
+            q.delete("action");
+            if (id === "team") q.delete("tab");
+            else q.set("tab", id);
+          })
+        }
         tabs={[
           { id: "team", label: "Team", content: <Team query={query} update={update} client={client} /> },
           {
@@ -66,6 +74,7 @@ export function TeamPage({
           {
             id: "danger",
             label: "Danger zone",
+            icon: <WarningIcon />,
             disabled: !mayEdit,
             tip: mayEdit ? undefined : `${view.viewer?.why || "This needs edit rights"}.`,
             content: (
@@ -73,9 +82,14 @@ export function TeamPage({
                 view={view}
                 holder={holder}
                 client={client}
+                action={query.get("action") ?? "invite"}
+                onAction={(id) => update((q) => (id === "invite" ? q.delete("action") : q.set("action", id)))}
                 started={(change) => {
                   setHolder(change);
-                  update((q) => q.set("tab", "state"));
+                  update((q) => {
+                    q.delete("action");
+                    q.set("tab", "state");
+                  });
                 }}
               />
             ),
@@ -132,38 +146,20 @@ function Team({
     });
   return (
     <div className="flex flex-col gap-4">
-      <form role="search" aria-label="Filter people" className="flex flex-wrap items-end gap-3" onSubmit={(e) => e.preventDefault()}>
+      <FilterBar label="Filter people" testId="team-filters">
         <Field label="Name">
-          <input
-            className={inputClass}
-            value={query.get("name") ?? ""}
-            onChange={(e) => filter("name", e.target.value)}
-            placeholder="Part of the name"
-          />
+          <input value={query.get("name") ?? ""} onChange={(e) => filter("name", e.target.value)} placeholder="Part of the name" />
         </Field>
         <Field label="Domain">
-          <select className={inputClass} value={query.get("domain") ?? ""} onChange={(e) => filter("domain", e.target.value)}>
+          <select value={query.get("domain") ?? ""} onChange={(e) => filter("domain", e.target.value)}>
             <option value="">Any domain</option>
             {(found?.domains ?? []).map((d) => (
               <option key={d}>{d}</option>
             ))}
           </select>
         </Field>
-        <details className="relative">
-          <summary className="flex min-h-11 cursor-pointer items-center rounded-control border border-rule-strong px-3.5">
-            Sets{chosen.length ? ` (${chosen.length})` : ""}
-          </summary>
-          <fieldset className="absolute z-10 mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto rounded-panel border border-rule bg-surface p-3 shadow-lg">
-            <legend className="sr-only">People in every set chosen</legend>
-            {(found?.sets ?? []).map((s) => (
-              <label key={s} className="flex min-h-9 items-center gap-2 whitespace-nowrap">
-                <input type="checkbox" checked={chosen.includes(s)} onChange={() => toggle(s)} />
-                {s}
-              </label>
-            ))}
-          </fieldset>
-        </details>
-      </form>
+        <FilterMenu label="Sets" legend="People in every set chosen" options={found?.sets ?? []} chosen={chosen} onToggle={toggle} />
+      </FilterBar>
       <SaidCallout said={problem} />
       {found && (
         <>
@@ -179,6 +175,8 @@ function Team({
               name: p.address,
               href: `/access/${p.slug || slugOf(p.address)}`,
               dots: p.sets,
+              // A controller has every set's permissions without being in the sets: rings, not dots.
+              rings: p.controller ? found.sets : [],
               tags: (
                 <>
                   {p.controller && <Tag tone="success">controller</Tag>}
@@ -186,9 +184,18 @@ function Team({
                 </>
               ),
             }))}
+            ringLabel={(s) => `has ${s} as a controller`}
           />
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm text-muted">{found.total} people</span>
+            <span className="flex flex-wrap items-center gap-4 text-sm text-muted">
+              <span>{found.total} people</span>
+              <span aria-hidden="true" className="flex items-center gap-1.5">
+                <span className="inline-block size-2.5 rounded-full bg-primary" /> in the set
+              </span>
+              <span aria-hidden="true" className="flex items-center gap-1.5">
+                <span className="inline-block size-2.5 rounded-full border-2 border-primary" /> has it as a controller
+              </span>
+            </span>
             <Pager
               page={found.page}
               pages={found.pages}
@@ -237,6 +244,11 @@ function State({
           <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-muted">
             <Tag tone={TONES[check.state] ?? "warning"}>{check.state}</Tag>
             {check.checked_at && <span>checked {check.checked_at}</span>}
+            {view.repository && (
+              <a className="text-link underline" href={`/services/${view.repository}`}>
+                The walk that checked it
+              </a>
+            )}
           </p>
           {check.lines.length > 0 && (
             <ul className="mt-3 mb-0 flex flex-col gap-1 pl-5 text-sm">
@@ -252,8 +264,19 @@ function State({
           <ul className="m-0 flex flex-col gap-1 pl-5 text-sm">
             {Object.entries(view.removals ?? {}).map(([address, r]) => (
               <li key={address}>
-                <a href={`/access/${slugOf(address)}`}>{address}</a>:{" "}
-                {r.kind === "restore" ? `put back (${r.state})` : `removed (${r.state})`}
+                <a className="text-link underline" href={`/access/${slugOf(address)}`}>
+                  {address}
+                </a>
+                :{" "}
+                {r.run ? (
+                  <a className="text-link underline" href={r.run}>
+                    {r.kind === "restore" ? `put back (${r.state})` : `removed (${r.state})`}
+                  </a>
+                ) : r.kind === "restore" ? (
+                  `put back (${r.state})`
+                ) : (
+                  `removed (${r.state})`
+                )}
                 {r.deleted_on ? `, deleted on ${r.deleted_on} unless put back` : ""}
               </li>
             ))}
@@ -263,7 +286,15 @@ function State({
       {view.declared_problem && <Callout tone="warning">{view.declared_problem}</Callout>}
       {view.commit && (
         <p className="m-0 text-sm text-muted">
-          Read from {view.repository} at commit <code>{view.commit.slice(0, 12)}</code>
+          Read from {view.repository} at commit{" "}
+          <a
+            className="text-link underline"
+            href={`https://github.com/${view.repository}/commit/${view.commit}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <code>{view.commit.slice(0, 12)}</code>
+          </a>
         </p>
       )}
     </div>
@@ -272,17 +303,23 @@ function State({
 
 type Pending = { kind: string; subject: string; asked: Asked[]; title: string; lines: string[] };
 
-/** The Danger zone: invite a person, make a set, edit a set. Each opens the confirm dialog; its
- *  confirmation is the approval, and starts the change. */
+/** The Danger zone: invite a person (the default), make a set, edit a set, one tab each with a line
+ *  saying what it does and help on each field. Each opens the confirm dialog; its confirmation is the
+ *  approval, and starts the change. */
 function DangerZone({
   view,
   holder,
   client,
+  action,
+  onAction,
   started,
 }: {
   view: AccessView;
   holder: ChangeView | null;
   client: AccessClient;
+  /** The open tab: "invite", "new-set" or "edit-set" (the URL's `action`). */
+  action: string;
+  onAction: (id: string) => void;
   started: (change: ChangeView) => void;
 }) {
   const sets = view.sets ?? [];
@@ -328,113 +365,150 @@ function DangerZone({
     <div className="flex flex-col gap-4">
       {inFlight && <Callout tone="warning">{inFlight}</Callout>}
       <SaidCallout said={problem} />
-      <div className="grid gap-6 md:grid-cols-3">
-        <form
-          onSubmit={ask({
-            kind: "invite",
-            subject: invite,
-            asked: [{ change: "add-person", address: invite, sets: chosen }],
-            title: `Invite ${invite}?`,
-            lines: [`${invite} gets an account and an invitation, in ${chosen.join(", ")}.`],
-          })}
-        >
-          <FormSection legend="Invite a person">
-            <Field label="Email address">
-              <input className={inputClass} type="email" value={address} onChange={(e) => setAddress(e.target.value)} />
-            </Field>
-            <fieldset className="m-0 flex flex-wrap gap-3 border-0 p-0">
-              <legend className="mb-1 p-0 text-sm">Their sets</legend>
-              {sets.map((s) => (
-                <label key={s} className="flex min-h-11 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={chosen.includes(s)}
-                    onChange={(e) => setChosen((now) => (e.target.checked ? [...now, s] : now.filter((c) => c !== s)))}
-                  />
-                  {s}
-                </label>
-              ))}
-            </fieldset>
-            <Button type="submit" variant="primary" disabled={busy || Boolean(inFlight) || !invite || chosen.length === 0}>
-              Invite
-            </Button>
-          </FormSection>
-        </form>
-        <form
-          onSubmit={ask({
-            kind: "set",
-            subject: made,
-            asked: [
-              { change: "describe", set: made, description: madeDescription },
-              { change: "grant", set: made, permission: madePermission },
-            ],
-            title: `Make the set ${made}?`,
-            lines: [`The set ${made}, "${madeDescription}", holding ${madePermission}.`],
-          })}
-        >
-          <FormSection legend="New set">
-            <Field label="Name">
-              <input className={inputClass} value={made} onChange={(e) => setMade(e.target.value.trim())} />
-            </Field>
-            <Field label="What it is for">
-              <input className={inputClass} value={madeDescription} onChange={(e) => setMadeDescription(e.target.value)} />
-            </Field>
-            <Field label="Its first permission">
-              <select className={inputClass} value={madePermission} onChange={(e) => setMadePermission(e.target.value)}>
-                {permissions.map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </Field>
-            <Button type="submit" disabled={busy || Boolean(inFlight) || !made || !madeDescription || !madePermission}>
-              Make the set
-            </Button>
-          </FormSection>
-        </form>
-        <form
-          onSubmit={ask({
-            kind: "set",
-            subject: edited,
-            asked: editAsked,
-            title: `Change the set ${edited}?`,
-            lines: [
-              ...(description ? [`Its description becomes "${description}".`] : []),
-              ...(granted ? [`It holds ${granted} too.`] : []),
-            ],
-          })}
-        >
-          <FormSection legend="Edit a set">
-            <Field label="Set">
-              <select className={inputClass} value={edited} onChange={(e) => setEdited(e.target.value)}>
-                {sets.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="New description">
-              <input
-                className={inputClass}
-                value={description}
-                placeholder={view.described?.[edited] ?? ""}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </Field>
-            <Field label="Add a permission">
-              <select className={inputClass} value={granted} onChange={(e) => setGranted(e.target.value)}>
-                <option value="">None</option>
-                {permissions
-                  .filter((p) => !(view.holds?.[edited] ?? []).some((h) => p.endsWith(`/${h}`)))
-                  .map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-              </select>
-            </Field>
-            <Button type="submit" disabled={busy || Boolean(inFlight) || editAsked.length === 0}>
-              Change the set
-            </Button>
-          </FormSection>
-        </form>
-      </div>
+      <Tabs
+        label="Danger zone actions"
+        value={action}
+        onChange={onAction}
+        tabs={[
+          {
+            id: "invite",
+            label: "Invite a person",
+            content: (
+              <form
+                className="max-w-xl"
+                onSubmit={ask({
+                  kind: "invite",
+                  subject: invite,
+                  asked: [{ change: "add-person", address: invite, sets: chosen }],
+                  title: `Invite ${invite}?`,
+                  lines: [`${invite} gets an account and an invitation, in ${chosen.join(", ")}.`],
+                })}
+              >
+                <FormSection
+                  legend="Invite a person"
+                  hint="Give someone an account and put them in sets. They get an email to set up sign-in."
+                >
+                  <Field label="Email address" help="Where the invitation goes, and the name they sign in with. Kept in lower case.">
+                    <input type="email" value={address} onChange={(e) => setAddress(e.target.value)} />
+                  </Field>
+                  <fieldset className="m-0 flex flex-wrap gap-3 border-0 p-0">
+                    <legend className="mb-1 p-0 text-sm">Their sets (at least one)</legend>
+                    {sets.map((s) => (
+                      <label key={s} className="flex min-h-control items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={chosen.includes(s)}
+                          onChange={(e) => setChosen((now) => (e.target.checked ? [...now, s] : now.filter((c) => c !== s)))}
+                        />
+                        {s}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <Button type="submit" variant="primary" disabled={busy || Boolean(inFlight) || !invite || chosen.length === 0}>
+                    Invite
+                  </Button>
+                </FormSection>
+              </form>
+            ),
+          },
+          {
+            id: "new-set",
+            label: "New set",
+            content: (
+              <form
+                className="max-w-xl"
+                onSubmit={ask({
+                  kind: "set",
+                  subject: made,
+                  asked: [
+                    { change: "describe", set: made, description: madeDescription },
+                    { change: "grant", set: made, permission: madePermission },
+                  ],
+                  title: `Make the set ${made}?`,
+                  lines: [`The set ${made}, "${madeDescription}", holding ${madePermission}.`],
+                })}
+              >
+                <FormSection legend="New set" hint="Make a permission set: a named group of permissions that people can then be put in.">
+                  <Field label="Name" help="Short, lower case, with dashes, like docs-reviewers. It cannot be renamed later.">
+                    <input value={made} onChange={(e) => setMade(e.target.value.trim())} />
+                  </Field>
+                  <Field
+                    label="What it is for"
+                    help="One line people read when choosing sets, like Reviews documents before they are published."
+                  >
+                    <input value={madeDescription} onChange={(e) => setMadeDescription(e.target.value)} />
+                  </Field>
+                  <Field label="Its first permission" help="A set holds at least one permission. Add more later under Edit a set.">
+                    <select value={madePermission} onChange={(e) => setMadePermission(e.target.value)}>
+                      {permissions.map((p) => (
+                        <option key={p}>{p}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Button type="submit" disabled={busy || Boolean(inFlight) || !made || !madeDescription || !madePermission}>
+                    Make the set
+                  </Button>
+                </FormSection>
+              </form>
+            ),
+          },
+          {
+            id: "edit-set",
+            label: "Edit a set",
+            content: (
+              <form
+                className="max-w-xl"
+                onSubmit={ask({
+                  kind: "set",
+                  subject: edited,
+                  asked: editAsked,
+                  title: `Change the set ${edited}?`,
+                  lines: [
+                    ...(description ? [`Its description becomes "${description}".`] : []),
+                    ...(granted ? [`It holds ${granted} too.`] : []),
+                  ],
+                })}
+              >
+                <FormSection
+                  legend="Edit a set"
+                  hint="Change what a set is for, or give it one more permission. Everyone in the set gets the new permission."
+                >
+                  <Field label="Set" help="The set to change. Its people keep their place in it.">
+                    <select value={edited} onChange={(e) => setEdited(e.target.value)}>
+                      {sets.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="New description" help="Leave empty to keep the description shown.">
+                    <input
+                      value={description}
+                      placeholder={view.described?.[edited] ?? ""}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Add a permission"
+                    help="Only permissions the set does not hold yet are offered. Taking a permission away is not done here."
+                  >
+                    <select value={granted} onChange={(e) => setGranted(e.target.value)}>
+                      <option value="">None</option>
+                      {permissions
+                        .filter((p) => !(view.holds?.[edited] ?? []).some((h) => p.endsWith(`/${h}`)))
+                        .map((p) => (
+                          <option key={p}>{p}</option>
+                        ))}
+                    </select>
+                  </Field>
+                  <Button type="submit" disabled={busy || Boolean(inFlight) || editAsked.length === 0}>
+                    Change the set
+                  </Button>
+                </FormSection>
+              </form>
+            ),
+          },
+        ]}
+      />
       <ConfirmDialog
         open={pending !== null}
         title={pending?.title ?? ""}
