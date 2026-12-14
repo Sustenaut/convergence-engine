@@ -89,11 +89,16 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     from .proposals import GitHub, Proposals
     # The access page's proposals: read with the rounds' token, proposed with one minted for each.
     proposals = Proposals(GitHub(caller, tokens.read, tokens.propose), lambda: engine.status.round_ended)
+    from .changes import HEAD as CHANGES, Changes
+    # Confirmed access changes: one at a time, from pull request to Fulfil.
+    changes = Changes(approvals, runs, proposals, engine, Ledger(plane, head=CHANGES, name="access-change.json"))
+    changes.start_up()
+    threading.Thread(target=changes.loop, args=(stop,), daemon=True, name="access changes").start()
     from .removals import Removals
-    # Remove person: a live run switches the account off, then a proposal takes it out of config.
-    removals = Removals(approvals, runs, proposals, engine, site=s.site)
+    # Remove person: a live run switches the account off, then an access change takes it out of config.
+    removals = Removals(approvals, runs, proposals, engine, site=s.site, changes=changes)
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
-                      proposals=proposals, removals=removals)
+                      proposals=proposals, removals=removals, changes=changes)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

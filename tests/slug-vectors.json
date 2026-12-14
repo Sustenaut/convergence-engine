@@ -1,0 +1,11 @@
+{
+  "about": "Test vectors for the person slug (src/slug.ts and the convergence engine's Python twin). Each `email` gives `slug`; each of `slug` and `also` reads back as `email`; each of `none` names no address.",
+  "pairs": [
+    {"email": "john.doe@sustenaut.eu", "slug": "john[dot]doe[at]sustenaut[dot]eu", "also": ["john%5Bdot%5Ddoe%5Bat%5Dsustenaut%5Bdot%5Deu", "John[DOT]Doe[AT]Sustenaut[Dot]EU", "john%5bdot%5ddoe%5bat%5dsustenaut%5bdot%5deu"]},
+    {"email": "a-dot-b@x.eu", "slug": "a-dot-b[at]x[dot]eu", "also": []},
+    {"email": "a.b@x.eu", "slug": "a[dot]b[at]x[dot]eu", "also": []},
+    {"email": "kaja+access@mail.example.org", "slug": "kaja+access[at]mail[dot]example[dot]org", "also": ["kaja%2Baccess%5Bat%5Dmail%5Bdot%5Dexample%5Bdot%5Dorg"]},
+    {"email": "mart@x.eu", "slug": "mart[at]x[dot]eu", "also": [" Mart[at]x[dot]eu "]}
+  ],
+  "none": ["mart", "mart[at]", "[at]x[dot]eu", "a[at]b[at]c", "a[b[at]x[dot]eu", "a%2Fb[at]x[dot]eu", "%E0%A4%A", ""]
+}

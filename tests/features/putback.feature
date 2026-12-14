@@ -21,7 +21,6 @@ Feature: Put back and Resend invitation, as live runs
     Then the answer is 201, naming the run
     And the run walks "auth.access:team" alone, a fulfil after nothing
     And the run carries the operation access-restore of "anna@example.org" with the sets "data"
-    And the open proposals were read afresh
     When the run's executor walks "auth.access:team" to ready, and exits 0
     Then the run ends "done" with "auth.access:team" ready
     And the engine proposed adding "anna@example.org" back in "data" as the controller
@@ -44,7 +43,7 @@ Feature: Put back and Resend invitation, as live runs
   Scenario: A removal the record of what was applied still names says a Fulfil must follow its merge
     When the controller removes "anna@example.org", typing "anna@example.org"
     And the run's executor walks "auth.access:team" to ready saying "not amended: the last applied access could not be read", and exits 0
-    Then the removal's pull request says "run a Fulfil of auth.access after this merges"
+    Then the removal's pull request says "the Fulfil that applies this change must run"
 
   Scenario: A person still in config whose removal was not taken out of the record cannot be put back
     Given "anna@example.org" was removed, the record of what was applied not amended, their removal's pull request closed unmerged
@@ -102,20 +101,20 @@ Feature: Put back and Resend invitation, as live runs
       | nothing more                                                       | the controller                     | anna@example.org | anna@example.org | 409    | has no done Remove person to undo              |
       | "anna@example.org" was removed, their removal's pull request merged | the controller                    | anna@example.org | anna@example.com | 400    | type the address, anna@example.org             |
       | nothing more                                                       | the controller                     | owner@example.eu | owner@example.eu | 409    | you cannot put yourself back                   |
-      | a proposal for anna@example.org is pending as #7                   | the controller                     | anna@example.org | anna@example.org | 409    | has no done Remove person to undo              |
+      | a change for anna@example.org is in flight as #7                   | the controller                     | anna@example.org | anna@example.org | 409    | has no done Remove person to undo              |
       | nothing more                                                       | a person with the role convergence | anna@example.org | anna@example.org | 403    | Put back is a controller's                     |
 
-  Scenario: A put back while a proposal for the person is pending is refused
+  Scenario: A put back while a change for the person is in flight is refused
     Given "anna@example.org" was removed, their removal's pull request closed unmerged
-    And a proposal for anna@example.org is pending as #7
+    And a change for anna@example.org is in flight as #7
     When the controller puts back "anna@example.org", typing "anna@example.org"
-    Then the answer is 409, saying "a proposal for anna@example.org is pending (#7): merge or close it first"
+    Then the answer is 409, saying "a change for anna@example.org is in flight (https://github.com/Sustenaut/release-state/pull/7): wait for it to end"
 
-  Scenario: A put back when the open proposals cannot be read is refused
+  Scenario: A put back while a change for someone else is in flight runs
     Given "anna@example.org" was removed, their removal's pull request merged
-    And the open proposals cannot be read
+    And a change for carl@example.org is in flight as #8
     When the controller puts back "anna@example.org", typing "anna@example.org"
-    Then the answer is 503, saying "the open proposals could not be read (GitHub 502)"
+    Then the answer is 201, naming the run
 
   Scenario: An account Keycloak has deleted cannot be put back
     Given "anna@example.org" was removed, their removal's pull request merged

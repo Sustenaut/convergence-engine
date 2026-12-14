@@ -15,6 +15,8 @@ from pubtest.steps.http import carry_header, send
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Approvals, Ledger
+from convergence.changes import HEAD as CHANGES
+from convergence.changes import Change, Changes
 from convergence.clones import Clones, Ran
 from convergence.config import settings
 from convergence.engine import Engine, Service
@@ -26,7 +28,7 @@ from convergence.walker import Walk
 from .fakes import Storage, journal
 from .world import client_of
 
-scenarios("../features/access.feature")
+scenarios("../features/access.feature", "../features/changes.feature", "../features/people.feature")
 
 SITE = "https://convergence.example"
 STATE = "Sustenaut/release-state"
@@ -56,6 +58,16 @@ class GitHubStandIn:
         self.github_blob = ""
         self.refuse: set[str] = set()
         self.same_tree = False
+        # The pull request a change opened, as GitHub shows it later; its checks; what it changes.
+        self.pull: dict[str, Any] = {"number": 12, "state": "open", "merged": False, "mergeable_state": "blocked",
+                                     "head": {"sha": "head1"}}
+        self.checks: list[dict[str, Any]] = []
+        self.files = [{"filename": "state.json"}]
+        self.writes: list[tuple[str, str, Any]] = []
+        self.head_state: dict[str, Any] | None = None  # state.json at the pull request's head
+        self.commits: list[dict[str, Any]] = []  # state.json's latest commits, newest first
+        self.blocks: dict[str, dict[str, Any]] = {}  # the access block at each commit
+        self.merges = True
 
     def call(self, plugin: str, operation: str, request: Any, request_id: str | None = None) -> Response:
         url = urlsplit(request.url)
@@ -84,6 +96,46 @@ class GitHubStandIn:
             if which in self.refuse:
                 return Response(403, b"{}")
             return ok(self.closed if which == "closed" else self.open)
+        if path == f"{at}/pulls/12" and method == "GET":
+            if "pull" in self.refuse:
+                return Response(500, b"{}")
+            return Response(404, b"{}") if "gone" in self.refuse else ok(self.pull)
+        if path == f"{at}/pulls/12" and method == "PATCH":
+            self.writes.append((method, path, body))
+            if "close" not in self.refuse:
+                self.pull["state"] = "closed"
+            return ok(self.pull)
+        if path == f"{at}/rules/branches/main":
+            if "rules" in self.refuse:
+                return Response(404, b"{}")
+            return ok([{"type": "pull_request", "parameters": {}},
+                       {"type": "required_status_checks", "parameters": {"required_status_checks": [
+                           {"context": "state / valid"}, {"context": "integrations / scan"}]}}])
+        if path == f"{at}/commits/head1/check-runs":
+            return ok({"check_runs": self.checks})
+        if path == f"{at}/pulls/12/files":
+            return ok(self.files)
+        if path == f"{at}/pulls/12/update-branch":
+            self.writes.append((method, path, body))
+            return ok({"message": "Updating"}, 202)
+        if path == f"{at}/pulls/12/merge":
+            self.writes.append((method, path, body))
+            if not self.merges:
+                return ok({"merged": False, "message": "not now"})
+            self.pull.update(merged=True, state="closed", merge_commit_sha="merge1")
+            (self.world.clone / "state.json").write_text(json.dumps(self.world.committed(), indent=2) + "\n")
+            return ok({"merged": True, "sha": "merge1"})
+        if path == f"{at}/commits" and method == "GET":
+            return Response(500, b"{}") if "commits" in self.refuse else ok(self.commits)
+        ref = query.split("ref=")[1].split("&")[0] if "ref=" in query else ""
+        if path == f"{at}/contents/state.json" and (ref in ("head1", "main") or ref in self.blocks):
+            if ref == "head1":
+                state = self.head_state if self.head_state is not None else self.world.committed()
+            elif ref == "main":
+                state = json.loads((self.world.clone / "state.json").read_text())
+            else:
+                state = {"access": self.blocks[ref]}
+            return ok({"content": base64.b64encode(json.dumps(state).encode()).decode()})
         if method == "DELETE":
             if "delete" in self.refuse:
                 return Response(403, b"{}")
@@ -110,6 +162,51 @@ class GitHubStandIn:
         raise AssertionError(f"GitHub was not expected to be asked {method} {path}")
 
 
+class Ask:
+    """A Fulfil request as changes.py reads it."""
+
+    def __init__(self, id_: str, approve: str) -> None:
+        self.id, self.approve_on_plan = id_, approve
+        self.state, self.error, self.kind, self.mode, self.operation = "planning", "", "fulfil", "live", {}
+        self.repository, self.created_at = STATE, 0.0
+
+    @property
+    def ended(self) -> bool:
+        return self.state in ("done", "failed", "declined", "expired", "stopped")
+
+
+class Asks:
+    """approvals.Approvals and runs.Runs, as far as changes.py uses them."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, bool]] = []
+        self.refuse = ""
+        self.made: dict[str, Ask] = {}
+        self.stopped: list[str] = []
+        self.runs: dict[str, Any] = {}
+        self.stop_refuses = False
+
+    def press(self, repository: str, unit: str, actor: str, approve: bool = True) -> Ask | str:
+        if self.refuse:
+            return self.refuse
+        self.asked.append((actor, approve))
+        ask = Ask(f"req{len(self.made) + 1}", actor if approve else "")
+        self.made[ask.id] = ask
+        return ask
+
+    def get(self, id_: str) -> Ask | None:
+        return self.made.get(id_)
+
+    def stop(self, run: Ask, actor: str) -> str:
+        if self.stop_refuses:
+            raise RuntimeError("the plan is being walked")
+        self.stopped.append(f"{run.id} {actor}")
+        return ""
+
+    def listed(self) -> tuple[list[Ask], list[Ask]]:
+        return [a for a in self.made.values() if not a.ended], [a for a in self.made.values() if a.ended]
+
+
 class World:
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
@@ -126,6 +223,14 @@ class World:
         self.proposals: Proposals | None = Proposals(GitHub(self.github, lambda: "ghs_read", propose_token),
                                                      lambda: 1, new_id=lambda: "0a1b2c3d")
         self._client: TestClient | None = None
+        self.now = 1_796_936_400.0  # 2026-12-10T21:00Z
+        self.asks = Asks()
+        self.logged: list[str] = []
+        self.takes_changes = True
+        self._changes: Changes | None = None
+        self.plan: list[str] | None = None  # the auth.access need's details on the walk after a merge
+        self.walk_error = ""
+        self.approvals = Approvals(self.engine, Ledger(self.storage), log=lambda line: None)
         document = journal(STATE, "", {"auth.access:team": "ready"})
         walk = Walk(STATE, "2026-12-09T13:00:00Z", 2.5, [document])
         self.engine.status.services[STATE] = Service(STATE, walk, "", walk.started_at)
@@ -138,11 +243,27 @@ class World:
         return blob_sha((self.clone / "state.json").read_bytes())
 
     @property
+    def changes(self) -> Changes | None:
+        if self._changes is None and self.proposals is not None and self.takes_changes:
+            self._changes = Changes(self.asks, self.asks, self.proposals, self.engine,
+                                    Ledger(self.storage, head=CHANGES, name="access-change.json"),
+                                    log=self.logged.append, clock=lambda: self.now, new_id=lambda: "ch1")
+            self.engine.check_unit = self.check_unit
+        return self._changes
+
+    def check_unit(self, repository: str, unit: str, by: str) -> Walk:
+        if self.walk_error:
+            return Walk(repository, "2026-12-10T21:00:00Z", 1.0, [], error=self.walk_error)
+        document = journal(STATE, "", {"auth.access:team": "missing" if self.plan else "ready"},
+                           details={"auth.access:team": self.plan or []})
+        return Walk(repository, "2026-12-10T21:00:00Z", 1.0, [document])
+
+    @property
     def client(self) -> TestClient:
         if self._client is None:
-            self._client = TestClient(create_app(self.engine, Journals(self.storage),
-                                                 Approvals(self.engine, Ledger(self.storage), log=lambda line: None),
-                                                 site=SITE, proposals=self.proposals))
+            self._client = TestClient(create_app(self.engine, Journals(self.storage), self.approvals,
+                                                 site=SITE, proposals=self.proposals, changes=self.changes,
+                                                 runs=self.asks))
         return self._client
 
     def committed(self) -> dict[str, Any]:
@@ -265,35 +386,72 @@ def no_proposals(world: World) -> None:
     world.proposals = None
 
 
-@given(parsers.parse("release-state has the open proposal #{number:d} putting {address} in {name}"))
-def open_proposal(world: World, number: int, address: str, name: str) -> None:
-    change = {"change": "join", "address": address, "set": name}
-    world.github.open.append({"number": number, "html_url": f"https://github.com/{STATE}/pull/{number}",
-                              "title": f"access: put {address} in {name}", "head": {"ref": f"access/join-{number}"},
-                              "body": f"Proposed.\n<!-- access-change: {json.dumps(change)} -->\n"})
+KIND = {"join": "person", "leave": "person", "add-person": "invite", "describe": "set", "grant": "set",
+        "remove": "remove"}
 
 
-@given(parsers.parse('release-state has an open pull request #{number:d} from the branch "{branch}"'))
-def other_pull(world: World, number: int, branch: str) -> None:
-    world.github.open.append({"number": number, "head": {"ref": branch}, "body": None})
+def _confirm(pubtest_ctx, http_client, body: dict[str, Any]) -> None:
+    send(pubtest_ctx, http_client, "POST", "/access/changes", json.dumps(body).encode(), "application/json")
 
 
-@given(parsers.parse("release-state has the open proposal #{number:d} whose body carries no change"))
-def bare_proposal(world: World, number: int) -> None:
-    world.github.open.append({"number": number, "head": {"ref": "access/join-x"},
-                              "body": "<!-- access-change: {not json} -->"})
+def _one(change: dict[str, Any], blob: str) -> dict[str, Any]:
+    """One change as the page confirms it: its kind, its subject, and the blob the page read."""
+    subject = str(change.get("address") or change.get("set") or "").lower()
+    return {"kind": KIND.get(str(change.get("change")), "person"), "subject": subject, "asked": [change], "blob": blob}
 
 
 @when("I propose:")
 def propose(pubtest_ctx, http_client, world: World, docstring: str) -> None:
-    body = {**json.loads(docstring), "blob": world.blob()}
-    send(pubtest_ctx, http_client, "POST", "/access/proposals", json.dumps(body).encode(), "application/json")
+    _confirm(pubtest_ctx, http_client, _one(json.loads(docstring), world.blob()))
 
 
 @when(parsers.parse('I propose, with the blob "{blob}":'))
 def propose_with(pubtest_ctx, http_client, blob: str, docstring: str) -> None:
-    body = {**json.loads(docstring), "blob": blob}
-    send(pubtest_ctx, http_client, "POST", "/access/proposals", json.dumps(body).encode(), "application/json")
+    _confirm(pubtest_ctx, http_client, _one(json.loads(docstring), blob))
+
+
+@when("I confirm:")
+def confirm(pubtest_ctx, http_client, world: World, docstring: str) -> None:
+    _confirm(pubtest_ctx, http_client, {**json.loads(docstring), "blob": world.blob()})
+
+
+@given("the engine takes no changes")
+def no_changes(world: World) -> None:
+    world.takes_changes = False
+
+
+@given(parsers.parse("a change for {address} is in flight"))
+def in_flight(world: World, address: str) -> None:
+    world.changes.current = Change("ch0", "person", address, [{"change": "join", "address": address, "set": "docs"}],
+                                   ["put anna@example.org in the set docs"], "owner@example.eu", world.now,
+                                   pull={"number": 12, "url": f"https://github.com/{STATE}/pull/12",
+                                         "branch": "access/join-0a1b2c3d"})
+
+
+@given("storage refuses the next write")
+def refuse_next(world: World) -> None:
+    world.storage.refuse_upload()
+
+
+@given("storage refuses the write after next")
+def refuse_after_next(world: World) -> None:
+    world.storage.refuse_upload(2)
+
+
+@then(parsers.parse('the change in flight expects "{first}" and "{second}"'))
+def expects(world: World, first: str, second: str) -> None:
+    assert world.changes.current.lines == sorted([first, second]), world.changes.current.lines
+
+
+@then(parsers.parse("the pull request #{number:d} was closed and its branch deleted"))
+def closed(world: World, number: int) -> None:
+    assert ("PATCH", f"/repos/{STATE}/pulls/{number}", {"state": "closed"}) in world.github.writes
+    assert "access/join-0a1b2c3d" in world.github.deleted
+
+
+@then(parsers.parse("GitHub was asked for {slug}'s pubrules.json once"))
+def asked_config_once(world: World, slug: str) -> None:
+    assert sum(1 for m, p, _ in world.github.asked if p == f"/repos/{slug}/contents/pubrules.json") == 1
 
 
 @when(parsers.parse('I GET "{path}" twice'))
@@ -370,11 +528,6 @@ def none_opened(world: World) -> None:
     assert world.github.pulls == [] and world.minted == []
 
 
-@then("GitHub was asked for open pull requests once")
-def asked_once(world: World) -> None:
-    assert sum(1 for m, p, _ in world.github.asked if m == "GET" and "state=open" in p) == 1
-
-
 @then(parsers.parse('I GET "{path}" and am refused with "{text}"'))
 def refused_page(pubtest_ctx, http_client, path: str, text: str) -> None:
     send(pubtest_ctx, http_client, "GET", path)
@@ -388,14 +541,6 @@ def switched_off(world: World, address: str) -> None:
                                        "removed: off-limits, pending removal from config"]
 
 
-@given(parsers.parse("release-state has the open proposal #{number:d} removing {address}"))
-def open_removal(world: World, number: int, address: str) -> None:
-    change = {"change": "remove", "address": address}
-    world.github.open.append({"number": number, "html_url": f"https://github.com/{STATE}/pull/{number}",
-                              "title": f"access: remove {address}", "head": {"ref": f"access/remove-{number}"},
-                              "body": f"Proposed.\n<!-- access-change: {json.dumps(change)} -->\n"})
-
-
 @then(parsers.parse("the commit's state.json names no {address}"))
 def names_no(world: World, address: str) -> None:
     assert address not in world.committed()["access"]["people"]
@@ -405,3 +550,360 @@ def names_no(world: World, address: str) -> None:
 def remove(pubtest_ctx, http_client, address: str) -> None:
     body = {"address": address, "confirm": address}
     send(pubtest_ctx, http_client, "POST", "/access/removals", json.dumps(body).encode(), "application/json")
+
+
+# --- A confirmed change, step by step (changes.feature)
+
+@given(parsers.parse("{by} confirmed putting {address} in {name}"))
+def confirmed(world: World, by: str, address: str, name: str) -> None:
+    world.changes.start("person", address, [{"change": "join", "address": address, "set": name}], by, world.blob())
+
+
+@given("the engine takes a step")
+@when("the engine takes a step")
+def step(world: World) -> None:
+    world.changes.tick()
+
+
+@given(parsers.parse("GitHub shows the pull request {state}"))
+def mergeable(world: World, state: str) -> None:
+    world.github.pull["mergeable_state"] = state
+
+
+@given(parsers.parse('the check "{name}" ended "{conclusion}"'))
+def check_ended(world: World, name: str, conclusion: str) -> None:
+    world.github.checks = [{"name": "integrations / scan", "status": "in_progress", "conclusion": None},
+                           {"name": name, "status": "completed", "conclusion": conclusion}]
+
+
+@given("GitHub will not give main's rules")
+def no_rules(world: World) -> None:
+    world.github.refuse.add("rules")
+
+
+@when(parsers.parse("the engine queues putting back {address} in {name}"))
+def queue_put_back(world: World, address: str, name: str) -> None:
+    assert world.changes.queue("put-back", address, [{"change": "add-person", "address": address, "sets": [name]}],
+                               "owner@example.eu", note="Put back.") == ""
+
+
+@then(parsers.parse('the change in flight expects only "{line}"'))
+def expects(world: World, line: str) -> None:
+    assert world.changes.current is not None and world.changes.current.lines == [line], \
+        world.changes.current and world.changes.current.lines
+
+
+@given(parsers.parse('the pull request is clean and changes "{files}"'))
+def other_files(world: World, files: str) -> None:
+    world.github.pull["mergeable_state"] = "clean"
+    world.github.files = [{"filename": f} for f in files.split(", ")]
+
+
+@given("the pull request is clean with another access block")
+def other_block(world: World) -> None:
+    world.github.pull["mergeable_state"] = "clean"
+    state = world.committed()
+    state["access"]["people"]["anna@example.org"]["sets"] = ["data", "docs", "access-proposer"]
+    world.github.head_state = state
+
+
+@given("the pull request is clean and changes the owner")
+def other_owner(world: World) -> None:
+    world.github.pull["mergeable_state"] = "clean"
+    world.github.head_state = {**world.committed(), "owner": "Someone"}
+
+
+@given("GitHub will not merge it now")
+def no_merge(world: World) -> None:
+    world.github.merges = False
+
+
+@given("the pull request was merged on GitHub")
+def merged_elsewhere(world: World) -> None:
+    world.github.pull.update(merged=True, state="closed", merge_commit_sha="merge9")
+
+
+@given(parsers.parse("the pull request is {how} on GitHub"))
+def pull_how(world: World, how: str) -> None:
+    if how == "closed":
+        world.github.pull["state"] = "closed"
+    else:
+        world.github.refuse.add("gone")
+
+
+@given("GitHub fails to show the pull request")
+def pull_fails(world: World) -> None:
+    world.github.refuse.add("pull")
+
+
+@given("the change is merged")
+def change_merged(world: World) -> None:
+    merged_elsewhere(world)
+    world.changes.tick()
+    assert world.changes.current.step == "merged"
+    (world.clone / "state.json").write_text(json.dumps(world.committed(), indent=2) + "\n")
+
+
+@given(parsers.parse('the walk after the merge plans "{first}" and "{second}"'))
+def plans_two(world: World, first: str, second: str) -> None:
+    world.plan = [first, second, "the set ghosts is in Keycloak and no permission reaches it in config"]
+
+
+@given(parsers.re(r'the walk after the merge plans "(?P<line>[^"]*)"$'))
+def plans(world: World, line: str) -> None:
+    world.plan = [line]
+
+
+@given("the walk after the merge plans nothing")
+def plans_nothing(world: World) -> None:
+    world.plan = []
+
+
+@given("the walk after the merge fails")
+def walk_fails(world: World) -> None:
+    world.walk_error = "pubdeploy failed"
+
+
+@given("main's access block has moved on")
+def moved_on(world: World) -> None:
+    state = json.loads((world.clone / "state.json").read_text())
+    state["access"]["people"]["zed@example.org"] = {"sets": ["data"]}
+    (world.clone / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+@given(parsers.parse('the Fulfil cannot be asked for: "{why}"'))
+def press_refused(world: World, why: str) -> None:
+    world.walk_error = ""
+    world.asks.refuse = why
+
+
+@given("a round is walking release-state")
+def round_walking(world: World) -> None:
+    world.walk_error = ""
+    assert world.engine.walking(STATE).acquire(blocking=False)
+
+
+@given(parsers.parse('the Fulfil is "{state}"'))
+def fulfil_is(world: World, state: str) -> None:
+    ask = world.asks.made["req1"]
+    ask.state = state
+    ask.error = "it broke" if state == "failed" else ""
+
+
+@given("the Fulfil awaits a decision")
+def fulfil_awaits(world: World) -> None:
+    ask = world.asks.made["req1"]
+    ask.state, ask.approve_on_plan = "awaiting", ""
+
+
+@given("the Fulfil request is gone")
+def fulfil_gone(world: World) -> None:
+    world.asks.made.clear()
+
+
+@given("the run refuses to stop")
+def stop_refuses(world: World) -> None:
+    world.asks.stop_refuses = True
+
+
+@given(parsers.parse("{minutes:d} minutes have passed"))
+def passed(world: World, minutes: int) -> None:
+    world.now += minutes * 60
+
+
+@when(parsers.parse("{by} asks to cancel the change"))
+def ask_cancel(world: World, by: str) -> None:
+    world.changes.ask_cancel("ch1", by)
+
+
+@when("the engine starts again")
+def restart(world: World) -> None:
+    again = Changes(world.asks, world.asks, world.proposals, world.engine,
+                    Ledger(world.storage, head=CHANGES, name="access-change.json"), new_id=lambda: "ch1")
+    again.start_up()
+    world._changes = again
+
+
+@given(parsers.parse("the engine queues the removal of {address}"))
+@when(parsers.parse("the engine queues the removal of {address}"))
+def queue_removal(world: World, address: str) -> None:
+    assert world.changes.queue("remove", address, [{"change": "remove", "address": address}], "owner@example.eu",
+                               note="Removed.") == ""
+
+
+def _latest(world: World) -> Change:
+    return world.changes.current or world.changes.done[-1]
+
+
+@then(parsers.parse('the change is "{step}"'))
+def change_is(world: World, step: str) -> None:
+    assert _latest(world).step == step, (_latest(world).step, _latest(world).said, world.logged)
+
+
+@then(parsers.parse('the change says "{text}"'))
+def change_says(world: World, text: str) -> None:
+    assert text in _latest(world).said, _latest(world).said
+
+
+@then(parsers.parse('the change\'s history reads "{steps}"'))
+def history_reads(world: World, steps: str) -> None:
+    assert ", ".join(h["step"] for h in _latest(world).history) == steps
+
+
+@then(parsers.parse('the change\'s cancel was asked by "{by}"'))
+def cancel_by(world: World, by: str) -> None:
+    assert _latest(world).cancel["by"] == by
+
+
+@then("no change is in flight")
+def nothing_in_flight(world: World) -> None:
+    assert world.changes.current is None
+
+
+@then(parsers.parse('the change in flight is "{id_}", "{step}"'))
+def in_flight_is(world: World, id_: str, step: str) -> None:
+    assert (world.changes.current.id, world.changes.current.step) == (id_, step)
+
+
+@then(parsers.parse('the change in flight is "{id_}", "{step}" for "{address}" removed'))
+def in_flight_removal(world: World, id_: str, step: str, address: str) -> None:
+    current = world.changes.current
+    assert (current.id, current.step, current.kind, current.subject) == (id_, step, "remove", address)
+    assert "Removed." in world.github.pulls[-1]["body"]
+
+
+@then("GitHub merged nothing")
+def merged_nothing(world: World) -> None:
+    assert not [w for w in world.github.writes if w[1].endswith("/merge")]
+
+
+@then(parsers.parse('GitHub merged #{number:d} by squash at "{sha}"'))
+def merged_by_squash(world: World, number: int, sha: str) -> None:
+    assert ("PUT", f"/repos/{STATE}/pulls/{number}/merge", {"merge_method": "squash", "sha": sha}) in world.github.writes
+
+
+@then(parsers.parse('GitHub was asked to update #{number:d}\'s branch from "{sha}"'))
+def updated(world: World, number: int, sha: str) -> None:
+    assert ("PUT", f"/repos/{STATE}/pulls/{number}/update-branch", {"expected_head_sha": sha}) in world.github.writes
+
+
+@then(parsers.parse("the Fulfil was asked for by {by}, approved"))
+def asked_approved(world: World, by: str) -> None:
+    assert world.asks.asked == [(by, True)]
+
+
+@then(parsers.parse("the Fulfil was asked for by {by}, awaiting a decision"))
+def asked_awaiting(world: World, by: str) -> None:
+    assert world.asks.asked == [(by, False)]
+
+
+@then("no Fulfil was asked for")
+def no_fulfil(world: World) -> None:
+    assert world.asks.asked == []
+
+
+@then(parsers.parse("the run {id_} was stopped by {by}"))
+def run_stopped(world: World, id_: str, by: str) -> None:
+    assert world.asks.stopped == [f"{id_} {by}"]
+
+
+@then(parsers.parse('the engine logged "{text}"'))
+def logged(world: World, text: str) -> None:
+    assert any(text in line for line in world.logged), world.logged
+
+
+# --- The Team tab, a person's page and their Log (people.feature)
+
+@given(parsers.parse('the access block also names {first} in "{held}" and {second} in "{other}"'))
+def also_names(world: World, first: str, held: str, second: str, other: str) -> None:
+    state = json.loads((world.clone / "state.json").read_text())
+    state["access"]["people"][first] = {"sets": held.split(", ")}
+    state["access"]["people"][second] = {"sets": other.split(", ")}
+    (world.clone / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+@given(parsers.parse('the access block also names {count:d} people in "{held}"'))
+def also_many(world: World, count: int, held: str) -> None:
+    state = json.loads((world.clone / "state.json").read_text())
+    for n in range(count):
+        state["access"]["people"][f"p{n:02d}@example.org"] = {"sets": [held]}
+    (world.clone / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+@given("the slug vectors @sustenaut/ui ships", target_fixture="vectors")
+def slug_vectors() -> dict:
+    return json.loads((Path(__file__).parent.parent / "slug-vectors.json").read_text())
+
+
+@when("each vector is read through slug_of and email_of", target_fixture="read")
+def slug_read(vectors: dict) -> dict:
+    from convergence.access import email_of, slug_of
+    forms = [f for p in vectors["pairs"] for f in [p["slug"], *p["also"]]] + vectors["none"]
+    return {"slugs": {p["email"]: slug_of(p["email"]) for p in vectors["pairs"]},
+            "emails": {f: email_of(f) for f in forms}}
+
+
+@then("each address gives its slug, each form reads back, and no other entry names an address")
+def slug_holds(vectors: dict, read: dict) -> None:
+    for pair in vectors["pairs"]:
+        assert read["slugs"][pair["email"]] == pair["slug"]
+        for form in [pair["slug"], *pair["also"]]:
+            assert read["emails"][form] == pair["email"], form
+    for form in vectors["none"]:
+        assert read["emails"][form] is None, form
+
+
+@given(parsers.parse('state.json\'s history put {address} in "{first}" at {one} and in "{second}" at {two}, '
+                     'with a Fulfil after {after}'))
+def history(world: World, address: str, first: str, one: str, second: str, two: str, after: str) -> None:
+    def block(sets: str) -> dict[str, Any]:
+        return {"controllers": ["owner@example.eu"], "people": {address: {"sets": sets.split(", ")}}}
+    world.github.blocks = {two: block(second), one: block(first), "c0": {"people": {}}, "c00": {"people": {}}}
+    world.github.commits = [
+        {"sha": two, "html_url": f"https://github.com/{STATE}/commit/{two}",
+         "commit": {"message": "access: put them in docs\n\nmore", "committer": {"date": "2026-12-10T20:00:00Z"}}},
+        {"sha": "c00", "commit": {}},  # touched state.json, not them: the two blocks name nobody
+        {"sha": one, "html_url": f"https://github.com/{STATE}/commit/{one}",
+         "commit": {"message": "", "committer": {"date": "2026-12-01T10:00:00Z"}}},
+        {"sha": "c0", "commit": {}},
+        {"sha": "c-1", "commit": {}}]
+    world.github.blocks["c-1"] = {"people": {}}
+    world.github.blocks["c00"] = world.github.blocks[one]
+    from convergence.approvals import Ask as Request
+    from convergence.callers import Requester
+    for id_, at in (("req0", 1_796_000_000.0), ("req1", 1_796_125_000.0)):  # before c1, and after it
+        world.approvals.asks[id_] = Request(id_, "fulfil", Requester("person", "owner@example.eu",
+                                                                     actor="owner@example.eu"),
+                                            STATE, "", at, at + 3600, state="done", mode="live",
+                                            changes=[{"state": "done", "at": "2026-12-01T12:00:00Z", "by": "engine"}])
+
+
+@given(parsers.parse("{address} had a Resend invitation run"))
+def resend_run(world: World, address: str) -> None:
+    from types import SimpleNamespace
+    world.asks.runs["r1"] = SimpleNamespace(id="r1", operation={"kind": "access-resend", "address": address},
+                                            created_at=1_796_900_000.0, state="done", ended=True,
+                                            approver="owner@example.eu")
+    world.asks.runs["r2"] = SimpleNamespace(id="r2", operation={"kind": "access-resend", "address": "bob@example.org"},
+                                            created_at=1_796_900_000.0, state="done", ended=True, approver="x")
+
+
+@given("GitHub fails to give state.json's history")
+def history_fails(world: World) -> None:
+    world.github.refuse.add("commits")
+
+
+@then(parsers.parse("GitHub was asked for state.json at {sha} once"))
+def asked_block_once(world: World, sha: str) -> None:
+    assert sum(1 for _, p, _ in world.github.asked if p.endswith(f"/contents/state.json?ref={sha}")) == 1
+
+
+@then(parsers.parse('the log\'s entries are "{types}"'))
+def log_entries(pubtest_ctx, types: str) -> None:
+    assert ", ".join(e["type"] for e in _data(pubtest_ctx)["entries"]) == types, _data(pubtest_ctx)
+
+
+@then(parsers.parse("the log's commit {sha} was applied by the Fulfil {id_}"))
+def log_fulfil(pubtest_ctx, sha: str, id_: str) -> None:
+    (commit,) = [e for e in _data(pubtest_ctx)["entries"] if e["type"] == "commit" and e["sha"] == sha]
+    assert commit["fulfil"]["id"] == id_ and commit["fulfil"]["url"] == f"/runs/{id_}"

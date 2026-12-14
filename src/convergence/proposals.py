@@ -1,32 +1,28 @@
-"""Propose on the access page: a change to release-state's `access` block becomes a pull
-request, which David merges and the access converger's Fulfil then applies.
+"""Propose: a change to release-state's `access` block becomes a pull request, which
+changes.py merges and applies once a person with edit rights has confirmed it on /access.
 
 Who may propose: a controller, or a person holding the permission `access-proposer` (the
 engine's own sign-in client declares it, in a set of its own that nobody is in until the org
 puts someone there). Both come from the access claim oauth2-proxy passes (X-Forwarded-Groups):
 a controller's claim holds every role and the word controller.
 
-A proposal is one change, checked before anything reaches GitHub: the block as changed must be
-sound (pubdeploy's access.problems) and applicable to what the needs declare (access.desired),
-as release-state's own check would find. Then, with an installation token minted for that
-proposal alone (contents and pull requests, release-state only), one commit on a new branch
-`access/<change>-<id>` and its pull request, which names the proposer and what the change
-grants and takes. `expect` holds state.json's blob sha as the page read it, so a page that is
-behind answers "stale" and changes nothing. Controllers are never proposed: changed by hand.
-A removal (`remove`, the person's entry deleted) is proposed only for an account the
-converger's last check shows switched off: by the engine once a Remove person run is done
-(removals.py), or by a person when that pull request was never opened or was closed.
+A proposal is one or more changes (a person's Save), checked before anything reaches GitHub:
+the block as changed must be sound (pubdeploy's access.problems) and applicable to what the
+needs declare (access.desired), as release-state's own check would find. Then, with an
+installation token minted for that proposal alone (contents and pull requests, release-state
+only), one commit on a new branch `access/<change>-<id>` and its pull request, which names the
+proposer and what the change grants and takes. `expect` holds state.json's blob sha as the
+page read it, so a page that is behind answers "stale" and changes nothing. Controllers are
+never proposed: changed by hand.
 
-The pending proposals are release-state's open pull requests from `access/` branches: each
-carries its change in its body, so the page can mark the cells it touches. They and what the
-needs declare are read once a round (the engine's rounds), and again after a proposal.
+What the needs declare, and state.json's latest commits (a person's Log), are read once a
+round (the engine's rounds), and again after a proposal.
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import re
 import secrets
 import threading
 from collections.abc import Callable
@@ -39,10 +35,9 @@ PREFIX = "access/"
 PLUGIN = "github.edit-pr"
 API = "https://api.github.com"
 FILE = "state.json"
-MARK = re.compile(r"<!-- access-change: (\{.*?\}) -->")
 KINDS = ("join", "leave", "add-person", "describe", "grant", "remove")
-# How many of release-state's open pull requests are read: one page.
-PAGE = 100
+# How many of state.json's latest commits a person's Log reads.
+HISTORY = 30
 
 
 class Refusal(Exception):
@@ -167,22 +162,12 @@ def body_of(change: dict[str, Any], actor: str, lines: list[str], note: str = ""
             f"<!-- access-change: {json.dumps(change, sort_keys=True)} -->\n")
 
 
-def pending_of(pulls: Any) -> list[dict[str, Any]]:
-    """The open access proposals among a repository's open pull requests: each with its number,
-    link, title and the change it carries."""
-    out = []
-    for pull in pulls if isinstance(pulls, list) else []:
-        head = ((pull or {}).get("head") or {}).get("ref") or ""
-        if not head.startswith(PREFIX):
-            continue
-        found = MARK.search(pull.get("body") or "")
-        try:
-            change = json.loads(found.group(1)) if found else None
-        except ValueError:
-            change = None
-        out.append({"number": pull.get("number"), "url": pull.get("html_url") or "", "title": pull.get("title") or "",
-                    "change": change if isinstance(change, dict) else None})
-    return sorted(out, key=lambda p: p["number"] or 0)
+def entry_of(block: dict[str, Any], address: str) -> list[str] | None:
+    """The address's sets in an access block; ["controller"] for a controller; None when it names them not."""
+    if address in (block.get("controllers") or []):
+        return ["controller"]
+    person = (block.get("people") or {}).get(address)
+    return sorted(str(s) for s in (person.get("sets") or [])) if isinstance(person, dict) else None
 
 
 class GitHub:
@@ -191,13 +176,17 @@ class GitHub:
     def __init__(self, caller: Any, read_token: Callable[[], str], propose_token: Callable[[str], str]):
         self.caller, self.read_token, self.propose_token = caller, read_token, propose_token
 
-    def call(self, token: str, method: str, path: str, operation: str = "read") -> Any:
-        """A GET or DELETE (the proposal's own writes are OneCommitProposer's): its JSON, None for a
+    def call(self, token: str, method: str, path: str, operation: str = "read", body: Any = None) -> Any:
+        """One call (the proposal's own writes are OneCommitProposer's): its JSON, None for a
         GET GitHub answers 404 or an empty answer."""
         from integrations.calls import Refused, Request
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2022-11-28"}
-        response = self.caller.call(PLUGIN, operation, Request(method, f"{API}{path}", headers))
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        response = self.caller.call(PLUGIN, operation, Request(method, f"{API}{path}", headers, data))
         if response.status == 404 and method == "GET":
             return None
         if not response.ok:
@@ -212,9 +201,6 @@ class GitHub:
         if found is None:
             return {} if self.call(self.read_token(), "GET", f"/repos/{quote(owner)}/{quote(name)}") is not None else None
         return json.loads(base64.b64decode(found.get("content") or ""))
-
-    def open_pulls(self, repository: str) -> Any:
-        return self.call(self.read_token(), "GET", f"/repos/{repository}/pulls?state=open&per_page={PAGE}")
 
     def propose(self, repository: str, branch: str, title: str, text: str, body: str, blob: str) -> dict[str, Any]:
         from integrations.clients.github_edit_pr import (
@@ -251,6 +237,7 @@ class Proposals:
         self.github, self.round_of, self.new_id = github, round_of, new_id
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[Any, Any]] = {}
+        self._blocks: dict[str, dict[str, Any]] = {}
 
     def _once_a_round(self, key: str, read: Callable[[], Any]) -> Any:
         mark = self.round_of()
@@ -263,17 +250,46 @@ class Proposals:
             self._cache[key] = (mark, value)
         return value
 
+    def touched(self, repository: str, address: str) -> tuple[list[dict[str, Any]], str]:
+        """The latest commits on state.json (one page, read once a round) that changed the
+        address's entry in the access block, newest first: each with its sha, link, time, title and
+        the person's sets before and after (None: not in config); and why they could not be read."""
+        from integrations.calls import IntegrationError
+        try:
+            commits = self._once_a_round(f"commits {repository}", lambda: self.github.call(
+                self.github.read_token(), "GET", f"/repos/{repository}/commits?path={FILE}&per_page={HISTORY}") or [])
+            blocks = [self._block_at(repository, str(c.get("sha") or "")) for c in commits]
+        except (IntegrationError, ValueError) as e:
+            said = e.detail if isinstance(e, IntegrationError) else "state.json is not JSON there"
+            return [], f"the history of {FILE} could not be read ({said})"
+        out = []
+        for i, commit in enumerate(commits[:-1]):
+            after, before = entry_of(blocks[i], address), entry_of(blocks[i + 1], address)
+            if after == before:
+                continue
+            said = (commit.get("commit") or {})
+            out.append({"sha": commit.get("sha"), "url": commit.get("html_url") or "",
+                        "at": str((said.get("committer") or {}).get("date") or ""),
+                        "title": str(said.get("message") or "").splitlines()[0][:200] if said.get("message") else "",
+                        "before": before, "after": after})
+        return out, ""
+
+    def _block_at(self, repository: str, sha: str) -> dict[str, Any]:
+        """The access block at a commit: kept, since a commit never changes."""
+        import base64
+        with self._lock:
+            if sha in self._blocks:
+                return self._blocks[sha]
+        found = self.github.call(self.github.read_token(), "GET", f"/repos/{repository}/contents/{FILE}?ref={sha}")
+        state = json.loads(base64.b64decode((found or {}).get("content") or "e30="))
+        block = state.get("access") if isinstance(state, dict) and isinstance(state.get("access"), dict) else {}
+        with self._lock:
+            self._blocks[sha] = block
+        return block
+
     def forget(self) -> None:
         with self._lock:
             self._cache.clear()
-
-    def pending(self, repository: str) -> tuple[list[dict[str, Any]], str]:
-        """The open proposals, and why they could not be read ("" when they could)."""
-        from integrations.calls import IntegrationError
-        try:
-            return self._once_a_round(f"pending {repository}", lambda: pending_of(self.github.open_pulls(repository))), ""
-        except IntegrationError as e:
-            return [], f"the open proposals could not be read ({e.detail})"
 
     def declared(self, state: dict[str, Any], realm: str, client: str) -> tuple[dict[str, Any] | None, list[str]]:
         """The roles every listed repository's needs declare on the realm's client, or None and why."""
@@ -298,26 +314,22 @@ class Proposals:
         roles, clashes = declared(configs, realm, client)
         return roles, clashes
 
-    def propose(self, repository: str, state_text: str, blob: str, change: dict[str, Any], actor: str,
-                realm: str, client: str, note: str = "") -> dict[str, Any]:
-        """Open the pull request the change makes; its number, link and branch. Refused with why.
-        A removal already open for the address is answered with that pull request (`already`):
-        the engine's own after its run, and a person's press after it, make one between them.
-        `note` is a paragraph the body carries before what the converger would apply."""
+    def propose_all(self, repository: str, state_text: str, blob: str, changes: list[dict[str, Any]], actor: str,
+                    realm: str, client: str, note: str = "", title: str = "") -> dict[str, Any]:
+        """Open the pull request the changes make together, in order (a person's Save): its number,
+        link, branch and title, the block as changed, and what the converger would hold before and
+        after (`want`, pubdeploy's access.desired). Refused with why."""
         from integrations.calls import IntegrationError
         from pubdeploy.access import desired, problems
-        if change["change"] == "remove":
-            self.forget()
-            pending, _ = self.pending(repository)
-            for pull in pending:
-                if pull["change"] == change:
-                    return {"number": pull["number"], "url": pull["url"], "branch": "", "title": pull["title"],
-                            "already": True}
         if blob != blob_sha(state_text.encode("utf-8")):
             raise Refusal("stale: state.json changed since this page was read; reload")
         state = json.loads(state_text)
         block = state.get("access") or {}
-        changed, title = apply(block, change)
+        changed = block
+        named = ""
+        for change in changes:
+            changed, named = apply(changed, change)
+        title = title or named
         found = problems(changed)
         if found:
             raise Refusal("the access config would not be sound", found)
@@ -328,13 +340,15 @@ class Proposals:
         want_after, stops, _ = desired(roles, changed, client)
         if stops:
             raise Refusal("the access converger could not apply the change", stops)
-        if want_after == want_before and change["change"] != "remove":  # a removal tidies config regardless
-            raise Refusal("the change makes no difference to what the access converger applies")
+        if want_after == want_before and not any(c["change"] == "remove" for c in changes):
+            raise Refusal("the change makes no difference to what the access converger applies")  # a removal tidies config regardless
         text = json.dumps({**state, "access": changed}, indent=2, ensure_ascii=False) + "\n"
-        branch = f"{PREFIX}{change['change']}-{self.new_id()}"
+        kind = changes[0]["change"] if len(changes) == 1 else "save"
+        branch = f"{PREFIX}{kind}-{self.new_id()}"
+        marker = changes[0] if len(changes) == 1 else {"change": "save", "changes": changes}
         try:
             opened = self.github.propose(repository, branch, title, text,
-                                         body_of(change, actor, plan_lines(want_before, want_after), note), blob)
+                                         body_of(marker, actor, plan_lines(want_before, want_after), note), blob)
         except IntegrationError as e:
             raise Refusal(f"GitHub refused the proposal ({e.detail})", status=502) from e
         if opened.get("status") == "stale":
@@ -342,4 +356,5 @@ class Proposals:
         if opened.get("status") != "opened":
             raise Refusal(f"nothing proposed: {opened.get('status')}")
         self.forget()
-        return {"number": opened["number"], "url": opened["url"], "branch": opened["branch"], "title": title}
+        return {"number": opened["number"], "url": opened["url"], "branch": opened["branch"], "title": title,
+                "block": changed, "want": (want_before, want_after)}

@@ -1,346 +1,337 @@
-// The access page drawn in jsdom from the view the engine embeds (GET /access's data block).
-import { cleanup, render, screen, within } from "@testing-library/react";
+// The Team access page and a person's page drawn in jsdom from the data the engine embeds, against
+// an engine faked at the access client: each call is noted and answered from the scenario's world.
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect } from "vitest";
 import { After, Given, Then, When } from "quickpickle";
-import { AccessPage, type AccessView, type Change, type Opened } from "../src/AccessPage";
 import { Refused } from "../src/api";
+import { PersonPage } from "../src/access/PersonPage";
+import { TeamPage } from "../src/access/TeamPage";
+import type { AccessClient, AccessView, ChangeView, LogEntry, PeoplePage, PersonView } from "../src/access/types";
 
 type World = {
   access: AccessView;
-  asked: string[];
-  removed: string[];
-  restored: string[];
-  resent: string[];
+  person: PersonView;
+  people: PeoplePage;
+  log: LogEntry[];
+  calls: string[];
+  url: string;
   refusal?: Refused;
-  removeRefusal?: Refused;
-  already?: number;
+  states: ChangeView[];
 };
 
-const NOW = Date.parse("2026-12-09T20:10:00Z");
+const NOW = Date.parse("2026-12-10T21:00:00Z");
+const OWNER = { address: "owner@example.eu", may_propose: true, why: "", may_remove: true };
+const ANNA = { address: "anna@example.org", may_propose: false, why: "Changing access needs the access-proposer permission", may_remove: false };
 
-const config = (people: AccessView["people"]): AccessView => ({
-  repository: "Sustenaut/release-state",
-  controllers: ["owner@example.eu"],
-  people,
-  sets: [...new Set((people ?? []).flatMap((p) => p.sets))].sort((a, b) => a.localeCompare(b)),
-  permissions: ["sustenaut.eu/data", "sustenaut.eu/docs"],
-  blob: "b10b",
-  commit: "c0ffee0000000000000000000000000000000000",
-  described: { data: "Explore the datasets" },
-  check: { state: "ready", summary: "the realm team holds the access config", lines: [], checked_at: "2026-12-09T08:00:00Z", fix: "" },
+const HOLDS = { data: ["data-read"], docs: ["docs-review"], "access-proposer": ["access-proposer"] };
+
+const change = (step: string, ended: boolean, extra: Partial<ChangeView> = {}): ChangeView => ({
+  id: "c1",
+  kind: "person",
+  subject: "bob@example.org",
+  asked: [{ change: "join", address: "bob@example.org", set: "docs" }],
+  lines: ["put bob@example.org in the set docs"],
+  by: "owner@example.eu",
+  started_at: "2026-12-10T20:59:00Z",
+  step,
+  ended,
+  said: "",
+  pull: { number: 12, url: "https://github.com/o/r/pull/12", branch: "access/person-c1" },
+  run: step === "fulfilling" || step === "applied" ? "/runs/f1" : "",
+  cancel: {},
+  history: [],
+  ...extra,
 });
 
-Given(
-  "the access config gives {word} the sets {string} and {word} the set {string}",
-  (world: World, a: string, aSets: string, b: string, bSet: string) => {
-    world.access = config([
-      { address: a, sets: aSets.split(", ") },
-      { address: b, sets: [bSet] },
-    ]);
-  },
-);
+function client(world: World): AccessClient {
+  const note = (call: string) => world.calls.push(call);
+  return {
+    people: async (query) => {
+      note(`people ${query}`);
+      return world.people;
+    },
+    log: async (slug) => {
+      note(`log ${slug}`);
+      return { entries: world.log };
+    },
+    change: async (body) => {
+      note(`change ${JSON.stringify(body)}`);
+      if (world.refusal) throw world.refusal;
+      return change("opened", false, { kind: body.kind, subject: body.subject, asked: body.asked });
+    },
+    changeState: async (id) => {
+      note(`state ${id}`);
+      return world.states.length > 1 ? world.states.shift()! : world.states[0];
+    },
+    cancel: async (id) => {
+      note(`cancel ${id}`);
+      return change("opened", false, { cancel: { by: "owner@example.eu", at: "now" } });
+    },
+    remove: async (address) => {
+      note(`remove ${address}`);
+      return { id: "r1", run: "/runs/r1" };
+    },
+    restore: async (address) => {
+      note(`restore ${address}`);
+      return { id: "r2", run: "/runs/r2" };
+    },
+    resend: async (address) => {
+      note(`resend ${address}`);
+      return { id: "r3", run: "/runs/r3" };
+    },
+  };
+}
 
-Given("the converger's last check was {string}, saying {string}", (world: World, state: string, line: string) => {
-  world.access.check = { ...world.access.check!, state, summary: "1 difference", lines: [line] };
+const place = (world: World) => ({
+  search: () => (world.url.includes("?") ? world.url.slice(world.url.indexOf("?")) : ""),
+  replace: (url: string) => {
+    world.url = url;
+  },
+});
+
+const fresh = (world: World) => {
+  world.calls = [];
+  world.states = [];
+  world.log = [];
+  world.url = world.url ?? "";
+};
+
+Given("the team holds anna@example.org in data and bob@example.org in data and docs", (world: World) => {
+  fresh(world);
+  world.access = {
+    repository: "Sustenaut/release-state",
+    controllers: ["owner@example.eu"],
+    people: [
+      { address: "anna@example.org", sets: ["data"] },
+      { address: "bob@example.org", sets: ["data", "docs"] },
+    ],
+    sets: ["access-proposer", "data", "docs"],
+    described: { docs: "Reviewers of docs" },
+    holds: HOLDS,
+    permissions: ["sustenaut.eu/data-read", "sustenaut.eu/docs-review", "sustenaut.eu/data-write"],
+    blob: "b10b",
+    commit: "c0ffee0000000000000000000000000000000000",
+    viewer: ANNA,
+    check: { state: "ready", summary: "the realm team holds the access config", lines: [], checked_at: "2026-12-10T20:30:00Z", fix: "" },
+    holder: null,
+  };
+  world.people = {
+    people: [
+      { address: "anna@example.org", slug: "anna[at]example[dot]org", sets: ["data"], controller: false, switched_off: false },
+      { address: "bob@example.org", slug: "bob[at]example[dot]org", sets: ["data", "docs"], controller: false, switched_off: false },
+      { address: "owner@example.eu", slug: "owner[at]example[dot]eu", sets: [], controller: true, switched_off: false },
+    ],
+    total: 3,
+    page: 1,
+    pages: 2,
+    domains: ["example.eu", "example.org"],
+    sets: ["access-proposer", "data", "docs"],
+    described: { docs: "Reviewers of docs" },
+    holds: HOLDS,
+  };
+  world.person = {
+    address: "bob@example.org",
+    slug: "bob[at]example[dot]org",
+    controller: false,
+    sets: ["data", "docs"],
+    available: ["access-proposer"],
+    described: { docs: "Reviewers of docs" },
+    holds: HOLDS,
+    switched_off: false,
+    removal: null,
+    resend: null,
+    viewer: ANNA,
+    blob: "b10b",
+    repository: "Sustenaut/release-state",
+    holder: null,
+  };
+});
+
+Given("I am a controller", (world: World) => {
+  world.access.viewer = OWNER;
+  world.person.viewer = OWNER;
+});
+
+Given("the URL's query is {string}", (world: World, query: string) => {
+  world.url = `/access?${query}`;
 });
 
 Given("the engine could not read the access config: {string}", (world: World, why: string) => {
   world.access = { repository: "Sustenaut/release-state", problem: why };
 });
 
-Given("I may propose", (world: World) => {
-  world.access.viewer = { address: "owner@example.eu", may_propose: true, why: "" };
-});
-
-Given("I may not propose, because {string}", (world: World, why: string) => {
-  world.access.viewer = { address: "anna@example.org", may_propose: false, why };
-});
-
-Given("the engine refuses proposals, saying {string} and {string}", (world: World, said: string, line: string) => {
+Given("the engine refuses changes, saying {string} and {string}", (world: World, said: string, line: string) => {
   world.refusal = new Refused(said, [line]);
 });
 
-Given("the open proposal #{int} takes {word} out of {word}", (world: World, n: number, address: string, set: string) => {
-  const change: Change = { change: "leave", address, set };
-  world.access.pending = [
-    ...(world.access.pending ?? []),
-    { number: n, url: `https://github.com/o/r/pull/${n}`, title: `access: take ${address} out of ${set}`, change },
+Given("a change by {string} is in flight", (world: World, by: string) => {
+  const held = change("opened", false, { by });
+  world.access.holder = held;
+  world.person.holder = held;
+  world.states = [held];
+});
+
+Given("the engine then reports the change {string}, then {string}", (world: World, a: string, b: string) => {
+  world.states = [change(a, false), change(b, true, { said: b === "applied" ? "Applied by its Fulfil." : "" })];
+});
+
+Given("the person is a controller", (world: World) => {
+  world.person = { ...world.person, address: "owner@example.eu", slug: "owner[at]example[dot]eu", controller: true, sets: [] };
+});
+
+Given("the person was removed, the account deleted on {string} unless put back", (world: World, day: string) => {
+  world.person.removal = {
+    kind: "remove",
+    run: "/runs/r0",
+    state: "done",
+    ended: true,
+    why: "",
+    started_at: "2026-12-09T10:00:00Z",
+    switched_off_at: "2026-12-09T10:01:00Z",
+    deleted_on: day,
+    sets: ["data", "docs"],
+    pull: { queued: true },
+  };
+});
+
+Given("the person's log holds a commit, a run and a problem", (world: World) => {
+  world.log = [
+    { type: "problem", at: "", said: "GitHub would not give the history (403)" },
+    { type: "run", at: "2026-12-09T10:00:00Z", title: "Remove person", state: "done", ended: true, run: "/runs/r0", by: "owner@example.eu" },
+    {
+      type: "commit",
+      at: "2026-12-08T10:00:00Z",
+      sha: "abc123abc123abc123",
+      url: "https://github.com/o/r/commit/abc123",
+      title: "access: put bob@example.org in docs",
+      before: ["data"],
+      after: ["data", "docs"],
+      fulfil: { id: "f0", state: "done", url: "/runs/f0" },
+    },
   ];
 });
 
-Given("the open proposal #{int} adds {word} in {word}", (world: World, n: number, address: string, set: string) => {
-  const change: Change = { change: "add-person", address, sets: [set] };
-  world.access.pending = [
-    ...(world.access.pending ?? []),
-    { number: n, url: `https://github.com/o/r/pull/${n}`, title: `access: add ${address} in ${set}`, change },
-  ];
+When("the Team access page is drawn", async (world: World) => {
+  world.calls = world.calls ?? [];
+  await act(async () => {
+    render(<TeamPage view={world.access} client={client(world)} place={place(world)} every={5} />);
+  });
 });
 
-When("the access page is drawn", (world: World) => {
-  world.asked = [];
-  world.removed = [];
-  world.restored = [];
-  world.resent = [];
-  const remove = async (address: string) => {
-    if (world.removeRefusal) throw world.removeRefusal;
-    world.removed.push(address);
-    return { id: "r1", run: "/runs/r1" };
-  };
-  const restore = async (address: string) => {
-    if (world.removeRefusal) throw world.removeRefusal;
-    world.restored.push(address);
-    return { id: "r2", run: "/runs/r2" };
-  };
-  const resend = async (address: string) => {
-    if (world.removeRefusal) throw world.removeRefusal;
-    world.resent.push(address);
-    return { id: "r3", run: "/runs/r3" };
-  };
-  const propose = async (change: Change & { blob: string }): Promise<Opened> => {
-    world.asked.push(JSON.stringify(change));
-    if (world.refusal) throw world.refusal;
-    if (world.already)
-      return { number: world.already, url: "https://github.com/o/r/pull/9", branch: "", title: "access: remove", already: true };
-    const title =
-      change.change === "join" ? `access: put ${change.address} in ${change.set}` : `access: ${change.change}`;
-    return { number: 12, url: "https://github.com/o/r/pull/12", branch: "access/x", title };
-  };
-  render(
-    <AccessPage view={world.access} propose={propose} remove={remove} restore={restore} resend={resend} now={() => NOW} />,
-  );
+When("the person's page is drawn", async (world: World) => {
+  world.calls = world.calls ?? [];
+  world.url = `/access/${world.person.slug}`;
+  await act(async () => {
+    render(<PersonPage person={world.person} client={client(world)} place={place(world)} every={5} now={() => NOW} />);
+  });
+});
+
+When("I open the tab {string}", async (_w: World, name: string) => {
+  await userEvent.click(screen.getByRole("tab", { name }));
+});
+
+When("I type {string} as {string}", async (_w: World, text: string, label: string) => {
+  const field = screen.getByLabelText(label);
+  await userEvent.clear(field);
+  await userEvent.type(field, text);
+});
+
+When("I choose {string} as {string}", async (_w: World, option: string, label: string) => {
+  await userEvent.selectOptions(screen.getAllByLabelText(label).at(-1)!, option);
+});
+
+When("I tick {string}", async (_w: World, label: string) => {
+  await userEvent.click(screen.getByRole("checkbox", { name: label }));
 });
 
 When("I press {string}", async (_w: World, name: string) => {
-  await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+  await userEvent.click(screen.getByRole("button", { name }));
 });
 
-When(
-  "I type {string} as {string}, tick {string} and press {string}",
-  async (_w: World, text: string, label: string, box: string, button: string) => {
-    await userEvent.type(screen.getByLabelText(label), text);
-    await userEvent.click(screen.getByRole("checkbox", { name: box }));
-    await userEvent.click(screen.getByRole("button", { name: button }));
-  },
-);
+When("I confirm", async () => {
+  const dialog = screen.getByRole("dialog");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Confirm and apply" }));
+});
 
-When("I type {string} as {string} and press {string}", async (_w: World, text: string, label: string, button: string) => {
-  await userEvent.type(screen.getByLabelText(label), text);
+When("I open {string}, type {string} and press {string}", async (_w: World, summary: string, typed: string, button: string) => {
+  await userEvent.click(screen.getByText(summary));
+  await userEvent.type(screen.getByLabelText(new RegExp(`^Type ${typed}`)), typed);
   await userEvent.click(screen.getByRole("button", { name: button }));
-});
-
-Then("the engine was asked to propose {string}", (world: World, change: string) => {
-  expect(world.asked).toContain(change);
-});
-
-Then("the row {string} reads {string}, {string}", (_w: World, name: string, a: string, b: string) => {
-  const row = screen.getByRole("rowheader", { name }).closest("tr")!;
-  expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual([a, b]);
 });
 
 Then("the page shows {string}", async (_w: World, text: string) => {
-  expect(await screen.findByText(text, { exact: false })).toBeTruthy();
+  await waitFor(() => expect(document.body.textContent).toContain(text));
 });
 
-Then("the page shows the controller {string}", (_w: World, who: string) => {
-  expect(screen.getByText(who)).toBeTruthy();
+Then("the page does not show {string}", (_w: World, text: string) => {
+  expect(document.body.textContent).not.toContain(text);
 });
 
-Then("nothing on the page can be pressed", () => {
-  expect(screen.queryAllByRole("button")).toEqual([]);
+Then("the breadcrumb reads {string}", (_w: World, text: string) => {
+  const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+  const crumbs = Array.from(nav.querySelectorAll("li")).map((li) => li.textContent?.replace("›", "").trim());
+  expect(crumbs.join(" › ")).toBe(text);
 });
 
-Then("there is no table", () => {
-  expect(screen.queryByRole("table")).toBeNull();
+Then("the tab {string} is open", (_w: World, name: string) => {
+  expect(screen.getByRole("tab", { name }).getAttribute("aria-selected")).toBe("true");
 });
 
-Given("I may remove people", (world: World) => {
-  world.access.viewer = { address: "owner@example.eu", may_propose: false, why: "", may_remove: true };
+Then("the tab {string} is disabled, saying {string}", (_w: World, name: string, why: string) => {
+  const tab = screen.getByRole("tab", { name: new RegExp(`^${name}`) });
+  expect(tab.getAttribute("aria-disabled")).toBe("true");
+  expect(tab.getAttribute("title")).toContain(why);
 });
 
-Given("the engine refuses removals, saying {string}", (world: World, said: string) => {
-  world.removeRefusal = new Refused(said);
+Then("the engine was asked {string}", async (world: World, call: string) => {
+  await waitFor(() => expect(world.calls).toContain(call));
 });
 
-Given("the engine answers that removal is already pull request #{int}", (world: World, n: number) => {
-  world.already = n;
+Then("the engine was not asked to change anything", (world: World) => {
+  expect(world.calls.filter((c) => c.startsWith("change "))).toEqual([]);
 });
 
-Given("the converger's last check found {word} switched off", (world: World, address: string) => {
-  world.access.switched_off = [address];
+Then("the URL is {string}", (world: World, url: string) => {
+  expect(world.url).toBe(url);
 });
 
-const done = (at: string) => ({
-  run: "/runs/r1",
-  state: "done",
-  ended: true,
-  why: "",
-  started_at: at,
-  switched_off_at: at,
-  deleted_on: "2027-01-08",
+Then("the row {string} links to {string} and has dots in {string}", async (_w: World, name: string, href: string, sets: string) => {
+  const link = await screen.findByRole("link", { name });
+  expect(link.getAttribute("href")).toBe(href);
+  const dots = within(link.closest("tr")!).queryAllByRole("img").map((d) => d.getAttribute("aria-label"));
+  expect(dots).toEqual(sets ? sets.split(", ").map((s) => `in ${s}`) : []);
 });
 
-Given(
-  "{word}'s removal ended {string}, switched off {string}, with pull request #{int}",
-  (world: World, address: string, _state: string, at: string, n: number) => {
-    world.access.removals = { [address]: { ...done(at), pull: { number: n, url: `https://github.com/o/r/pull/${n}` } } };
-  },
-);
-
-Given(
-  "{word}'s removal ended {string}, switched off {string}, its pull request refused: {string}",
-  (world: World, address: string, _state: string, at: string, error: string) => {
-    world.access.removals = { [address]: { ...done(at), pull: { error } } };
-  },
-);
-
-Given(
-  "{word}'s removal ended {string}, switched off {string}, its pull request unknown",
-  (world: World, address: string, _state: string, at: string) => {
-    world.access.removals = { [address]: done(at) };
-  },
-);
-
-Given("the open proposal #{int} removes {word}", (world: World, n: number, address: string) => {
-  const change: Change = { change: "remove", address };
-  world.access.pending = [
-    ...(world.access.pending ?? []),
-    { number: n, url: `https://github.com/o/r/pull/${n}`, title: `access: remove ${address}`, change },
-  ];
+Then("the button {string} is disabled, saying {string}", (_w: World, name: string, why: string) => {
+  const button = screen.getByRole("button", { name });
+  expect(button).toHaveProperty("disabled", true);
+  expect(button.closest("[title]")?.getAttribute("title")).toBe(why);
 });
 
-Given("{word}'s removal ended {string}, saying {string}", (world: World, address: string, state: string, why: string) => {
-  world.access.removals = {
-    [address]: { run: "/runs/r1", state, ended: true, why, started_at: "2026-12-09T20:00:00Z" },
-  };
+Then("there is no button {string}", (_w: World, name: string) => {
+  expect(screen.queryByRole("button", { name })).toBeNull();
 });
 
-Given("{word}'s removal started {int} minutes ago and still runs", (world: World, address: string, minutes: number) => {
-  world.access.removals = {
-    [address]: {
-      run: "/runs/r1",
-      state: "running",
-      ended: false,
-      why: "",
-      started_at: new Date(NOW - minutes * 60_000).toISOString(),
-    },
-  };
+Then("the dialog lists {string} and {string}", (_w: World, a: string, b: string) => {
+  const items = within(screen.getByRole("dialog")).getAllByRole("listitem").map((li) => li.textContent);
+  expect(items).toEqual([a, b]);
 });
 
-async function openAndType(summary: string, typed: string) {
-  const opened = screen.getByText(summary);
-  await userEvent.click(opened);
-  const box = (opened.closest("details") as HTMLElement | null) ?? document.body;
-  await userEvent.type(within(box).getByLabelText(new RegExp(`^Type`)), typed);
-}
-
-When(
-  "I choose {string} as {string}, open {string}, type {string} and press {string}",
-  async (_w: World, choice: string, label: string, summary: string, typed: string, button: string) => {
-    await userEvent.selectOptions(screen.getByLabelText(label), choice);
-    await openAndType(summary, typed);
-    await userEvent.click(screen.getByRole("button", { name: button }));
-  },
-);
-
-When("I open {string}, type {string} and press {string}", async (_w: World, summary: string, typed: string, button: string) => {
-  await openAndType(summary, typed);
-  await userEvent.click(screen.getByRole("button", { name: button }));
+Then("a spinner shows the change in flight", async () => {
+  await screen.findByRole("progressbar", { name: "In flight" });
 });
 
-When("I open {string} and type {string}", async (_w: World, summary: string, typed: string) => {
-  await openAndType(summary, typed);
+Then("the spinner is gone", async () => {
+  await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
 });
 
-Then("{string} cannot be pressed", (_w: World, name: string) => {
-  expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+Then("the log was read {int} times", async (world: World, n: number) => {
+  await waitFor(() => expect(world.calls.filter((c) => c.startsWith("log ")).length).toBe(n));
 });
 
-Then("the engine was asked to remove {string}", (world: World, address: string) => {
-  expect(world.removed).toEqual([address]);
-});
-
-Given(
-  "{word}'s removal ended {string}, switched off {string}, deleted on {string}",
-  (world: World, address: string, _state: string, at: string, day: string) => {
-    world.access.removals = { [address]: { ...done(at), deleted_on: day } };
-  },
-);
-
-Given("{word}'s removal recorded the sets {string}", (world: World, address: string, sets: string) => {
-  const r = world.access.removals?.[address];
-  if (r) r.sets = sets.split(", ");
-});
-
-Given("{word} was put back, with pull request #{int}", (world: World, address: string, n: number) => {
-  world.access.removals = {
-    [address]: {
-      kind: "restore",
-      run: "/runs/r2",
-      state: "done",
-      ended: true,
-      why: "",
-      started_at: "2026-12-09T20:05:00Z",
-      put_back_at: "2026-12-09T20:06:00Z",
-      pull: { number: n, url: `https://github.com/o/r/pull/${n}` },
-    },
-  };
-});
-
-Given("{word} was put back, its pull request refused: {string}", (world: World, address: string, error: string) => {
-  world.access.removals = {
-    [address]: {
-      kind: "restore",
-      run: "/runs/r2",
-      state: "done",
-      ended: true,
-      why: "",
-      started_at: "2026-12-09T20:05:00Z",
-      put_back_at: "2026-12-09T20:06:00Z",
-      pull: { error },
-    },
-  };
-});
-
-Given("putting {word} back ended {string}, saying {string}", (world: World, address: string, state: string, why: string) => {
-  world.access.removals = {
-    [address]: { kind: "restore", run: "/runs/r2", state, ended: true, why, started_at: "2026-12-09T20:05:00Z" },
-  };
-});
-
-Given("putting {word} back still runs", (world: World, address: string) => {
-  world.access.removals = {
-    [address]: { kind: "restore", run: "/runs/r2", state: "running", ended: false, why: "", started_at: "2026-12-09T20:05:00Z" },
-  };
-});
-
-Given("{word}'s invitation was last sent again by a run that ended {string}", (world: World, address: string, state: string) => {
-  world.access.resends = {
-    [address]: { kind: "resend", run: "/runs/r3", state, ended: true, why: "", started_at: "2026-12-09T20:05:00Z" },
-  };
-});
-
-Given("{word}'s invitation is being sent again", (world: World, address: string) => {
-  world.access.resends = {
-    [address]: { kind: "resend", run: "/runs/r3", state: "running", ended: false, why: "", started_at: "2026-12-09T20:05:00Z" },
-  };
-});
-
-When("I choose {string} as {string} and press {string}", async (_w: World, choice: string, label: string, button: string) => {
-  await userEvent.selectOptions(screen.getByLabelText(label), choice);
-  await userEvent.click(screen.getByRole("button", { name: button }));
-});
-
-Then("the engine was asked to put back {string}", (world: World, address: string) => {
-  expect(world.restored).toEqual([address]);
-});
-
-Then("the engine was asked to send {string} the invitation again", (world: World, address: string) => {
-  expect(world.resent).toEqual([address]);
-});
-
-Then("the page has no {string}", (_w: World, text: string) => {
-  expect(screen.queryByText(text)).toBeNull();
+Then("the link {string} goes to {string}", async (_w: World, name: string, href: string) => {
+  expect((await screen.findByRole("link", { name })).getAttribute("href")).toBe(href);
 });
 
 After(async () => {
