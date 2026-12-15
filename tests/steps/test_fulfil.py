@@ -101,6 +101,16 @@ def audit_token(ctx) -> None:
     ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).audit("pubrel")]))
 
 
+@when("the approvals token for pubrel is asked for")
+def approvals_token(ctx) -> None:
+    ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).approvals("pubrel")]))
+
+
+@when("the members token is asked for")
+def members_token(ctx) -> None:
+    ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).members()]))
+
+
 POOL = "projects/1/locations/global/workloadIdentityPools/convergence"
 
 

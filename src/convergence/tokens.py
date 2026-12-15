@@ -1,8 +1,9 @@
 """The GitHub App's installation tokens: one that may only read, for the rounds; one with
 the write permissions the needs use, for a person's Fulfil alone; and one for an access
 proposal, which may push a branch and open a pull request in one repository and nothing else;
-one for a commit status on one repository (the nightly upgrade check's); and one for an audit
-report's commit on one repository.
+one for a commit status on one repository (the nightly upgrade check's); one for an audit
+report's commit on one repository; and, for a release's checks, one that reads a run's
+approvals on one repository and one that reads team memberships.
 
 GitHub mints an installation token limited to the permissions the request names, so
 the rounds' token cannot write even though the App may: a walk run by a round could
@@ -38,6 +39,11 @@ STATUS = {"statuses": "write"}
 # What an audit commit needs (audits.py): one file written to a labelled pull request's branch.
 # Minted for that commit and that repository alone, never given to a Job, and not kept.
 AUDIT = {"contents": "write"}
+# What a release's checks read (releases.py): a run's approvals, on that one repository; and the
+# release squad's membership, in the organization. Each minted for that release, never given to a
+# Job, and not kept.
+APPROVALS = {"actions": "read"}
+MEMBERS = {"members": "read"}
 REUSE_SECONDS = 45 * 60
 
 
@@ -89,3 +95,11 @@ class Tokens:
         """An audit commit's token: contents write on that repository (its name) alone, minted
         for that commit."""
         return self._mint(AUDIT, [repository])
+
+    def approvals(self, repository: str) -> str:
+        """A release's token for its run's approvals: actions read on that repository alone."""
+        return self._mint(APPROVALS, [repository])
+
+    def members(self) -> str:
+        """A release's token for the squad's membership: members read alone."""
+        return self._mint(MEMBERS)

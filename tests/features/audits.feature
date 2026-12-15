@@ -199,7 +199,16 @@ Feature: Audit commits for labelled pull requests
       | cannot be reached             |
       | answers 502                   |
       | answers 429                   |
-      | answers 403 to pubrules' tag  |
+      | answers 422 to pubrules' tag  |
+
+  Scenario: A token GitHub will not let read is told apart from a GitHub that does not answer
+    Given GitHub answers 403 to pubrules' tag
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 503
+    And the answer is the JSON:
+      """
+      {"refused": "github-refused"}
+      """
 
   Scenario: A ServiceAccount may not ask for an audit commit
     When the ServiceAccount integrations:app asks to commit "audit/pubrel-0.9.3.md"

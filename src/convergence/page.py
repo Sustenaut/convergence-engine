@@ -28,6 +28,8 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /requests                            a caller's request (a bearer token, no sign-in)
     GET /requests/ID                          its state, for the caller that asked
     POST /audit-commits                       an audit report committed to its labelled PR (audits.py)
+    POST /releases                            a release a squad member approved, verified (releases.py)
+    GET /releases/ID                          its state, for the run that asked
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -40,7 +42,7 @@ button is for (the service and the unit, or the request and its plan's hash), an
 request must come from this site's own page (Origin), so another site cannot make a
 signed-in browser press a button.
 
-/requests, POST /audit-commits, and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
+/requests, POST /audit-commits, /releases, and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
 the places the proxy lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no
 X-Forwarded-* header, only a bearer token (callers.py's, or the run's own).
 """
@@ -311,7 +313,7 @@ def _plan_table(ask: Ask) -> str:
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
-               changes: Any = None, upgrades: Any = None, audits: Any = None) -> FastAPI:
+               changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -933,6 +935,40 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         except Refused as e:
             return refusal(e)
         return JSONResponse(outcome, status_code=201 if outcome["state"] == "committed" else 200, headers=HEADERS)
+
+    @app.post("/releases")
+    async def release(request: Request) -> JSONResponse:
+        """A release a squad member approved, for pubrules' release workflow (releases.py): its
+        run's bearer token, and no sign-in."""
+        try:
+            if releases is None:
+                raise Refused(503, "no-releases")
+            requester = requester_of(request)
+            raw = await request.body()
+            if len(raw) > BODY_BYTES:
+                raise Refused(413, "too-large")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                raise Refused(400, "not-json") from None
+            taken = releases.ask(requester, body)
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(taken.answer(), status_code=201, headers={**HEADERS, "Location": f"/releases/{taken.id}"})
+
+    @app.get("/releases/{id_}")
+    def release_poll(id_: str, request: Request) -> JSONResponse:
+        """The release, for the run that asked (the same run id and repository) and no one else."""
+        try:
+            if releases is None:
+                raise Refused(503, "no-releases")
+            requester = requester_of(request)
+            found = releases.get(id_)
+            if found is None or not found.requester.same(requester):
+                raise Refused(403, "not-your-release")
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(found.answer(), headers=HEADERS)
 
     @app.get("/requests/{id_}")
     def poll(id_: str, request: Request) -> JSONResponse:

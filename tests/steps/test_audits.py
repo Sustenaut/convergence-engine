@@ -8,7 +8,6 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -17,8 +16,9 @@ from convergence.approvals import Ledger
 from convergence.audits import HEAD, AuditCommits
 from convergence.journals import Journals
 from convergence.page import create_app
-from convergence.workflows import API, GitHubReads, Workflows
+from convergence.workflows import GitHubReads, Workflows
 
+from .github_fake import FakeGitHub
 from .world import SA_TOKEN, SITE, World, answered
 
 scenarios("audits.feature")
@@ -35,44 +35,6 @@ CONTENTS = f"/repos/{REPO}/contents/audit/pubrel-0.9.3.md"
 def report(commit: str | None, extra: str = "") -> str:
     front = f"commit: {commit}\n" if commit else ""
     return f"---\npackage: pubrel\nversion: 0.9.3\n{front}---\n\n# Quality audit: pubrel 0.9.3\n{extra}"
-
-
-class FakeGitHub:
-    """GitHub's REST API as the engine's Caller reaches it: an answer per method and path,
-    and every call kept."""
-
-    def __init__(self) -> None:
-        self.routes: dict[tuple[str, str], tuple[int, object]] = {}
-        self.calls: list[dict] = []
-        self.unreachable = False
-        self.minted: list[str] = []
-
-    def answer(self, method: str, path: str, status: int, found: object = None) -> None:
-        self.routes[(method, path)] = (status, found)
-
-    def call(self, plugin, operation, request):
-        if self.unreachable:
-            raise OSError("connection refused")
-        parts = urlsplit(request.url)
-        path = parts.path + (f"?{parts.query}" if parts.query else "")
-        assert request.url.startswith(API)
-        self.calls.append({"plugin": plugin, "operation": operation, "method": request.method, "path": path,
-                           "authorization": request.headers.get("Authorization", ""),
-                           "body": json.loads(request.body) if request.body else None})
-        status, found = self.routes.get((request.method, path), (404, {"message": "Not Found"}))
-
-        class Answer:
-            body = b"" if found is None else json.dumps(found).encode()
-            ok = status < 400
-
-            def json(self):
-                return json.loads(self.body)
-        answer = Answer()
-        answer.status = status
-        return answer
-
-    def writes(self) -> list[dict]:
-        return [c for c in self.calls if c["method"] != "GET"]
 
 
 class AuditWorld:
@@ -333,12 +295,12 @@ def log_says(audit: AuditWorld) -> None:
     assert any("its outcome was not journaled" in line for line in audit.lines)
 
 
-@given(parsers.re(r"GitHub (?P<fails>cannot be reached|answers 502|answers 429|answers 403 to pubrules' tag)"))
-def github_fails(audit: AuditWorld, fails: str) -> None:
+@given(parsers.re(r"GitHub (?P<fails>cannot be reached|answers 502|answers 429|answers (?P<code>4\d\d) to pubrules' tag)"))
+def github_fails(audit: AuditWorld, fails: str, code: str | None) -> None:
     if fails == "cannot be reached":
         audit.github.unreachable = True
-    elif fails == "answers 403 to pubrules' tag":
-        audit.github.answer("GET", "/repos/Sustenaut/pubrules/git/ref/tags/v0.60.0", 403, {"message": "rate"})
+    elif code:
+        audit.github.answer("GET", "/repos/Sustenaut/pubrules/git/ref/tags/v0.60.0", int(code), {"message": "no"})
     else:
         audit.github.answer("GET", "/repos/Sustenaut/pubrules/git/ref/tags/v0.60.0", int(fails[-3:]), None)
 

@@ -6,7 +6,7 @@
 # (from the token's access claim, release-state's access block being the one list)
 # /access and nothing else (page.py's gate).
 # Open without sign-in: /healthz, the callers' /requests (POST /requests and
-# GET /requests/ID) and POST /audit-commits, which the engine lets in by their bearer token alone (callers.py)
+# GET /requests/ID), POST /audit-commits and /releases, which the engine lets in by their bearer token alone (callers.py)
 # and where it reads no X-Forwarded-* header.
 # What the engine needs of this proxy: on signed-in routes, X-Forwarded-Email and
 # X-Forwarded-Groups (the role convergence, from the access claim), which the
@@ -75,6 +75,9 @@ spec:
             - --skip-auth-route=GET=^/requests/[0-9A-Za-z-]+$
             # pubrules' audit workflow's run (audits.py): its OIDC bearer token alone.
             - --skip-auth-route=POST=^/audit-commits$
+            # pubrules' release workflow's run (releases.py): its OIDC bearer token alone.
+            - --skip-auth-route=POST=^/releases$
+            - --skip-auth-route=GET=^/releases/[0-9A-Za-z-]+$
             # A live run's remote executor (pubdeploy executor, in the run's Job): the run's own
             # bearer token, which the engine checks; it reads no X-Forwarded-* header there.
             - --skip-auth-route=GET=^/runs/[0-9A-Za-z-]+/executor$

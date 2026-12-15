@@ -61,10 +61,13 @@ class GitHubReads:
         return response.status, found
 
     def get(self, path: str, token: str | None = None) -> Any:
-        """A GET's JSON, None when GitHub answers 404."""
+        """A GET's JSON, None when GitHub answers 404; a 401 or 403 is "github-refused" (the
+        token may not read it), any other failure "github-unavailable"."""
         status, found = self.call("GET", path, token)
         if status == 404:
             return None
+        if status in (401, 403):  # the App's token may not read it: a permission to grant, found in the journal
+            raise Refused(503, "github-refused")
         if status >= 400:
             raise Refused(503, "github-unavailable")
         return found
