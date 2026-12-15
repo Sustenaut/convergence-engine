@@ -61,13 +61,26 @@ class GitHubReads:
         return response.status, found
 
     def get(self, path: str, token: str | None = None) -> Any:
-        """A GET's JSON, None when GitHub answers 404."""
+        """A GET's JSON, None when GitHub answers 404; a 401 or 403 is "github-refused" (the
+        token may not read it), any other failure "github-unavailable"."""
         status, found = self.call("GET", path, token)
         if status == 404:
             return None
+        if status in (401, 403):  # the App's token may not read it: a permission to grant, found in the journal
+            raise Refused(503, "github-refused")
         if status >= 400:
             raise Refused(503, "github-unavailable")
         return found
+
+
+def minted(mint: Callable[..., str], *args: str) -> str:
+    """An installation token from `mint`; one GitHub will not mint (the App lacks the
+    permission, or the mint did not answer) is "github-refused", so nothing is let in and
+    the caller may ask again once it is granted."""
+    try:
+        return mint(*args)
+    except Exception:  # noqa: BLE001 - integrations' Refused, or the network: no token, nothing done
+        raise Refused(503, "github-refused") from None
 
 
 class Workflows:

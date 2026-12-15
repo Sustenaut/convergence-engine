@@ -32,6 +32,18 @@ Feature: A person's Fulfil
     Then the result's "tokens" is "["ghs_1"]"
     And the result's "asked.0" is "{"permissions": {"contents": "write"}, "repositories": ["pubrel"]}"
 
+  Scenario: A release's approvals token may read Actions in one repository, and nothing else
+    Given GitHub's token mint
+    When the approvals token for pubrel is asked for
+    Then the result's "tokens" is "["ghs_1"]"
+    And the result's "asked.0" is "{"permissions": {"actions": "read"}, "repositories": ["pubrel"]}"
+
+  Scenario: A release's members token may read team memberships, and nothing else
+    Given GitHub's token mint
+    When the members token is asked for
+    Then the result's "tokens" is "["ghs_1"]"
+    And the result's "asked.0" is "{"permissions": {"members": "read"}}"
+
   Scenario: A refused mint raises
     Given GitHub's token mint, which refuses
     When the rounds token is asked for

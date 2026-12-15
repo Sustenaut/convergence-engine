@@ -46,7 +46,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .callers import Refused, Requester
-from .workflows import SHA, GitHubReads, Workflows
+from .workflows import SHA, GitHubReads, Workflows, minted
 
 HEAD = "convergence.audit-commits"
 SCHEMA = "convergence-audit-commit/1"
@@ -154,7 +154,7 @@ class AuditCommits:
         if f"{LABEL}{asked['package']}" not in labels:
             raise Refused(409, "not-labelled")
         branch = str(head.get("ref", ""))
-        token = self.token(repository.split("/", 1)[1])
+        token = minted(self.token, repository.split("/", 1)[1])
         where = f"/repos/{repository}/contents/{quote(asked['path'])}"
         current = self.github.get(f"{where}?ref={quote(branch, safe='')}", token)
         blob = None
