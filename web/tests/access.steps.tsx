@@ -62,6 +62,9 @@ function client(world: World): AccessClient {
     },
     changeState: async (id) => {
       note(`state ${id}`);
+      // A scenario that gave no states still renders lines that follow their change: answer
+      // as an engine that cannot say yet, so the line keeps what it has and asks again.
+      if (world.states.length === 0) throw new Error(`no state for ${id} in this scenario`);
       return world.states.length > 1 ? world.states.shift()! : world.states[0];
     },
     cancel: async (id) => {
