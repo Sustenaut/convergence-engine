@@ -38,11 +38,17 @@ class ReleaseWorld:
         reads = GitHubReads(self.github, lambda: "ghs_read")
         self.tokens: list[str] = []
 
+        self.unmintable: set[str] = set()
+
         def actions(repository: str) -> str:
+            if "approvals" in self.unmintable:
+                raise RuntimeError("HTTP 422")
             self.tokens.append(f"actions:{repository}")
             return f"ghs_actions_{repository}"
 
         def members() -> str:
+            if "members" in self.unmintable:
+                raise RuntimeError("HTTP 422")
             self.tokens.append("members")
             return "ghs_members"
         self.releases = Releases(Workflows(reads), reads, actions, members,
@@ -296,3 +302,13 @@ def many(rel: ReleaseWorld) -> None:
 @given("the engine verifies no releases")
 def no_engine_releases(rel: ReleaseWorld) -> None:
     rel.serve(None)
+
+
+@given(parsers.parse("the {which} token cannot be minted"))
+def unmintable(rel: ReleaseWorld, which: str) -> None:
+    rel.unmintable.add(which)
+
+
+@given(parsers.parse("the {which} token can be minted again"))
+def mintable(rel: ReleaseWorld, which: str) -> None:
+    rel.unmintable.discard(which)

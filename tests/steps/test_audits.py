@@ -43,7 +43,11 @@ class AuditWorld:
         self.lines: list[str] = []
         reads = GitHubReads(self.github, lambda: "ghs_read")
 
+        self.unmintable = False
+
         def token(repository: str) -> str:
+            if self.unmintable:
+                raise RuntimeError("HTTP 422")
             self.github.minted.append(repository)
             return f"ghs_audit_{repository}"
         self.audits = AuditCommits(Workflows(reads), reads, token, Ledger(base.storage, head=HEAD,
@@ -331,3 +335,8 @@ def commit_state(audit: AuditWorld, state: str) -> None:
     assert found["state"] == state
     if state == "committed":
         assert found["commit"] == "d" * 40
+
+
+@given("the audit token cannot be minted")
+def audit_unmintable(audit: AuditWorld) -> None:
+    audit.unmintable = True

@@ -210,6 +210,17 @@ Feature: Audit commits for labelled pull requests
       {"refused": "github-refused"}
       """
 
+  Scenario: A commit token GitHub will not mint writes nothing
+    Given the audit token cannot be minted
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 503
+    And the answer is the JSON:
+      """
+      {"refused": "github-refused"}
+      """
+    And the engine wrote nothing
+    And the audit journal holds "refused"
+
   Scenario: A ServiceAccount may not ask for an audit commit
     When the ServiceAccount integrations:app asks to commit "audit/pubrel-0.9.3.md"
     Then the answer is 403

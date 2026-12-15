@@ -52,7 +52,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .callers import MAIN, Refused, Requester
-from .workflows import GitHubReads, Workflows
+from .workflows import GitHubReads, Workflows, minted
 
 HEAD = "convergence.releases"
 SCHEMA = "convergence-release/1"
@@ -168,7 +168,7 @@ class Releases:
             raise Refused(409, "start-a-fresh-run")
         environment = f"release-{release.package}"
         listed = self.github.get(f"/repos/{run.repository}/actions/runs/{quote(run.run_id)}/approvals",
-                                 self.actions_token(run.repository.split("/", 1)[1]))
+                                 minted(self.actions_token, run.repository.split("/", 1)[1]))
         entries = [e for e in listed or [] if isinstance(e, dict)
                    and any(isinstance(env, dict) and env.get("name") == environment for env in e.get("environments") or [])]
         if any(e.get("state") == "rejected" for e in entries):
@@ -181,7 +181,7 @@ class Releases:
             raise Refused(409, "not-one-approval")
         owner = run.repository.split("/", 1)[0]
         membership = self.github.get(f"/orgs/{quote(owner)}/teams/{SQUAD}/memberships/{quote(login)}",
-                                     self.members_token())
+                                     minted(self.members_token))
         if not isinstance(membership, dict) or membership.get("state") != "active":
             release.approver = login  # journaled as who approved, refused all the same
             raise Refused(403, "not-in-squad")

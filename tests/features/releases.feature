@@ -126,6 +126,25 @@ Feature: Releases a squad member approved in GitHub
     Then the answer is 201
     And the release is "verified", approved by "Schryer", to be signed with "release-pubrel-schryer"
 
+  Scenario Outline: A token GitHub will not mint refuses for now, and the run may ask again
+    Given the <which> token cannot be minted
+    When the release run asks for a release of "pubrel"
+    Then the answer is 503
+    And the answer is the JSON:
+      """
+      {"refused": "github-refused"}
+      """
+    And the release journal holds "verifying", "unavailable"
+    Given the <which> token can be minted again
+    When the release run asks for a release of "pubrel"
+    Then the answer is 201
+    And the release is "verified", approved by "Schryer", to be signed with "release-pubrel-schryer"
+
+    Examples:
+      | which     |
+      | members   |
+      | approvals |
+
   Scenario: A release the journal refuses is not taken
     Given the release journal refuses
     When the release run asks for a release of "pubrel"

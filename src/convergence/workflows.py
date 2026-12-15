@@ -73,6 +73,16 @@ class GitHubReads:
         return found
 
 
+def minted(mint: Callable[..., str], *args: str) -> str:
+    """An installation token from `mint`; one GitHub will not mint (the App lacks the
+    permission, or the mint did not answer) is "github-refused", so nothing is let in and
+    the caller may ask again once it is granted."""
+    try:
+        return mint(*args)
+    except Exception:  # noqa: BLE001 - integrations' Refused, or the network: no token, nothing done
+        raise Refused(503, "github-refused") from None
+
+
 class Workflows:
     """Checks that a GitHub run is a job of pubrules' own workflow at a release tag."""
 
