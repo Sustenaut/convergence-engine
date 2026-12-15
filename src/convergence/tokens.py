@@ -1,7 +1,8 @@
 """The GitHub App's installation tokens: one that may only read, for the rounds; one with
 the write permissions the needs use, for a person's Fulfil alone; and one for an access
 proposal, which may push a branch and open a pull request in one repository and nothing else;
-and one for a commit status on one repository (the nightly upgrade check's).
+one for a commit status on one repository (the nightly upgrade check's); and one for an audit
+report's commit on one repository.
 
 GitHub mints an installation token limited to the permissions the request names, so
 the rounds' token cannot write even though the App may: a walk run by a round could
@@ -34,6 +35,9 @@ PROPOSE = {"contents": "write", "pull_requests": "write"}
 # What the nightly upgrade check's commit status needs (upgrades.py): minted for one status on one
 # repository, used by the engine's own call, never given to a Job, and not kept.
 STATUS = {"statuses": "write"}
+# What an audit commit needs (audits.py): one file written to a labelled pull request's branch.
+# Minted for that commit and that repository alone, never given to a Job, and not kept.
+AUDIT = {"contents": "write"}
 REUSE_SECONDS = 45 * 60
 
 
@@ -80,3 +84,8 @@ class Tokens:
         """An access proposal's token: contents and pull requests, on that repository (its name)
         alone, minted for that proposal."""
         return self._mint(PROPOSE, [repository])
+
+    def audit(self, repository: str) -> str:
+        """An audit commit's token: contents write on that repository (its name) alone, minted
+        for that commit."""
+        return self._mint(AUDIT, [repository])

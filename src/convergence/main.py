@@ -104,8 +104,13 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                         Ledger(plane, head=UPGRADES, name="upgrade-check.json"), site=s.site)
     upgrades.start()
     threading.Thread(target=upgrades.loop, args=(stop,), daemon=True, name="upgrade checks").start()
+    from .audits import HEAD as AUDITS, AuditCommits
+    from .workflows import GitHubReads, Workflows
+    # Audit commits: a labelled pull request's report, for pubrules' audit workflow's run.
+    reads = GitHubReads(caller, tokens.read)
+    audits = AuditCommits(Workflows(reads), reads, tokens.audit, Ledger(plane, head=AUDITS, name="audit-commit.json"))
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
-                      proposals=proposals, removals=removals, changes=changes, upgrades=upgrades)
+                      proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

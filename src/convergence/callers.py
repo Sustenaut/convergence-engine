@@ -5,9 +5,12 @@
 A GitHub Actions OIDC token (the workflow has `id-token: write`) is an RS256 JWT
 signed by one of the keys at token.actions.githubusercontent.com's JWKS. It counts
 when its signature checks out, its issuer is GitHub's, its audience is this site,
-it has not expired, its repository's owner is one of the configured owners, and it
-was minted on the default branch (`ref` refs/heads/main). The run is recorded:
-repository, repository_id, sha, workflow_ref, run_id and actor.
+it has not expired, and its repository's owner is one of the configured owners. The
+run is recorded: repository, repository_id, sha, ref, workflow_ref, run_id and actor,
+and, for the kinds that only a run of pubrules' own workflows may ask for
+(workflows.py), sub, event_name, environment, job_workflow_ref, job_workflow_sha and
+run_attempt. Which branch a run must be on is each kind's to say: a gate, fulfil or
+check only from main (approvals.py), an audit commit from a pull request.
 
 A Kubernetes ServiceAccount's projected token (audience this site) is checked by the
 cluster's TokenReview, as the engine's own ServiceAccount (k8s/admin/token-review.yaml
@@ -40,6 +43,9 @@ KEYS_SECONDS = 3600  # how long the JWKS is reused
 RETRY_SECONDS = 60  # an unknown key fetches the JWKS again, at most this often
 LEEWAY = 60  # clock skew allowed on exp and nbf
 SA_PREFIX = "system:serviceaccount:"
+# The claims a run of pubrules' own workflows is checked by (workflows.py), recorded as they are.
+WORKFLOW_CLAIMS = ("ref", "sub", "event_name", "environment", "job_workflow_ref", "job_workflow_sha",
+                   "run_attempt")
 # The k3s server's ServiceAccount token issuer (shared-infra's infra/k8s-jwks.json).
 CLUSTER_ISSUER = "https://kubernetes.default.svc.cluster.local"
 
@@ -63,6 +69,13 @@ class Requester:
     workflow_ref: str = ""
     run_id: str = ""
     actor: str = ""
+    ref: str = ""
+    sub: str = ""
+    event_name: str = ""
+    environment: str = ""
+    job_workflow_ref: str = ""
+    job_workflow_sha: str = ""
+    run_attempt: str = ""
     # A person's bearer token (TeamRealm): their realm subject id and the roles its
     # access claim carries, which say the groups whose gates they may read.
     subject: str = ""
@@ -72,6 +85,11 @@ class Requester:
     def run_url(self) -> str:
         return f"https://github.com/{self.repository}/actions/runs/{self.run_id}" \
             if self.kind == "github" and self.repository and self.run_id.isdigit() else ""
+
+    @property
+    def on_main(self) -> bool:
+        """Whether this is a GitHub run on the default branch (the kinds of approvals.py ask that)."""
+        return self.kind == "github" and self.ref == MAIN
 
     def same(self, other: Requester) -> bool:
         """The identity a poll must show: the same run, or the same ServiceAccount."""
@@ -91,7 +109,11 @@ class Requester:
                                   ("repository", self.repository),
                                   ("repository_id", self.repository_id), ("sha", self.sha),
                                   ("workflow_ref", self.workflow_ref), ("run_id", self.run_id),
-                                  ("actor", self.actor)) if v}
+                                  ("actor", self.actor), ("ref", self.ref), ("sub", self.sub),
+                                  ("event_name", self.event_name), ("environment", self.environment),
+                                  ("job_workflow_ref", self.job_workflow_ref),
+                                  ("job_workflow_sha", self.job_workflow_sha),
+                                  ("run_attempt", self.run_attempt)) if v}
 
     @classmethod
     def from_record(cls, data: dict[str, str]) -> Requester:
@@ -175,15 +197,14 @@ class GitHubOIDC:
             raise Refused(401, "not-yet-valid")
         if claims.get("repository_owner") not in self.owners:
             raise Refused(403, "wrong-owner")
-        if claims.get("ref") != MAIN:
-            raise Refused(403, "not-main")
         repository = str(claims.get("repository", ""))
         if repository.split("/")[0] != claims["repository_owner"]:
             raise Refused(403, "wrong-owner")
         return Requester("github", repository, repository=repository,
                          repository_id=str(claims.get("repository_id", "")), sha=str(claims.get("sha", "")),
                          workflow_ref=str(claims.get("workflow_ref", "")), run_id=str(claims.get("run_id", "")),
-                         actor=str(claims.get("actor", "")))
+                         actor=str(claims.get("actor", "")),
+                         **{name: str(claims.get(name, "")) for name in WORKFLOW_CLAIMS})
 
 
 # The team realm, whose people sign in to the engine's page: a person's bearer token from it
