@@ -1,0 +1,110 @@
+"""Runs of pubrules' own workflows: the one check the kinds that act for a release share.
+
+A label-release request (`release`) and an audit commit (`audit-commit`) may come only
+from a job of a workflow pubrules wrote, at one of its release tags: a job a repository
+wrote in its own ci.yml could claim the same environment or event, so the repository's
+OIDC claims alone prove nothing (label-release-design.md, review change 1). A GitHub
+run's token (callers.GitHubOIDC) counts here when:
+
+- `job_workflow_ref` is `Sustenaut/pubrules/<path>@refs/tags/v<version>`, the reusable
+  workflow the kind names;
+- that tag names the commit `job_workflow_sha` holds, so the run used the tag as it is now;
+- that commit is on pubrules' main (GitHub's compare answers `behind` or `identical`), so
+  a tag pushed on another branch is not a release of pubrules;
+- `event_name` is the kind's event.
+
+Each refusal is a `Refused` with its reason's name. pubrules is read with the rounds' read
+token; a GitHub that does not answer lets nothing in.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import quote
+
+from .callers import Refused, Requester
+
+PUBRULES = "Sustenaut/pubrules"
+PLUGIN = "github.edit-pr"
+API = "https://api.github.com"
+TAG = re.compile(r"v\d+\.\d+\.\d+")
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+class GitHubReads:
+    """GitHub's REST API read with a token, through the integrations library's Caller."""
+
+    def __init__(self, caller: Any, token: Callable[[], str]):
+        self.caller, self.token = caller, token
+
+    def call(self, method: str, path: str, token: str | None = None, body: Any = None,
+             operation: str = "read") -> tuple[int, Any]:
+        """One call: GitHub's status and its JSON (None when empty). Any failure to reach
+        GitHub is a 503 "github-unavailable"."""
+        from integrations.calls import Request
+        headers = {"Authorization": f"Bearer {token or self.token()}", "Accept": "application/vnd.github+json",
+                   "X-GitHub-Api-Version": "2022-11-28"}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        try:
+            response = self.caller.call(PLUGIN, operation, Request(method, f"{API}{path}", headers, data))
+            found = response.json() if response.body.strip() else None
+        except Exception:  # noqa: BLE001 - GitHub, or the token's mint, did not answer: nothing is let in
+            raise Refused(503, "github-unavailable") from None
+        if response.status >= 500 or response.status == 429:
+            raise Refused(503, "github-unavailable")
+        return response.status, found
+
+    def get(self, path: str, token: str | None = None) -> Any:
+        """A GET's JSON, None when GitHub answers 404."""
+        status, found = self.call("GET", path, token)
+        if status == 404:
+            return None
+        if status >= 400:
+            raise Refused(503, "github-unavailable")
+        return found
+
+
+class Workflows:
+    """Checks that a GitHub run is a job of pubrules' own workflow at a release tag."""
+
+    def __init__(self, github: GitHubReads, pubrules: str = PUBRULES):
+        self.github, self.pubrules = github, pubrules
+
+    def check(self, requester: Requester, path: str, event: str) -> None:
+        """Refuses unless the run is `path` of pubrules, at a release tag on its main, run for
+        `event`."""
+        if requester.kind != "github":
+            raise Refused(403, "not-a-run")
+        if requester.event_name != event:
+            raise Refused(403, "wrong-event")
+        workflow, _, ref = requester.job_workflow_ref.partition("@")
+        tag = ref.removeprefix("refs/tags/")
+        if workflow != f"{self.pubrules}/{path}" or not ref.startswith("refs/tags/") or not TAG.fullmatch(tag):
+            raise Refused(403, "not-pubrules-workflow")
+        sha = requester.job_workflow_sha
+        if not SHA.fullmatch(sha):
+            raise Refused(403, "not-pubrules-workflow")
+        if self._tagged(tag) != sha:
+            raise Refused(403, "tag-moved")
+        compared = self.github.get(f"/repos/{self.pubrules}/compare/main...{sha}")
+        if not isinstance(compared, dict) or compared.get("status") not in ("behind", "identical"):
+            raise Refused(403, "not-on-pubrules-main")
+
+    def _tagged(self, tag: str) -> str:
+        """The commit pubrules' tag names now, through an annotated tag's object if it is one."""
+        found = self.github.get(f"/repos/{self.pubrules}/git/ref/tags/{quote(tag)}")
+        target = found.get("object") if isinstance(found, dict) else None
+        if not isinstance(target, dict):
+            return ""
+        if target.get("type") == "tag":
+            annotated = self.github.get(f"/repos/{self.pubrules}/git/tags/{quote(str(target.get('sha', '')))}")
+            target = annotated.get("object") if isinstance(annotated, dict) else None
+            if not isinstance(target, dict):
+                return ""
+        return str(target.get("sha", "")) if target.get("type") == "commit" else ""

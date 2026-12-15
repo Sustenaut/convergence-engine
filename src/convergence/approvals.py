@@ -345,6 +345,8 @@ class Approvals:
         """A caller's request, taken once its first event is journaled; a Refused says why not."""
         if requester.kind == "person":
             raise Refused(403, "people-read-gates")  # a person asks on the page; a bearer token only reads
+        if requester.kind == "github" and not requester.on_main:
+            raise Refused(403, "not-main")  # a gate, fulfil or check is asked from main alone
         if not isinstance(body, dict) or body.get("kind") not in KINDS:
             raise Refused(400, "bad-kind")
         now = self.clock()

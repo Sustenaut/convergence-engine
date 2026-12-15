@@ -27,6 +27,7 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /runs/ID/again                       an upgrade check's head checked again, next night (upgrades.py)
     POST /requests                            a caller's request (a bearer token, no sign-in)
     GET /requests/ID                          its state, for the caller that asked
+    POST /audit-commits                       an audit report committed to its labelled PR (audits.py)
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -39,7 +40,7 @@ button is for (the service and the unit, or the request and its plan's hash), an
 request must come from this site's own page (Origin), so another site cannot make a
 signed-in browser press a button.
 
-/requests, and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
+/requests, POST /audit-commits, and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
 the places the proxy lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no
 X-Forwarded-* header, only a bearer token (callers.py's, or the run's own).
 """
@@ -310,7 +311,7 @@ def _plan_table(ask: Ask) -> str:
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
-               changes: Any = None, upgrades: Any = None) -> FastAPI:
+               changes: Any = None, upgrades: Any = None, audits: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -911,6 +912,27 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return refusal(e)
         return JSONResponse(approvals.answer(taken, site), status_code=201,
                             headers={**HEADERS, "Location": f"/requests/{taken.id}"})
+
+    @app.post("/audit-commits")
+    async def audit_commit(request: Request) -> JSONResponse:
+        """A labelled pull request's audit report, committed for pubrules' audit workflow
+        (audits.py): its run's bearer token, and no sign-in."""
+        from .audits import BODY_BYTES as AUDIT_BYTES
+        try:
+            if audits is None:
+                raise Refused(503, "no-audit-commits")
+            requester = requester_of(request)
+            raw = await request.body()
+            if len(raw) > AUDIT_BYTES:
+                raise Refused(413, "too-large")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                raise Refused(400, "not-json") from None
+            outcome = audits.commit(requester, body)
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(outcome, status_code=201 if outcome["state"] == "committed" else 200, headers=HEADERS)
 
     @app.get("/requests/{id_}")
     def poll(id_: str, request: Request) -> JSONResponse:
