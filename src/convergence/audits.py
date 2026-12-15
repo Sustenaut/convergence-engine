@@ -51,7 +51,7 @@ from .workflows import SHA, GitHubReads, Workflows
 HEAD = "convergence.audit-commits"
 SCHEMA = "convergence-audit-commit/1"
 WORKFLOW = ".github/workflows/audit.yml"
-EVENT = "pull_request"
+EVENTS = ("pull_request",)
 MAX_BYTES = 256 * 1024
 BODY_BYTES = MAX_BYTES * 2  # the JSON body: the report, escaped, and the rest
 PATH = re.compile(r"audit/(?P<package>[a-z0-9][a-z0-9-]*)-(?P<version>\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\.md")
@@ -82,7 +82,7 @@ class AuditCommits:
     def commit(self, requester: Requester, body: Any) -> dict[str, Any]:
         """The outcome, as the run's answer: {"state": "committed", "commit": SHA} or
         {"state": "unchanged"}; a Refused says why not, and is journaled once the run counts."""
-        self.workflows.check(requester, WORKFLOW, EVENT)
+        self.workflows.check(requester, WORKFLOW, EVENTS)
         record: dict[str, Any] = {"run": requester.record()}
         try:
             asked = self._asked(requester, body, record)

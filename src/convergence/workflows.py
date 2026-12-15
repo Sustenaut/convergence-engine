@@ -11,7 +11,7 @@ run's token (callers.GitHubOIDC) counts here when:
 - that tag names the commit `job_workflow_sha` holds, so the run used the tag as it is now;
 - that commit is on pubrules' main (GitHub's compare answers `behind` or `identical`), so
   a tag pushed on another branch is not a release of pubrules;
-- `event_name` is the kind's event.
+- `event_name` is one of the kind's events.
 
 Each refusal is a `Refused` with its reason's name. pubrules is read with the rounds' read
 token; a GitHub that does not answer lets nothing in.
@@ -76,12 +76,12 @@ class Workflows:
     def __init__(self, github: GitHubReads, pubrules: str = PUBRULES):
         self.github, self.pubrules = github, pubrules
 
-    def check(self, requester: Requester, path: str, event: str) -> None:
+    def check(self, requester: Requester, path: str, events: tuple[str, ...]) -> None:
         """Refuses unless the run is `path` of pubrules, at a release tag on its main, run for
-        `event`."""
+        one of `events`."""
         if requester.kind != "github":
             raise Refused(403, "not-a-run")
-        if requester.event_name != event:
+        if requester.event_name not in events:
             raise Refused(403, "wrong-event")
         workflow, _, ref = requester.job_workflow_ref.partition("@")
         tag = ref.removeprefix("refs/tags/")
