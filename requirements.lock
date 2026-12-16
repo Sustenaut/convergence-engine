@@ -240,8 +240,8 @@ opentelemetry-api==1.45.2 \
 pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.18.1/pubdeploy-0.18.1-py3-none-any.whl \
     --hash=sha256:29210a34ea571610b0137f56d42f9a856915154cd61ce17609b8182ae4282cf5
     # via -r requirements.in
-pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.4/pubint-0.27.4-py3-none-any.whl \
-    --hash=sha256:a263080426e27d20cdab5dab37c53215843b616e842d4dff94b694e82a10df4d
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.5/pubint-0.27.5-py3-none-any.whl \
+    --hash=sha256:35aa4b078c52cdf5fe118eadd103d79891f5712823f299c60a906bc46036ba8f
     # via
     #   -r requirements.in
     #   pubdeploy
