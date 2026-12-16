@@ -44,6 +44,12 @@ Feature: A person's Fulfil
     Then the result's "tokens" is "["ghs_1"]"
     And the result's "asked.0" is "{"permissions": {"members": "read"}}"
 
+  Scenario: A release cut Job's corpus token may read publet-corpus, and nothing else
+    Given GitHub's token mint
+    When the corpus token is asked for
+    Then the result's "tokens" is "["ghs_1"]"
+    And the result's "asked.0" is "{"permissions": {"contents": "read"}, "repositories": ["publet-corpus"]}"
+
   Scenario: A refused mint raises
     Given GitHub's token mint, which refuses
     When the rounds token is asked for

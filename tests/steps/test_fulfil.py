@@ -106,6 +106,11 @@ def approvals_token(ctx) -> None:
     ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).approvals("pubrel")]))
 
 
+@when("the corpus token is asked for")
+def corpus_token(ctx) -> None:
+    ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).corpus()]))
+
+
 @when("the members token is asked for")
 def members_token(ctx) -> None:
     ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).members()]))

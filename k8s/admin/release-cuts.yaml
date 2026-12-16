@@ -1,0 +1,65 @@
+# Where releases are cut (cuts.py): namespace `releases`, with nothing else in it. A cut
+# Job runs there as the ServiceAccount release-cut, which is bound to nothing and mounts no
+# token, so it can do nothing in the cluster. It holds no key: it asks the engine to sign
+# (signing.py), with a token that dies with its release. The engine (convergence/app) may
+# make Jobs and their Secrets there, and nothing else; it reads them back with
+# convergence-read (cluster-role.yaml).
+# Applied by the deploy walk over the admin channel (pubrules.json's k8s.manifests need):
+# the deploy identity may not make namespaces, roles or network policies.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: releases
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: release-cut
+  namespace: releases
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: convergence-cuts
+  namespace: releases
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: convergence-cuts
+  namespace: releases
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: convergence-cuts}
+subjects: [{kind: ServiceAccount, name: app, namespace: convergence}]
+---
+# Nothing may reach a cut Job; it may reach DNS and HTTPS only. A NetworkPolicy names no
+# host, so "GitHub, the engine and the registries only" (engine-release-cut.md) is HTTPS
+# anywhere here: what holds a token misused is R3 (/cut takes only the approved release).
+# The cluster's own addresses are left out, so the Job cannot reach the API server or
+# another namespace's pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: release-cuts
+  namespace: releases
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - {port: 443, protocol: TCP}

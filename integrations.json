@@ -30,6 +30,7 @@
     {
       "plugin": "github.edit-pr",
       "paths": [
+        "src/convergence/cuts.py",
         "src/convergence/proposals.py",
         "src/convergence/workflows.py",
         "tests/steps/upgrade_steps.py"
@@ -47,6 +48,7 @@
         "k8s/kustomization.yaml",
         "src/convergence/upgrades.py",
         "tests/golden/job.json",
+        "tests/steps/test_cuts.py",
         "tests/steps/test_runs.py",
         "tests/steps/upgrade_steps.py"
       ],

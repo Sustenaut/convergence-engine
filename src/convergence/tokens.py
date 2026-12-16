@@ -44,6 +44,8 @@ AUDIT = {"contents": "write"}
 # Job, and not kept.
 APPROVALS = {"actions": "read"}
 MEMBERS = {"members": "read"}
+CORPUS = {"contents": "read"}
+CORPUS_REPOSITORY = "publet-corpus"  # the parent corpus a release Job builds against
 REUSE_SECONDS = 45 * 60
 
 
@@ -99,6 +101,10 @@ class Tokens:
     def approvals(self, repository: str) -> str:
         """A release's token for its run's approvals: actions read on that repository alone."""
         return self._mint(APPROVALS, [repository])
+
+    def corpus(self) -> str:
+        """A release cut Job's token for the parent corpus: contents read on publet-corpus alone."""
+        return self._mint(CORPUS, [CORPUS_REPOSITORY])
 
     def members(self) -> str:
         """A release's token for the squad's membership: members read alone."""
