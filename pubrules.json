@@ -107,6 +107,10 @@
       },
       {
         "type": "k8s.manifests",
+        "path": "k8s/admin/release-cuts.yaml"
+      },
+      {
+        "type": "k8s.manifests",
         "path": "k8s/admin/token-review.yaml"
       },
       {

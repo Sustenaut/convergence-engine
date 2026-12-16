@@ -89,6 +89,8 @@ spec:
             # Release signatures with the approver's KMS key (signing.py; release-credential.yaml).
             - name: CONVERGENCE_RELEASE_CREDENTIAL_FILE
               value: /etc/google-release/credential.json
+            # Release cuts (cuts.py) start only once CONVERGENCE_RELEASE_IMAGE names the release
+            # image (pubrules builds it): until then a verified release stays `verified`.
             # Requests (approvals.py): the ServiceAccounts that may ask for a gate, checked
             # with the cluster's TokenReview (admin/token-review.yaml). GitHub runs of
             # CONVERGENCE_REQUEST_OWNERS' repositories (Sustenaut) need no setting.

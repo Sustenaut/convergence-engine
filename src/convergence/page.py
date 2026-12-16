@@ -32,6 +32,7 @@ They show what the walks found and change nothing, but for the buttons named her
     GET /releases/ID                          its state, for the run that asked
     GET /releases/ID/key                      the approver's KMS key, for the release's cut Job (signing.py)
     POST /releases/ID/sign                    one object signed with it, for that Job
+    POST /releases/ID/cut                     the pull request that Job opened, checked and then merged (cuts.py)
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -44,7 +45,7 @@ button is for (the service and the unit, or the request and its plan's hash), an
 request must come from this site's own page (Origin), so another site cannot make a
 signed-in browser press a button.
 
-/requests, POST /audit-commits, /releases (a cut Job's /key and /sign too), and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
+/requests, POST /audit-commits, /releases (a cut Job's /key, /sign and /cut too), and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
 the places the proxy lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no
 X-Forwarded-* header, only a bearer token (callers.py's, or the run's own).
 """
@@ -316,7 +317,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
-               signing: Any = None) -> FastAPI:
+               signing: Any = None, cuts: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -994,6 +995,25 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             except ValueError:
                 raise Refused(400, "not-json") from None
             answer = signing.sign(found, body)
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(answer, headers=HEADERS)
+
+    @app.post("/releases/{id_}/cut")
+    async def release_cut(id_: str, request: Request) -> JSONResponse:
+        """The pull request the release's cut Job opened: checked, then merged (cuts.py)."""
+        try:
+            found = cut_of(id_, request)
+            if cuts is None:
+                raise Refused(503, "no-release-cuts")
+            raw = await request.body()
+            if len(raw) > 4096:
+                raise Refused(413, "too-large")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                raise Refused(400, "not-json") from None
+            answer = cuts.cut(found, body)
         except Refused as e:
             return refusal(e)
         return JSONResponse(answer, headers=HEADERS)

@@ -28,9 +28,9 @@ closed:
 A verified release names its approver, the commit approved (the run's `sha`), the plan's
 SHA-256 (from the body: what `pubrel ready` printed, which `pubrel prepare
 --approved-plan` checks again on main, so it can only narrow what is cut), and the KMS
-key the release will be signed with, `release-<package>-<login>`. This engine cuts
-nothing yet: a verified release ends `verified`, and says so; the cut Job and its
-signatures come next (engine-release-kind.md, PR C). A refused one ends `refused`, with
+key the release will be signed with, `release-<package>-<login>`. An engine that
+cuts releases (cuts.py) then cuts it: `cutting`, `merging`, and `released`, `failed` or
+`refused`. One that does not ends it `verified`, and says so. A refused one ends `refused`, with
 its reason. A second request of the same run answers the first, except after GitHub did
 not answer (`unavailable`, a 503): the run may ask again.
 
@@ -64,6 +64,7 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 KEY_RING = "release-keys"
 KEEP = 200  # the releases kept in memory, newest last
+TOKEN_SECONDS = 4 * 3600  # how long a cut Job's release token is good for (review of engine-release-cut.md)
 VERIFIED = "this engine verifies releases and cuts none yet: release it from a laptop with `pubrel prepare`"
 
 
@@ -88,6 +89,11 @@ class Release:
     token_sha256: str = ""  # the cut Job's token, as its SHA-256 (signing.py)
     signatures: list[dict[str, str]] = field(default_factory=list)
     cut_sha: str = ""
+    token_until: float = 0.0  # the release token's end (cuts.py: TOKEN_SECONDS after it was made)
+    cuts: int = 0  # the Jobs that cut it: a second only if main moved (cuts.py)
+    job: str = ""
+    pr: int = 0
+    head_sha: str = ""
 
     @property
     def approval_url(self) -> str:
@@ -104,6 +110,7 @@ class Release:
                 "run_id": self.requester.run_id, "run_attempt": self.requester.run_attempt, "state": self.state,
                 "approver": self.approver, "key_ring": KEY_RING, "key": self.key, "reason": self.reason,
                 "approval": self.approval_url, "signatures": self.signatures, "cut_sha": self.cut_sha,
+                "cuts": self.cuts, "job": self.job, "pr": self.pr, "head_sha": self.head_sha,
                 "changes": self.changes}
 
     def answer(self) -> dict[str, Any]:
@@ -112,6 +119,7 @@ class Release:
                 "package": self.package, "plan_sha256": self.plan_sha256, "approved_sha": self.requester.sha,
                 "approver": self.approver, "key": self.key,
                 **({"reason": self.reason} if self.reason else {}),
+                **({"pr": self.pr} if self.pr else {}),
                 **({"note": VERIFIED} if self.state == "verified" else {})}
 
 
@@ -126,6 +134,7 @@ class Releases:
         self.clock, self.log = clock, log
         self.releases: dict[str, Release] = {}
         self._lock = threading.Lock()
+        self.on_verified: Callable[[Release], None] | None = None  # cuts.Cuts.start, where this engine cuts
 
     def ask(self, requester: Requester, body: Any) -> Release:
         """A release verified, or refused; a Refused before the run counts stores nothing."""
@@ -165,26 +174,31 @@ class Releases:
             self._settle(release, "refused")
             return release
         self._settle(release, "verified")
+        if self.on_verified is not None and release.state == "verified":
+            self.on_verified(release)
         return release
 
     def get(self, id_: str) -> Release | None:
         return self.releases.get(id_)
 
-    def begin_cut(self, release: Release) -> str:
-        """A verified release, now being cut: the token its Job signs and reports with, which
-        the engine keeps only as a SHA-256. A Refused if it is not verified or not journaled."""
+    def begin_cut(self, release: Release, again: bool = False) -> str:
+        """A verified release (or, `again`, one being merged whose main moved), now being cut:
+        the token its Job signs and reports with, which the engine keeps only as a SHA-256, good
+        for TOKEN_SECONDS. A Refused if it is in another state or not journaled."""
         from .signing import token_hash
         with self._lock:
-            if release.state != "verified":
+            was = release.state
+            if was != ("merging" if again else "verified"):
                 raise Refused(409, "not-verified")
             token = secrets.token_urlsafe(32)
             try:
                 self._move(release, "cutting")
             except Refused:
-                release.state = "verified"
+                release.state = was
                 release.changes.pop()
                 raise
-            release.token_sha256 = token_hash(token)
+            release.token_sha256, release.token_until = token_hash(token), self.clock() + TOKEN_SECONDS
+            release.signatures, release.cut_sha, release.pr, release.head_sha = [], "", 0, ""
         return token
 
     def by_token(self, id_: str, token: str) -> Release:
@@ -195,7 +209,27 @@ class Releases:
         found = self.releases.get(id_)
         if found is None or not found.token_sha256 or not hmac.compare_digest(found.token_sha256, token_hash(token)):
             raise Refused(403, "not-this-releases-job")
+        if self.clock() >= found.token_until:
+            raise Refused(403, "token-expired")
         return found
+
+    def move(self, release: Release, state: str) -> None:
+        """The release moved on, journaled before it counts; a journal that refuses is a 503."""
+        with self._lock:
+            was = release.state
+            try:
+                self._move(release, state)
+            except Refused:
+                release.state = was
+                release.changes.pop()
+                raise
+
+    def end(self, release: Release, state: str, reason: str) -> None:
+        """The release ended (released, failed or refused): its token is good for nothing more.
+        The outcome stands even if the journal does not take it (the log keeps it)."""
+        with self._lock:
+            release.reason, release.token_sha256 = reason, ""
+            self._settle(release, state)
 
     def note(self, release: Release, change: dict[str, Any]) -> None:
         """A change journaled on the release before it counts; a journal that refuses is a 503."""

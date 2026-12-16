@@ -123,9 +123,18 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # A cut Job's signatures, with the approver's KMS key: only this process holds the credential.
         with open(os.environ["CONVERGENCE_RELEASE_CREDENTIAL_FILE"], encoding="utf-8") as f:
             signing = Signing(ReleaseSigner(caller, json.load(f)), releases.note)
+    cuts = None
+    if signing is not None and os.environ.get("CONVERGENCE_RELEASE_IMAGE"):
+        from .cuts import Cuts
+        # Verified releases cut by a Job in namespace `releases`, their pull requests merged by the App.
+        cuts = Cuts(releases, Kubectl(base), reads, tokens.propose, tokens.corpus, tokens.read,
+                    app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"),
+                    image=os.environ["CONVERGENCE_RELEASE_IMAGE"], engine_url=s.site)
+        releases.on_verified = cuts.start
+        threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
-                      releases=releases, signing=signing)
+                      releases=releases, signing=signing, cuts=cuts)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None
