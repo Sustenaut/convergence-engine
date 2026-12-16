@@ -177,6 +177,23 @@ def asks_bytes(sw: SignWorld) -> None:
     sw.post(sw.request(b"\xff not cbor"))
 
 
+@when("the engine reads the request pub 0.6.0 prepared in tests/vectors/pub-sign-request.json")
+def reads_vector(sw: SignWorld) -> None:
+    from pathlib import Path
+    sw.vector = json.loads((Path(__file__).parent.parent / "vectors" / "pub-sign-request.json").read_text())
+
+
+@then("the target's sha2-384 identifier is the request's message_id")
+def vector_cid(sw: SignWorld) -> None:
+    assert cid_of(base64.b64decode(sw.vector["target"])) == sw.vector["message_id"]
+
+
+@then(parsers.parse('the mu of the target\'s "{purpose}" signing message is the request\'s mu'))
+def vector_mu(sw: SignWorld, purpose: str) -> None:
+    target = base64.b64decode(sw.vector["target"])
+    assert mu_of(bytes.fromhex(sw.vector["public_key"]), signed_message(purpose, target)).hex() == sw.vector["mu"]
+
+
 @given("the release journal refuses its next event but one")
 def refuses_second(sw: SignWorld) -> None:
     taken = sw.signing.journal
@@ -227,9 +244,15 @@ def _changed(sw: SignWorld, changed: str) -> dict:
         body["target"] = "A" * ((1 << 20) * 4 // 3 + 8)
     elif changed == "a security claim recording another approver":
         body = sw.request(security_claim(sw.approval(approved_by="someone")))
-    else:
-        assert changed == "a security claim recording another plan", changed
+    elif changed == "a security claim recording another plan":
         body = sw.request(security_claim(sw.approval(approved_plan="0" * 64)))
+    elif changed == "a security claim recording no approval":
+        body = sw.request(security_claim({}))
+    else:
+        assert changed == "a security claim recording no approver", changed
+        rows = sw.approval()
+        del rows["approved_by"]
+        body = sw.request(security_claim(rows))
     return body
 
 

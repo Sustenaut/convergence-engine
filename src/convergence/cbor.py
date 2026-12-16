@@ -1,9 +1,11 @@
 """Just enough CBOR (RFC 8949) to read a publet object the engine is asked to sign.
 
 publet objects are deterministic CBOR: maps, arrays, text and byte strings, unsigned and
-negative integers, and the simple values false, true and null. Nothing else is read, and
-anything else (a tag, a float, an indefinite length, bytes left over) is `NotCbor`: the
-engine then reads nothing out of that object, and signs it only as bytes.
+negative integers, and the simple values false, true and null, with text map keys, each
+once. Nothing else is read, and anything else (a tag, a float, an indefinite length, a
+map key that is not text or comes twice, bytes left over) is `NotCbor`, as publet-core's
+canonical form rejects it too (publet's vectors/canonical): the engine signs no object it
+cannot read. Shortest integers, sorted keys and NFC text are publet's to enforce.
 """
 
 from __future__ import annotations
@@ -69,8 +71,10 @@ def _item(data: bytes, at: int, depth: int) -> tuple[Any, int]:
         found: dict[Any, Any] = {}
         for _ in range(arg):
             key, at = _item(data, at, depth + 1)
-            if isinstance(key, bool) or not isinstance(key, (str, int)):
-                raise NotCbor("a map key that is not text or an integer")
+            if not isinstance(key, str):
+                raise NotCbor("a map key that is not text")
+            if key in found:
+                raise NotCbor("a map key twice")
             found[key], at = _item(data, at, depth + 1)
         return found, at
     raise NotCbor(f"major type {major}")

@@ -19,9 +19,13 @@ as a SHA-256. The engine signs only what it can name (review of engine-release-c
   the signed message, recomputed here: SHAKE256(SHAKE256(pk, 64) || 0 || 0 ||
   "pub/v1/sig\\0authored\\0" || target, 64). So a signature over mu is a signature over
   that object and nothing else;
-- an object that records an approval (pubrel's security claim, with rows of kind
-  `approval`) records this one: approved_by is the approver, approved_plan the plan,
-  approved_sha the commit approved and approval the run's page; its cut_sha is kept;
+- pubrel's security claim (a table with columns kind, name, command, tool, result) records
+  this approval in its rows of kind `approval`: approved_by is the approver, approved_plan
+  the plan, approved_sha the commit approved and approval the run's page; one without them
+  is refused (`approval-missing`), so a prepare run without `--approved-by` signs no
+  release; its cut_sha is kept;
+- the object is a publet object's CBOR, which the engine reads (cbor.py): one it cannot
+  read could hide a security claim from the check above;
 - at most 64 signatures per release, of objects of at most 1 MiB.
 
 Each signature is journaled on the release before KMS is asked, with the object's CID and
@@ -49,6 +53,7 @@ PUBLIC_KEY_BYTES = 2592
 MU_BYTES = 64
 FIELDS = {"version", "message_id", "purpose", "key_ref", "algorithm", "public_key", "mu", "target"}
 APPROVAL_ROWS = ("approved_by", "approval", "approved_plan", "approved_sha")
+SECURITY_COLUMNS = ("kind", "name", "command", "tool", "result")
 HEX = re.compile(r"[0-9a-f]+")
 
 
@@ -85,26 +90,36 @@ def token_hash(token: str) -> str:
 
 
 def approval_rows(target: bytes) -> dict[str, str] | None:
-    """The rows of kind `approval` an object records, by name, or None if it records none
-    (or is not CBOR this engine reads)."""
+    """The rows of kind `approval` an object's pubrel security table records, by name; None
+    if it holds no such table. A Refused if it is not a publet object's CBOR. pubrel's security table is
+    known by its columns, `kind, name, command, tool, result`, whether or not it records an
+    approval: one that records none answers {} (review of #78, required 2)."""
     try:
         value = cbor.loads(target)
     except cbor.NotCbor:
-        return None
-    rows: dict[str, str] = {}
+        raise Refused(400, "not-a-publet-object") from None
+    rows: dict[str, str] | None = None
+
+    def named(column: Any) -> Any:
+        return column.get("name") if isinstance(column, dict) else column
 
     def walk(node: Any) -> None:
+        nonlocal rows
         if isinstance(node, dict):
+            columns = node.get("columns")
+            if isinstance(columns, list) and [named(c) for c in columns] == list(SECURITY_COLUMNS):
+                rows = {} if rows is None else rows
+                for row in node.get("rows") or []:
+                    if isinstance(row, list) and len(row) == 5 and all(isinstance(x, str) for x in row) \
+                            and row[0] == "approval":
+                        rows[row[1]] = row[4]
             for item in node.values():
                 walk(item)
         elif isinstance(node, list):
-            if len(node) == 5 and all(isinstance(x, str) for x in node) and node[0] == "approval":
-                rows[node[1]] = node[4]
-            else:
-                for item in node:
-                    walk(item)
+            for item in node:
+                walk(item)
     walk(value)
-    return rows or None
+    return rows
 
 
 def _hex(body: dict, name: str, length: int) -> bytes:
@@ -167,6 +182,8 @@ class Signing:
             raise Refused(400, "mu-differs")
         rows = approval_rows(target)
         if rows is not None:
+            if not all(name in rows for name in APPROVAL_ROWS):
+                raise Refused(403, "approval-missing")
             wanted = {"approved_by": release.approver, "approval": release.approval_url,
                       "approved_plan": release.plan_sha256, "approved_sha": release.requester.sha}
             if any(rows.get(name) != wanted[name] for name in APPROVAL_ROWS):

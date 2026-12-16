@@ -622,8 +622,8 @@ pubbase==0.1.0 \
     --hash=sha256:cefeed4a8cf2f448a5d631f3b9d9a863d64692a28017c286ead8441541ccff90
 pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.18.1/pubdeploy-0.18.1-py3-none-any.whl \
     --hash=sha256:29210a34ea571610b0137f56d42f9a856915154cd61ce17609b8182ae4282cf5
-pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.5/pubint-0.27.5-py3-none-any.whl \
-    --hash=sha256:35aa4b078c52cdf5fe118eadd103d79891f5712823f299c60a906bc46036ba8f
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.6/pubint-0.27.6-py3-none-any.whl \
+    --hash=sha256:ff06886f655b70a7c0118493f05aabe65bfdae53a298e794858ba50726422df0
 pubrules==0.61.1 \
     --hash=sha256:175f746a28979b4aeefa988785f2f9808ef20a9e6362b91025770b730c8bc376
 pubsec @ https://github.com/Sustenaut/pubsec/releases/download/v0.8.0/pubsec-0.8.0-py3-none-any.whl \

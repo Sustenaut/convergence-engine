@@ -208,7 +208,7 @@ spec:
           projected:
             sources:
               - serviceAccountToken:
-                  audience: "//iam.googleapis.com/projects/948171295184/locations/global/workloadIdentityPools/convergence/providers/release"
+                  audience: convergence-google-release  # the provider's allowed_audiences (shared-infra convergence-keys.tf)
                   path: token
                   expirationSeconds: 3600
         - name: release-credential

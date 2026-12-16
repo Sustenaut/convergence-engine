@@ -57,6 +57,8 @@ Feature: A release's cut Job has its objects signed with the approver's KMS key
       | a target of over 1 MiB                        | 413    | target-too-large       |
       | a security claim recording another approver   | 403    | approval-differs       |
       | a security claim recording another plan       | 403    | approval-differs       |
+      | a security claim recording no approval        | 403    | approval-missing       |
+      | a security claim recording no approver        | 403    | approval-missing       |
 
   Scenario: A release signs at most 64 objects
     Given the cut Job has had 64 objects signed
@@ -103,10 +105,19 @@ Feature: A release's cut Job has its objects signed with the approver's KMS key
       | does not answer                       | 503    | kms-unavailable  |
       | gives a public key of the wrong size  | 502    | kms-refused      |
 
-  Scenario: An object that is not CBOR the engine reads is signed as bytes
+  Scenario: An object that is not a publet object's CBOR is not signed: it could hide a security claim
     When the cut Job asks for a signature of bytes that are not CBOR
-    Then the answer is 200
-    And KMS signed 1 mu
+    Then the answer is 400
+    And the answer is the JSON:
+      """
+      {"refused": "not-a-publet-object"}
+      """
+    And KMS signed 0 mu
+
+  Scenario: The engine names an object and its mu as pub does
+    When the engine reads the request pub 0.6.0 prepared in tests/vectors/pub-sign-request.json
+    Then the target's sha2-384 identifier is the request's message_id
+    And the mu of the target's "authored" signing message is the request's mu
 
   Scenario: A refusal the journal does not take is still a refusal
     Given KMS that refuses to sign
@@ -164,6 +175,8 @@ Feature: A release's cut Job has its objects signed with the approver's KMS key
       | 62ffff               | not CBOR: not UTF-8            |
       | 6261                 | not CBOR: past the end         |
       | a1f400               | not CBOR: a map key            |
+      | a10100               | not CBOR: a map key            |
+      | a2616101616102       | not CBOR: a map key twice      |
       | 18                   | not CBOR: a length             |
       | empty                | not CBOR: ends early           |
       | deep                 | not CBOR: nested too deep      |
