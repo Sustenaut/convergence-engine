@@ -149,6 +149,25 @@ Feature: A verified release is cut by a Job of its own, and its pull request mer
     Then the release is still "merging"
     And nothing was written to GitHub
 
+  Scenario: A pull request whose checks do not pass before the release token ends is closed, and the release fails
+    Given the release is merging pull request 17 at "a" * 40
+    And main requires "ci / passed", which passed, and GitHub says the pull request is "blocked"
+    And 4 hours have passed
+    When the engine looks at its releases
+    Then the release ends "failed", saying "the pull request's checks did not pass in time; it was closed"
+    And pull request 17 is now closed and its branch deleted
+
+  Scenario: A pull request still waiting is looked at again a minute later, not at every look
+    Given the release is merging pull request 17 at "a" * 40
+    And main requires "ci / passed", which passed, and GitHub says the pull request is "blocked"
+    When the engine looks at its releases
+    And GitHub says the pull request is "clean"
+    And the engine looks at its releases
+    Then the release is still "merging"
+    When 61 seconds pass
+    And the engine looks at its releases
+    Then the release ends "released"
+
   Scenario: If main moved, the release is cut once more from the new main, and a second move needs a fresh approval
     Given the release is merging pull request 17 at "a" * 40
     And main requires "ci / passed", which passed, and GitHub says the pull request is "behind"

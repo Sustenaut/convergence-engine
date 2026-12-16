@@ -31,7 +31,8 @@ a release image, CONVERGENCE_RELEASE_IMAGE, and signing), it then cuts it
    approved_sha the commit approved, and cut_sha the commit the Job signed from. Then the
    release is `merging`.
 4. **Merging.** The engine merges it, squash, as the App, once the checks main's rules
-   require pass (David's decision of 2026-12-09: release pull requests merge without a
+   require pass, looking every WAITING seconds while they run and closing it (`failed`)
+   if they have not passed when the release token ends (David's decision of 2026-12-09: release pull requests merge without a
    person). A required check that fails, a conflict, or a pull request closed on GitHub
    ends the release `failed`. If main moved and the pull request is behind, the engine
    does not update it: it closes it, deletes its branch and cuts once more from the new
@@ -63,6 +64,7 @@ CORPUS = "Sustenaut/publet-corpus"
 DEADLINE = 2 * 3600  # how long a cut Job may run
 TTL = 86400  # how long a finished Job, and its Secret, are kept
 WATCH = 15.0  # how often cuts and merges are looked at
+WAITING = 60.0  # how often a pull request whose checks still run is looked at
 RECUTS = 1  # how often a release is cut again because main moved
 LABEL = "convergence.sustenaut.eu/release"
 BRANCH = re.compile(r"release/v[0-9][0-9A-Za-z.+-]*")
@@ -100,8 +102,11 @@ lines = [l for l in (config.read_text().splitlines() if config.exists() else [])
 config.write_text("\n".join([*lines, f"author={release['key']}", f"key-ref={key['key_ref']}"]) + "\n")
 EOF
 export PUB_SIGNER=/work/bin/release-sign
+# Only a prepare that succeeded reports a pull request: pubrel's own status, not a pipe's.
 pubrel prepare --package "$PACKAGE" --approved-by "$APPROVED_BY" --approval "$APPROVAL" \
-  --approved-plan "$APPROVED_PLAN" --approved-sha "$APPROVED_SHA" | tee /work/prepare.out
+  --approved-plan "$APPROVED_PLAN" --approved-sha "$APPROVED_SHA" > /work/prepare.out 2>&1 \
+  || { cat /work/prepare.out; exit 1; }
+cat /work/prepare.out
 PR=$(grep -o 'https://github.com/[^ ]*/pull/[0-9]*' /work/prepare.out | tail -1 | sed 's#.*/##')
 HEAD=$(gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha)
 curl -fsS -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
@@ -182,6 +187,7 @@ class Cuts:
         self.repo_token, self.corpus_token, self.read_token = repo_token, corpus_token, read_token
         self.app, self.image, self.engine_url, self.clock, self.log = app, image, engine_url, clock, log
         self._lock = threading.RLock()  # a cut started and a look at it are never interleaved
+        self._next: dict[str, float] = {}  # release id: when a waiting pull request is looked at again
 
     # --- starting a cut ---------------------------------------------------------------------
 
@@ -288,6 +294,8 @@ class Cuts:
                 self._look(release)
 
     def _look(self, release: Any) -> None:
+        if self.clock() < self._next.get(release.id, 0.0):
+            return
         try:
             if release.state == "cutting":
                 self._watch_job(release)
@@ -354,6 +362,11 @@ class Cuts:
             self.releases.end(release, "failed", "the pull request conflicts with main; it was closed")
             return
         if state not in ("clean", "unstable"):  # required checks still running, or GitHub still computing
+            if self.clock() >= release.token_until:  # a rule the App cannot meet must not hold it for ever
+                self._close(release)
+                self.releases.end(release, "failed", "the pull request's checks did not pass in time; it was closed")
+                return
+            self._next[release.id] = self.clock() + WAITING
             return
         token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
         status, merged = self.github.call("PUT", f"/repos/{repository}/pulls/{release.pr}/merge", token,

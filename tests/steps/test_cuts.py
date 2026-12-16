@@ -278,6 +278,22 @@ def job_ended(cw: CutWorld, ended: str) -> None:
     cw.kube.jobs[key]["status"] = {"conditions": [{"type": "Suspended", "status": "False"}, condition]}
 
 
+@given(parsers.parse("{hours:d} hours have passed"))
+def hours_passed(cw: CutWorld, hours: int) -> None:
+    cw.rel.base.now += hours * 3600
+
+
+@when(parsers.parse("{seconds:d} seconds pass"))
+def seconds_pass(cw: CutWorld, seconds: int) -> None:
+    cw.rel.base.now += seconds
+
+
+@when(parsers.parse('GitHub says the pull request is "{state}"'))
+def github_says(cw: CutWorld, state: str) -> None:
+    cw.pull["mergeable_state"] = state
+    cw.answer()
+
+
 @given("GitHub does not answer")
 def unreachable(cw: CutWorld) -> None:
     cw.rel.github.unreachable = True
