@@ -11,6 +11,7 @@ namespace: convergence
 resources:
   - service-accounts.yaml
   - heartbeat-credential.yaml
+  - release-credential.yaml
   - engine.yaml
   - oauth2-proxy.yaml
   - ingress.yaml

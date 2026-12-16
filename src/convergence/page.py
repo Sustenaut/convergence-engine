@@ -30,6 +30,8 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /audit-commits                       an audit report committed to its labelled PR (audits.py)
     POST /releases                            a release a squad member approved, verified (releases.py)
     GET /releases/ID                          its state, for the run that asked
+    GET /releases/ID/key                      the approver's KMS key, for the release's cut Job (signing.py)
+    POST /releases/ID/sign                    one object signed with it, for that Job
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -42,7 +44,7 @@ button is for (the service and the unit, or the request and its plan's hash), an
 request must come from this site's own page (Origin), so another site cannot make a
 signed-in browser press a button.
 
-/requests, POST /audit-commits, /releases, and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
+/requests, POST /audit-commits, /releases (a cut Job's /key and /sign too), and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
 the places the proxy lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no
 X-Forwarded-* header, only a bearer token (callers.py's, or the run's own).
 """
@@ -313,7 +315,8 @@ def _plan_table(ask: Ask) -> str:
 def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers: Callers | None = None,
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
-               changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None) -> FastAPI:
+               changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
+               signing: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -955,6 +958,45 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         except Refused as e:
             return refusal(e)
         return JSONResponse(taken.answer(), status_code=201, headers={**HEADERS, "Location": f"/releases/{taken.id}"})
+
+    def cut_of(id_: str, request: Request) -> Any:
+        """The release whose cut Job sent the request: its bearer is that release's token."""
+        if releases is None or signing is None:
+            raise Refused(503, "no-release-signing")
+        scheme, _, given = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not given.strip():
+            raise Refused(401, "no-token")
+        return releases.by_token(id_, given.strip())
+
+    @app.get("/releases/{id_}/key")
+    def release_key(id_: str, request: Request) -> JSONResponse:
+        """The approver's key version and its public key, for the release's cut Job (signing.py)."""
+        try:
+            found = cut_of(id_, request)
+            if found.state != "cutting":
+                raise Refused(409, "not-cutting")
+            answer = signing.key(found)
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(answer, headers=HEADERS)
+
+    @app.post("/releases/{id_}/sign")
+    async def release_sign(id_: str, request: Request) -> JSONResponse:
+        """One object signed with the approver's key, for the release's cut Job (signing.py)."""
+        from .signing import TARGET_BYTES
+        try:
+            found = cut_of(id_, request)
+            raw = await request.body()
+            if len(raw) > TARGET_BYTES * 2:
+                raise Refused(413, "too-large")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                raise Refused(400, "not-json") from None
+            answer = signing.sign(found, body)
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(answer, headers=HEADERS)
 
     @app.get("/releases/{id_}")
     def release_poll(id_: str, request: Request) -> JSONResponse:

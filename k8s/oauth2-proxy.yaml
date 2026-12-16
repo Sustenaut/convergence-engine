@@ -78,6 +78,9 @@ spec:
             # pubrules' release workflow's run (releases.py): its OIDC bearer token alone.
             - --skip-auth-route=POST=^/releases$
             - --skip-auth-route=GET=^/releases/[0-9A-Za-z-]+$
+            # A release's cut Job (signing.py): the release's own bearer token alone.
+            - --skip-auth-route=GET=^/releases/[0-9A-Za-z-]+/key$
+            - --skip-auth-route=POST=^/releases/[0-9A-Za-z-]+/sign$
             # A live run's remote executor (pubdeploy executor, in the run's Job): the run's own
             # bearer token, which the engine checks; it reads no X-Forwarded-* header there.
             - --skip-auth-route=GET=^/runs/[0-9A-Za-z-]+/executor$

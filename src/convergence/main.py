@@ -113,9 +113,19 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     # Releases: a squad member's approval in GitHub, verified (the cut comes with its Job).
     releases = Releases(Workflows(reads), reads, tokens.approvals, tokens.members,
                         Ledger(plane, head=RELEASES, name="release.json"))
+    signing = None
+    if os.environ.get("CONVERGENCE_RELEASE_CREDENTIAL_FILE"):
+        import json
+
+        from integrations.clients.google_kms import ReleaseSigner
+
+        from .signing import Signing
+        # A cut Job's signatures, with the approver's KMS key: only this process holds the credential.
+        with open(os.environ["CONVERGENCE_RELEASE_CREDENTIAL_FILE"], encoding="utf-8") as f:
+            signing = Signing(ReleaseSigner(caller, json.load(f)), releases.note)
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
-                      releases=releases)
+                      releases=releases, signing=signing)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None
