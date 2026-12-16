@@ -86,6 +86,9 @@ spec:
             # CALL_LOG_METRIC_SECONDS, from the ConfigMap settings, turns it on.
             - name: CALL_LOG_METRIC_CREDENTIAL_FILE
               value: /etc/google-heartbeat/credential.json
+            # Release signatures with the approver's KMS key (signing.py; release-credential.yaml).
+            - name: CONVERGENCE_RELEASE_CREDENTIAL_FILE
+              value: /etc/google-release/credential.json
             # Requests (approvals.py): the ServiceAccounts that may ask for a gate, checked
             # with the cluster's TokenReview (admin/token-review.yaml). GitHub runs of
             # CONVERGENCE_REQUEST_OWNERS' repositories (Sustenaut) need no setting.
@@ -126,6 +129,12 @@ spec:
               readOnly: true
             - name: heartbeat-credential
               mountPath: /etc/google-heartbeat
+              readOnly: true
+            - name: google-release
+              mountPath: /var/run/secrets/google-release
+              readOnly: true
+            - name: release-credential
+              mountPath: /etc/google-release
               readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
@@ -194,3 +203,14 @@ spec:
         - name: heartbeat-credential
           configMap:
             name: heartbeat-credential
+        # Only for release signatures: traded for convergence-release-signer's token.
+        - name: google-release
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: convergence-google-release  # the provider's allowed_audiences (shared-infra convergence-keys.tf)
+                  path: token
+                  expirationSeconds: 3600
+        - name: release-credential
+          configMap:
+            name: release-credential

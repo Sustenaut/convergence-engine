@@ -85,6 +85,14 @@ class Release:
     approver: str = ""
     reason: str = ""
     changes: list[dict[str, Any]] = field(default_factory=list)
+    token_sha256: str = ""  # the cut Job's token, as its SHA-256 (signing.py)
+    signatures: list[dict[str, str]] = field(default_factory=list)
+    cut_sha: str = ""
+
+    @property
+    def approval_url(self) -> str:
+        """The run's page, where its approval shows: what `pubrel prepare --approval` records."""
+        return f"https://github.com/{self.requester.repository}/actions/runs/{self.requester.run_id}"
 
     @property
     def key(self) -> str:
@@ -95,6 +103,7 @@ class Release:
                 "package": self.package, "plan_sha256": self.plan_sha256, "approved_sha": self.requester.sha,
                 "run_id": self.requester.run_id, "run_attempt": self.requester.run_attempt, "state": self.state,
                 "approver": self.approver, "key_ring": KEY_RING, "key": self.key, "reason": self.reason,
+                "approval": self.approval_url, "signatures": self.signatures, "cut_sha": self.cut_sha,
                 "changes": self.changes}
 
     def answer(self) -> dict[str, Any]:
@@ -161,6 +170,43 @@ class Releases:
     def get(self, id_: str) -> Release | None:
         return self.releases.get(id_)
 
+    def begin_cut(self, release: Release) -> str:
+        """A verified release, now being cut: the token its Job signs and reports with, which
+        the engine keeps only as a SHA-256. A Refused if it is not verified or not journaled."""
+        from .signing import token_hash
+        with self._lock:
+            if release.state != "verified":
+                raise Refused(409, "not-verified")
+            token = secrets.token_urlsafe(32)
+            try:
+                self._move(release, "cutting")
+            except Refused:
+                release.state = "verified"
+                release.changes.pop()
+                raise
+            release.token_sha256 = token_hash(token)
+        return token
+
+    def by_token(self, id_: str, token: str) -> Release:
+        """The release whose cut Job holds `token`; anyone else is refused alike."""
+        import hmac
+
+        from .signing import token_hash
+        found = self.releases.get(id_)
+        if found is None or not found.token_sha256 or not hmac.compare_digest(found.token_sha256, token_hash(token)):
+            raise Refused(403, "not-this-releases-job")
+        return found
+
+    def note(self, release: Release, change: dict[str, Any]) -> None:
+        """A change journaled on the release before it counts; a journal that refuses is a 503."""
+        with self._lock:
+            release.changes.append({**change, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))})
+            try:
+                self._journal(release)
+            except Refused:
+                release.changes.pop()
+                raise
+
     def _verify(self, release: Release) -> str:
         """The approver's login, once every check holds; a Refused says which did not."""
         run = release.requester
@@ -197,9 +243,12 @@ class Releases:
                  f"{state}{f' ({release.reason})' if release.reason else ''}")
 
     def _move(self, release: Release, state: str) -> None:
-        from .approvals import JournalRefused
         release.state = state
         release.changes.append({"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))})
+        self._journal(release)
+
+    def _journal(self, release: Release) -> None:
+        from .approvals import JournalRefused
         try:
             self.ledger.append({"schema": SCHEMA, **release.record()})
         except JournalRefused:
