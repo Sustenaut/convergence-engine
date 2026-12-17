@@ -395,7 +395,7 @@ def job_env(cw: CutWorld, login: str) -> None:
     assert (env["APPROVED_BY"], env["APPROVAL"], env["APPROVED_PLAN"], env["APPROVED_SHA"]) == \
         (login, f"https://github.com/{REPO}/actions/runs/4321", PLAN, "f" * 40)
     assert (env["PACKAGE"], env["REPOSITORY"], env["ENGINE"], env["RELEASE"]) == ("pubrel", REPO, SITE, cw.rel.last_id)
-    assert "pubrel prepare" in container["command"][-1] and "PUB_SIGNER" in container["command"][-1]
+    assert container["command"] == ["release-cut"]
 
 
 @then(parsers.parse('the Job\'s Secret is owned by the Job and holds the release token, a token for "{repo}" and one for "{corpus}"'))
