@@ -20,12 +20,14 @@ Feature: The engine's heartbeat metric
       {"declared": true, "default": null, "unset gives": null, "empty gives": null, "deploy.yml renders it": true}
       """
 
-  Scenario: The block is version 2, and declares and defaults those two and the executor's image
+  Scenario: The block is version 2, and declares and defaults those two and the executor's and release images
     When I read pubrules.json's variables block
     Then the result is:
       """
-      {"version": 2, "names": ["CALL_LOG_METRIC_SECONDS", "CALL_LOG_DEADLINE_SECONDS", "CONVERGENCE_IMAGE"],
-       "defaulted": ["CALL_LOG_DEADLINE_SECONDS", "CALL_LOG_METRIC_SECONDS", "CONVERGENCE_IMAGE"],
+      {"version": 2, "names": ["CALL_LOG_METRIC_SECONDS", "CALL_LOG_DEADLINE_SECONDS", "CONVERGENCE_IMAGE",
+                               "CONVERGENCE_RELEASE_IMAGE"],
+       "defaulted": ["CALL_LOG_DEADLINE_SECONDS", "CALL_LOG_METRIC_SECONDS", "CONVERGENCE_IMAGE",
+                     "CONVERGENCE_RELEASE_IMAGE"],
        "deploy": "deploy.yml", "problems": []}
       """
 
