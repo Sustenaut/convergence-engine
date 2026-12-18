@@ -86,6 +86,16 @@ Feature: Audit commits for labelled pull requests
       {"refused": "tag-moved"}
       """
 
+  Scenario: An annotated tag that points at something other than a commit is refused
+    Given pubrules' tag v0.60.0 is annotated, but its tag object points at a tree
+    And the audit run's token names the tag object as its workflow sha
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 403
+    And the answer is the JSON:
+      """
+      {"refused": "tag-moved"}
+      """
+
   Scenario: A tag pubrules does not have is refused
     Given pubrules has no tag v0.60.0
     When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head

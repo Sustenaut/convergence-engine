@@ -190,6 +190,14 @@ def annotated_gone(audit: AuditWorld) -> None:
                         {"object": {"type": "tag", "sha": TAG_OBJECT}})
 
 
+
+@given("pubrules' tag v0.60.0 is annotated, but its tag object points at a tree")
+def annotated_tree(audit: AuditWorld) -> None:
+    audit.github.answer("GET", "/repos/Sustenaut/pubrules/git/ref/tags/v0.60.0", 200,
+                        {"object": {"type": "tag", "sha": TAG_OBJECT}})
+    audit.github.answer("GET", f"/repos/Sustenaut/pubrules/git/tags/{TAG_OBJECT}", 200,
+                        {"object": {"type": "tree", "sha": PUBRULES_SHA}})
+
 CHANGED = {
     "the workflow of another repository": {"job_workflow_ref": "Sustenaut/pubrel/.github/workflows/audit.yml@refs/tags/v0.60.0"},
     "another of pubrules' workflows": {"job_workflow_ref": "Sustenaut/pubrules/.github/workflows/release.yml@refs/tags/v0.60.0"},
