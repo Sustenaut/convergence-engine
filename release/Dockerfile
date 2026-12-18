@@ -19,11 +19,12 @@ ARG RUSTUP=1.29.3 RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df81805
 # a package that pins another needs a new image (cut.sh says so).
 ARG RUST=1.98.1
 ARG CARGO_DENY=0.22.3 CARGO_VET=0.10.5
-# pub and pubrel at their release tags: pubrel 0.9.6 reads release.json's `keys`
+# pub and pubrel at their release tags: pubrel 0.10.0 reads release.json's `keys`
 # (`pubrel signer`), binds a release's signer to the login that approved it, and never
-# counts a retired key for the release being cut.
+# counts a retired key for the release being cut; it reads trust settings from the base
+# branch and checks each release's own security record.
 ARG PUB_TAG=v0.6.1
-ARG PUBREL_TAG=v0.9.6
+ARG PUBREL_TAG=v0.10.0
 # build-essential and cmake build aws-lc-sys, which pub's ML-DSA-87 signing links.
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates make \
       build-essential cmake pkg-config \
