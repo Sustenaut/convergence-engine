@@ -239,15 +239,25 @@ opentelemetry-api==1.45.2 \
     # via fastapi
 pubbase==0.1.1 \
     --hash=sha256:5f987832796b05bce5e9de3ec2b09c5e5cf39f4230e9d9a03bd7b62b2c3f3bb2
-    # via pubdeploy
+    # via
+    #   pubdeploy
+    #   pubrules
 pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.19.0/pubdeploy-0.19.0-py3-none-any.whl \
     --hash=sha256:880d5267a744840f41bf519b1792b4d7b5ea80423217329ea496bb02114cecac
     # via -r requirements.in
-pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.6/pubint-0.27.6-py3-none-any.whl \
-    --hash=sha256:ff06886f655b70a7c0118493f05aabe65bfdae53a298e794858ba50726422df0
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.11.1/pubfleet-0.11.1-py3-none-any.whl \
+    --hash=sha256:ad99c272cf2ae121f2fae33e415712cfb53ee6773fa32c1c1dfb006136e6d06a
+    # via -r requirements.in
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.7/pubint-0.27.7-py3-none-any.whl \
+    --hash=sha256:2ec5cfa54e4b387710f3ff0dc7041f5fad7f90ea6a8ac17bc48480108229f0d8
     # via
     #   -r requirements.in
     #   pubdeploy
+    #   pubfleet
+    #   pubrules
+pubrules==0.64.1 \
+    --hash=sha256:6b4f16ee19e1a41b2b7a0953b2370755bb80961deb22f1cbbad65548433fcfb3
+    # via pubfleet
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
@@ -476,7 +486,9 @@ pyyaml==6.0.3 \
     --hash=sha256:f7057c9a337546edc7973c0d3ba84ddcdf0daa14533c2065749c9075001090e6 \
     --hash=sha256:fa160448684b4e94d80416c0fa4aac48967a969efe22931448d853ada8baf926 \
     --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0
-    # via pubdeploy
+    # via
+    #   pubdeploy
+    #   pubrules
 starlette==1.10.0 \
     --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4 \
     --hash=sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b
