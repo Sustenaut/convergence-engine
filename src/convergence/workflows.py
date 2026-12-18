@@ -103,21 +103,31 @@ class Workflows:
         sha = requester.job_workflow_sha
         if not SHA.fullmatch(sha):
             raise Refused(403, "not-pubrules-workflow")
-        if self._tagged(tag) != sha:
+        names, commit = self._tagged(tag)
+        if not commit or sha not in names:
             raise Refused(403, "tag-moved")
-        compared = self.github.get(f"/repos/{self.pubrules}/compare/main...{sha}")
+        compared = self.github.get(f"/repos/{self.pubrules}/compare/main...{commit}")
         if not isinstance(compared, dict) or compared.get("status") not in ("behind", "identical"):
             raise Refused(403, "not-on-pubrules-main")
 
-    def _tagged(self, tag: str) -> str:
-        """The commit pubrules' tag names now, through an annotated tag's object if it is one."""
+    def _tagged(self, tag: str) -> tuple[set[str], str]:
+        """What pubrules' tag names now: the ids a run's `job_workflow_sha` may give for it, and
+        the commit. For an annotated tag GitHub's runner resolves the workflow to the tag object,
+        and the token's `job_workflow_sha` names that object, so both it and the commit it
+        points at stand for the tag; the commit is what is compared with main. `({}, "")` if the
+        tag names no commit."""
         found = self.github.get(f"/repos/{self.pubrules}/git/ref/tags/{quote(tag)}")
         target = found.get("object") if isinstance(found, dict) else None
         if not isinstance(target, dict):
-            return ""
+            return set(), ""
+        names = set()
         if target.get("type") == "tag":
+            names.add(str(target.get("sha", "")))
             annotated = self.github.get(f"/repos/{self.pubrules}/git/tags/{quote(str(target.get('sha', '')))}")
             target = annotated.get("object") if isinstance(annotated, dict) else None
             if not isinstance(target, dict):
-                return ""
-        return str(target.get("sha", "")) if target.get("type") == "commit" else ""
+                return set(), ""
+        if target.get("type") != "commit" or not SHA.fullmatch(str(target.get("sha", ""))):
+            return set(), ""
+        commit = str(target["sha"])
+        return names | {commit}, commit

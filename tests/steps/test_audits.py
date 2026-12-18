@@ -179,6 +179,11 @@ def annotated(audit: AuditWorld) -> None:
                         {"object": {"type": "commit", "sha": PUBRULES_SHA}})
 
 
+@given("the audit run's token names the tag object as its workflow sha")
+def names_tag_object(audit: AuditWorld) -> None:
+    audit.claims["job_workflow_sha"] = TAG_OBJECT
+
+
 @given("pubrules' tag v0.60.0 is annotated, but its tag object is gone")
 def annotated_gone(audit: AuditWorld) -> None:
     audit.github.answer("GET", "/repos/Sustenaut/pubrules/git/ref/tags/v0.60.0", 200,
