@@ -15,10 +15,12 @@ a release image, CONVERGENCE_RELEASE_IMAGE, and signing), it then cuts it
 2. **The Job.** `cut-<id>` in namespace `releases`, as the ServiceAccount `release-cut`,
    which has no rights and no token mounted; its three tokens in a Secret the Job owns, so
    they go with it. It holds no key: its pub signs through PUB_SIGNER, a script that posts
-   each request to POST /releases/ID/sign (signing.py). The Job clones the repository's
-   main (the cut commit) and publet-corpus, names the package corpus's enrolled release key
-   (release.json's `key`) as the workspace's author with the KMS key version the engine
-   gives (GET /releases/ID/key), runs `pubrel prepare --package P --approved-by LOGIN
+   each request to POST /releases/ID/sign (signing.py). The Job runs the release image's
+   script (release/cut.sh): it clones the repository's main (the cut commit) and
+   publet-corpus, makes the repository's pinned pubrules (`make venv`), names as the
+   workspace's author the one ML-DSA-87 key release.json enrols for the approver
+   (`pubrel signer LOGIN`, which refuses none or several) with the KMS key version the
+   engine gives (GET /releases/ID/key), runs `pubrel prepare --package P --approved-by LOGIN
    --approval URL --approved-plan SHA256 --approved-sha COMMIT`, which refuses a plan on
    the cut commit that differs from the one approved, then posts the pull request it opened
    to POST /releases/ID/cut. A Job that fails, or ends without that post, ends the release
@@ -73,45 +75,10 @@ PUBLET = re.compile(r"(?:.+/)?publets/[^/]+/publet\.json")
 SECURITY_COLUMNS = ["kind", "name", "command", "tool", "result"]
 BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale")
 
-# The Job's one command. Its tokens reach git as a header, never in a remote URL.
-SCRIPT = r"""set -eu
-mkdir -p "$HOME" /work/bin
-basic() { printf 'Authorization: Basic %s' "$(printf 'x-access-token:%s' "$1" | base64 -w0)"; }
-git -c "http.https://github.com/.extraheader=$(basic "$CORPUS_TOKEN")" clone -q "https://github.com/$CORPUS.git" /work/publet-corpus
-git -c "http.https://github.com/.extraheader=$(basic "$GITHUB_TOKEN")" clone -q "https://github.com/$REPOSITORY.git" /work/repo
-cd /work/repo
-git config http.https://github.com/.extraheader "$(basic "$GITHUB_TOKEN")"
-git config user.name "$APPROVED_BY"
-git config user.email "$APPROVED_BY@users.noreply.github.com"
-cat > /work/bin/release-sign <<'EOF'
-#!/bin/sh
-# PUB_SIGNER: pub's request and its object on stdin, the signature (hex) on stdout.
-curl -fsS --retry 3 -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
-  --data-binary @- "$ENGINE/releases/$RELEASE/sign" | python3 -c 'import json,sys; print(json.load(sys.stdin)["signature"])'
-EOF
-chmod +x /work/bin/release-sign
-curl -fsS -H "Authorization: Bearer $RELEASE_TOKEN" "$ENGINE/releases/$RELEASE/key" > /work/key.json
-python3 - <<'EOF'
-import json, pathlib
-release = json.loads(pathlib.Path("release.json").read_text())
-key = json.loads(pathlib.Path("/work/key.json").read_text())
-config = pathlib.Path(release.get("corpus", "corpus")) / ".publet" / "config"
-config.parent.mkdir(parents=True, exist_ok=True)
-lines = [l for l in (config.read_text().splitlines() if config.exists() else [])
-         if not l.startswith(("author=", "key-ref="))]
-config.write_text("\n".join([*lines, f"author={release['key']}", f"key-ref={key['key_ref']}"]) + "\n")
-EOF
-export PUB_SIGNER=/work/bin/release-sign
-# Only a prepare that succeeded reports a pull request: pubrel's own status, not a pipe's.
-pubrel prepare --package "$PACKAGE" --approved-by "$APPROVED_BY" --approval "$APPROVAL" \
-  --approved-plan "$APPROVED_PLAN" --approved-sha "$APPROVED_SHA" > /work/prepare.out 2>&1 \
-  || { cat /work/prepare.out; exit 1; }
-cat /work/prepare.out
-PR=$(grep -o 'https://github.com/[^ ]*/pull/[0-9]*' /work/prepare.out | tail -1 | sed 's#.*/##')
-HEAD=$(gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha)
-curl -fsS -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
-  --data "{\"pr\": $PR, \"head_sha\": \"$HEAD\"}" "$ENGINE/releases/$RELEASE/cut"
-"""
+# The Job's one command: the release image's script (release/cut.sh), which clones, signs
+# as the approver's enrolled key through the engine, runs `pubrel prepare` and reports the
+# pull request. Its tokens reach git as a header, never in a remote URL.
+COMMAND = ["release-cut"]
 
 
 def job_name(release_id: str, cut: int) -> str:
@@ -146,7 +113,7 @@ def job_manifest(release: Any, image: str, engine_url: str, cut: int) -> dict[st
                                         "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{
                         "name": "cut", "image": image, "workingDir": "/work",
-                        "command": ["sh", "-c", SCRIPT], "env": env,
+                        "command": COMMAND, "env": env,
                         "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                         "resources": {"requests": {"cpu": "500m", "memory": "1Gi"}, "limits": {"memory": "4Gi"}},
                         "volumeMounts": [{"name": "work", "mountPath": "/work"}]}],

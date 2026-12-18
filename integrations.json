@@ -30,6 +30,7 @@
     {
       "plugin": "github.edit-pr",
       "paths": [
+        "release/cut.sh",
         "src/convergence/cuts.py",
         "src/convergence/proposals.py",
         "src/convergence/workflows.py",
@@ -42,6 +43,7 @@
       "paths": [
         ".github/workflows/deploy.yml",
         ".github/workflows/executor-image.yml",
+        ".github/workflows/release-image.yml",
         "Dockerfile",
         "executor/Dockerfile",
         "k8s/engine.yaml",
@@ -59,6 +61,7 @@
       "paths": [
         ".github/workflows/deploy.yml",
         ".github/workflows/executor-image.yml",
+        ".github/workflows/release-image.yml",
         "src/convergence/jobs.py",
         "src/convergence/walker.py",
         "tests/golden/job.json",

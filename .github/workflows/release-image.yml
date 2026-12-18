@@ -1,0 +1,43 @@
+# The image a release's cut Job runs in (release/Dockerfile): built and checked on every
+# pull request that changes it, and on a push to main pushed as
+# ghcr.io/sustenaut/convergence-release:<commit>, the tag CONVERGENCE_RELEASE_IMAGE names.
+name: release-image
+
+on:
+  pull_request:
+    paths: [release/**, .github/workflows/release-image.yml]
+  push:
+    branches: [main]
+    paths: [release/**, .github/workflows/release-image.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: release image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/sustenaut/convergence-release:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the image
+        run: docker build -f release/Dockerfile -t "$IMAGE" .
+      - name: Check the image
+        # It starts as its own user, with every tool a cut runs, and its script parses.
+        run: |
+          docker run --rm --entrypoint sh "$IMAGE" -c 'test "$(id -u)" = 1000'
+          docker run --rm --entrypoint sh -e HOME=/tmp/home "$IMAGE" -c 'python3 --version && make --version && git --version && gh --version && cargo --version && cargo deny --version && cargo vet --version && pub --version && pubrel --version && pubrel --help | grep -q "signer LOGIN" && sh -n /usr/local/bin/release-cut'
+      - name: Push the image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker push "$IMAGE"

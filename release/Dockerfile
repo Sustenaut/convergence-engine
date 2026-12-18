@@ -1,0 +1,46 @@
+# The image a release's cut Job runs in (src/convergence/cuts.py; release/cut.sh is its
+# entrypoint): what `pubrel prepare` runs on a Rust package -- the toolchain its
+# rust-toolchain.toml pins, pub (PUB_SIGNER signs through the engine), pubrel, cargo-deny and
+# cargo-vet for the security checks release.json declares, and python3 and make for the
+# repository's own pinned pubrules (`make venv`). It holds no key and no credential.
+# Each tool is pinned: downloads by sha256, crates by version or git tag with --locked.
+# Build from the repository's root:
+#   podman build -f release/Dockerfile -t convergence-release .
+FROM python:3.14-slim
+LABEL org.opencontainers.image.source="https://github.com/Sustenaut/convergence-engine" \
+      org.opencontainers.image.description="The image a convergence engine release cut runs in." \
+      org.opencontainers.image.licenses="Apache-2.0"
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
+ARG GH=2.103.3 GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
+ARG RUSTUP=1.29.3 RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+# The toolchain pubrel's rust-toolchain.toml pins; another pin is installed on first use.
+ARG RUST=1.98.1
+ARG CARGO_DENY=0.22.3 CARGO_VET=0.10.5
+# pub at its release tag; pubrel at the release that reads release.json's `keys`
+# (`pubrel signer`).
+ARG PUB_TAG=v0.6.1
+ARG PUBREL_REV=f785af1fd526298036315c1eb20652a81ac3b76e
+# build-essential and cmake build aws-lc-sys, which pub's ML-DSA-87 signing links.
+RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates make \
+      build-essential cmake pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && cd /tmp \
+    && curl --proto =https --tlsv1.2 -fsSLo gh.tgz "https://github.com/cli/cli/releases/download/v${GH}/gh_${GH}_linux_amd64.tar.gz" \
+    && echo "${GH_SHA256}  gh.tgz" | sha256sum -c - && tar -xzf gh.tgz && install -m 755 "gh_${GH}_linux_amd64/bin/gh" /usr/local/bin/ \
+    && curl --proto =https --tlsv1.2 -fsSLo rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_SHA256}  rustup-init" | sha256sum -c - && chmod +x rustup-init \
+    && CARGO_HOME=/usr/local/cargo ./rustup-init -y --no-modify-path --profile minimal \
+         --default-toolchain "${RUST}" --component clippy,rustfmt \
+    && export CARGO_HOME=/usr/local/cargo \
+    && cargo install --locked cargo-deny --version "${CARGO_DENY}" \
+    && cargo install --locked cargo-vet --version "${CARGO_VET}" \
+    && cargo install --locked --git https://github.com/Sustenaut/publet --tag "${PUB_TAG}" publet-cli \
+    && cargo install --locked --git https://github.com/Sustenaut/pubrel --rev "${PUBREL_REV}" pubrel \
+    && rm -rf /usr/local/cargo/registry /usr/local/cargo/git /tmp/* \
+    && chmod -R a+rX /usr/local/rustup /usr/local/cargo
+COPY release/cut.sh /usr/local/bin/release-cut
+RUN useradd --create-home --uid 1000 app
+USER app
+WORKDIR /work
+ENTRYPOINT ["release-cut"]
