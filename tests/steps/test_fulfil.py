@@ -106,6 +106,11 @@ def approvals_token(ctx) -> None:
     ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).approvals("pubrel")]))
 
 
+@when("the fleet-run token for release-controlplane is asked for")
+def dispatch_token(ctx) -> None:
+    ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).dispatch("release-controlplane")]))
+
+
 @when("the corpus token is asked for")
 def corpus_token(ctx) -> None:
     ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).corpus()]))

@@ -881,9 +881,10 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return _page("Fleet runs", "<p>This engine starts no fleet runs.</p>", 503)
         actor = person(request)
         body = ""
+        runs = fleet_runs.view()  # reads the files: their problem is this look's, not the last tick's
         if fleet_runs.problem:
             body += f"<p class=missing>{escape(fleet_runs.problem)}</p>"
-        for run in fleet_runs.view():
+        for run in runs:
             when = ", ".join(run["at"]) + " UTC" if run["at"] else "no time"
             if run["days"]:
                 when += f" on {', '.join(run['days'])}"

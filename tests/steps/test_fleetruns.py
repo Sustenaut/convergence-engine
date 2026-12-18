@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence import fleetruns
+from convergence.approvals import JournalRefused
 from convergence.clones import run as run_command
 from convergence.page import create_app
 
@@ -35,13 +36,20 @@ class Ledger:
     def __init__(self, events: list[str]) -> None:
         self.documents: list[dict[str, Any]] = []
         self.events = events
+        self.refuse = False
 
     def load(self) -> dict[str, Any] | None:
         return json.loads(json.dumps(self.documents[-1])) if self.documents else None
 
     def append(self, document: dict[str, Any]) -> None:
+        if self.refuse:
+            raise JournalRefused("StorageDown")
         self.documents.append(json.loads(json.dumps(document)))
         self.events.append("journal")
+
+
+class Stopped(BaseException):
+    """The engine's pod stopped mid-dispatch: no `except Exception` catches it."""
 
 
 class GitHub:
@@ -49,17 +57,24 @@ class GitHub:
         self.events = events
         self.runs_: dict[int, dict[str, Any]] = {}
         self.dispatched: list[tuple[str, str, str, dict[str, str]]] = []
-        self.refuse_next = False
+        self.refuse_next = 0
+        self.unreadable = False
+        self.crash_next = False
 
     def default_branch(self, repository: str) -> str:
         return "main"
 
     def runs(self, repository: str, file: str) -> list[dict[str, Any]]:
+        if self.unreadable:
+            raise RuntimeError("GitHub said 502")
         return [dict(r) for r in self.runs_.values() if r["file"] == file]
 
     def dispatch(self, repository: str, file: str, ref: str, inputs: dict[str, str]) -> None:
+        if self.crash_next:
+            self.crash_next = False
+            raise Stopped()
         if self.refuse_next:
-            self.refuse_next = False
+            self.refuse_next -= 1
             raise RuntimeError("GitHub said 422")
         self.events.append("dispatch")
         self.dispatched.append((repository, file, ref, dict(inputs)))
@@ -165,13 +180,97 @@ def run_ended(fleet: SimpleNamespace, id_: int, conclusion: str) -> None:
 
 @given("GitHub refuses the next dispatch")
 def refuses(fleet: SimpleNamespace) -> None:
-    fleet.github.refuse_next = True
+    fleet.github.refuse_next = 1
+
+
+@given(parsers.parse("GitHub refuses the next {count:d} dispatches"))
+def refuses_n(fleet: SimpleNamespace, count: int) -> None:
+    fleet.github.refuse_next = count
+
+
+@given("GitHub can't be read")
+@when("GitHub can't be read")
+def unreadable(fleet: SimpleNamespace) -> None:
+    fleet.github.unreadable = True
+
+
+@given("the engine stops during the next dispatch")
+def stops(fleet: SimpleNamespace) -> None:
+    fleet.github.crash_next = True
+
+
+@when(parsers.parse("GitHub no longer lists run {id_:d}"))
+def unlisted(fleet: SimpleNamespace, id_: int) -> None:
+    del fleet.github.runs_[id_]
+
+
+@given("the journal refuses rows")
+def journal_refuses(fleet: SimpleNamespace) -> None:
+    fleet.ledger.refuse = True
+
+
+@given("release-state has no fleet-runs.json")
+def no_file(fleet: SimpleNamespace) -> None:
+    _git(fleet.clone, "rm", "-q", "fleet-runs.json")
+    _git(fleet.clone, "commit", "-qm", "x")
+
+
+@given(parsers.parse('"{state}" also declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
+def also_declares(fleet: SimpleNamespace, state: str, name: str, workflow: str, at: str, late: int) -> None:
+    clone = fleet.engine.clones.path(state)
+    clone.mkdir()
+    _git(clone, "init", "-q", "-b", "main")
+    (clone / "fleet-runs.json").write_text(json.dumps(
+        {"version": 1, "runs": {name: {"workflow": workflow, "at": [at], "late_after_minutes": late}}}))
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-qm", "x")
+    fleet.engine.settings.states.append(state)
+
+
+@given(parsers.parse('release-state\'s fleet run "{name}" runs on "{days}"'))
+def on_days(fleet: SimpleNamespace, name: str, days: str) -> None:
+    fleet.file["runs"][name]["days"] = days.split(",")
+    _commit(fleet)
 
 
 @when(parsers.parse("the fleet runner looks at {moment}"))
 def looks(fleet: SimpleNamespace, moment: str) -> None:
     fleet.now = _at(moment)
-    fleet.said += fleet.runner.tick()
+    try:
+        fleet.said += fleet.runner.tick()
+    except Stopped:
+        pass
+
+
+@when(parsers.parse("the fleet runner looks at {moment}, and is refused"))
+def looks_refused(fleet: SimpleNamespace, moment: str) -> None:
+    fleet.now = _at(moment)
+    with pytest.raises(JournalRefused) as refused:
+        fleet.runner.tick()
+    fleet.refusal = str(refused.value)
+
+
+@when(parsers.parse('the fleet runs adapter reads "{repository}" and dispatches "{file}" on its default branch'))
+def adapter(fleet: SimpleNamespace, repository: str, file: str) -> None:
+    asked: list[list[str]] = []
+
+    class Caller:
+        def call(self, token: str, method: str, path: str, operation: str = "", body: Any = None) -> Any:
+            asked.append([token, method, path, operation])
+            if path.endswith("/runs?per_page=30"):
+                return {"workflow_runs": [{"id": 77, "status": "completed", "conclusion": "success",
+                                           "created_at": "2026-12-18T02:42:03Z", "event": "workflow_dispatch",
+                                           "triggering_actor": {"login": f"{APP}[bot]"},
+                                           "html_url": "https://gh/runs/77"}]}
+            if method == "GET":
+                return {"default_branch": "trunk"}
+            return None
+
+    github = fleetruns.GitHub(Caller(), lambda: "read", lambda repo: f"dispatch:{repo}")
+    branch = github.default_branch(repository)
+    runs = github.runs(repository, file)
+    github.dispatch(repository, file, branch, {})
+    fleet.adapter = SimpleNamespace(asked=asked, branch=branch, runs=runs)
 
 
 @when("the engine restarts")
@@ -179,9 +278,9 @@ def restarts(fleet: SimpleNamespace) -> None:
     _runner(fleet)
 
 
-def _client(fleet: SimpleNamespace) -> TestClient:
+def _client(fleet: SimpleNamespace, runner: Any = True) -> TestClient:
     return TestClient(create_app(fleet.engine, None, None, None, site=SITE, key=b"k" * 32, clock=lambda: fleet.now,
-                                 fleet_runs=fleet.runner))
+                                 fleet_runs=fleet.runner if runner is True else runner))
 
 
 def _headers(email: str, origin: str = SITE) -> dict[str, str]:
@@ -194,12 +293,17 @@ def opens(fleet: SimpleNamespace, email: str, moment: str) -> None:
     fleet.response = _client(fleet).get("/fleet-runs", headers=_headers(email))
 
 
+@when(parsers.parse('"{email}" opens the fleet runs page of an engine that starts none'))
+def opens_none(fleet: SimpleNamespace, email: str) -> None:
+    fleet.response = _client(fleet, runner=None).get("/fleet-runs", headers=_headers(email))
+
+
 @when(parsers.parse('"{email}" presses Run {name} now at {moment}'))
-def presses(fleet: SimpleNamespace, email: str, name: str, moment: str, origin: str = SITE) -> None:
+def presses(fleet: SimpleNamespace, email: str, name: str, moment: str, origin: str = SITE, owner: str = "") -> None:
     import hashlib
     import hmac
     fleet.now = _at(moment)
-    token = hmac.new(b"k" * 32, "\n".join(["fleet-run", email, name]).encode(), hashlib.sha256).hexdigest()
+    token = hmac.new(b"k" * 32, "\n".join(["fleet-run", owner or email, name]).encode(), hashlib.sha256).hexdigest()
     fleet.response = _client(fleet).post(f"/fleet-runs/{name}/run", data={"token": token},
                                          headers=_headers(email, origin), follow_redirects=False)
 
@@ -207,6 +311,11 @@ def presses(fleet: SimpleNamespace, email: str, name: str, moment: str, origin: 
 @when(parsers.parse('"{email}" presses Run {name} now at {moment}, from another site'))
 def presses_elsewhere(fleet: SimpleNamespace, email: str, name: str, moment: str) -> None:
     presses(fleet, email, name, moment, origin="https://elsewhere.example")
+
+
+@when(parsers.parse('"{email}" presses Run {name} now at {moment}, with another person\'s form'))
+def presses_theirs(fleet: SimpleNamespace, email: str, name: str, moment: str) -> None:
+    presses(fleet, email, name, moment, owner="someone@example.com")
 
 
 @then("no workflow was dispatched")
@@ -286,3 +395,30 @@ def refused(fleet: SimpleNamespace, text: str) -> None:
 @then(parsers.parse("the press is refused with {status:d}"))
 def refused_status(fleet: SimpleNamespace, status: int) -> None:
     assert fleet.response.status_code == status
+
+
+@then("the log says nothing")
+def log_silent(fleet: SimpleNamespace) -> None:
+    assert fleet.lines == [] and fleet.runner.problem == ""
+
+
+@then(parsers.parse('the refusal says "{text}"'))
+def refusal_says(fleet: SimpleNamespace, text: str) -> None:
+    assert fleet.refusal == text
+
+
+@then(parsers.parse('"{name}" has {count:d} fleet rows'))
+def row_count(fleet: SimpleNamespace, name: str, count: int) -> None:
+    rows = [r for r in fleet.ledger.load()["rows"] if r["run"] == name]
+    assert [r["state"] for r in rows] == ["not-started"] * count, rows
+
+
+@then("the Caller was asked, in order:")
+def caller_asked(fleet: SimpleNamespace, datatable: list[list[str]]) -> None:
+    assert fleet.adapter.asked == [[c.strip() for c in row] for row in datatable[1:]]
+
+
+@then(parsers.parse('the adapter read the default branch "{branch}" and run {id_:d} by "{actor}"'))
+def adapter_read(fleet: SimpleNamespace, branch: str, id_: int, actor: str) -> None:
+    assert fleet.adapter.branch == branch
+    assert [(r["id"], r["actor"], r["url"]) for r in fleet.adapter.runs] == [(id_, actor, f"https://gh/runs/{id_}")]
