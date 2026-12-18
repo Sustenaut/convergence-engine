@@ -6,7 +6,9 @@
 # CALL_LOG_METRIC_SECONDS (the engine's heartbeat metric; unset or empty: none) and
 # CALL_LOG_DEADLINE_SECONDS (the call log's deadline; unset or empty: a file every two
 # minutes) and CONVERGENCE_IMAGE (the executor image a Job walks in; unset or empty: a run that
-# needs a Job is refused) are repository variables pubrules.json declares: their values are kept in the
+# needs a Job is refused) and CONVERGENCE_RELEASE_IMAGE (the image a release's cut Job runs in,
+# named by its digest, ghcr.io/sustenaut/convergence-release@sha256:...; unset or empty: a
+# verified release is not cut) are repository variables pubrules.json declares: their values are kept in the
 # owner's state repository, and a change there sets them with `pubfleet variables --apply`
 # and runs this workflow.
 name: deploy
@@ -41,5 +43,6 @@ jobs:
         kustomize edit add configmap settings \
           --from-literal="CALL_LOG_METRIC_SECONDS=$(var CALL_LOG_METRIC_SECONDS)" \
           --from-literal="CALL_LOG_DEADLINE_SECONDS=$(var CALL_LOG_DEADLINE_SECONDS)" \
-          --from-literal="CONVERGENCE_IMAGE=$(var CONVERGENCE_IMAGE)"
+          --from-literal="CONVERGENCE_IMAGE=$(var CONVERGENCE_IMAGE)" \
+          --from-literal="CONVERGENCE_RELEASE_IMAGE=$(var CONVERGENCE_RELEASE_IMAGE)"
     secrets: inherit
