@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "floors": [
+    {
+      "ecosystem": "crates",
+      "package": "serde_json",
+      "min": "1.0.157",
+      "added": "2026-12-10",
+      "advisories": [
+        {
+          "id": "RUSTSEC-2026-0649",
+          "source": "rustsec",
+          "affected": [
+            {
+              "introduced": "1.0.131",
+              "fixed": "1.0.157"
+            }
+          ]
+        },
+        {
+          "id": "RUSTSEC-2026-0650",
+          "source": "rustsec",
+          "affected": [
+            {
+              "introduced": "1.0.29",
+              "fixed": "1.0.157"
+            }
+          ]
+        },
+        {
+          "id": "RUSTSEC-2026-0659",
+          "source": "rustsec",
+          "affected": [
+            {
+              "introduced": "1.0.105",
+              "fixed": "1.0.156"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "package": "minimatch",
+      "min": "11.0.10",
+      "added": "2026-12-10",
+      "advisories": [
+        {
+          "id": "GHSA-c859-jr93-m5j4",
+          "aliases": [
+            "CVE-2026-140006"
+          ],
+          "source": "ghsa-reviewed",
+          "affected": [
+            {
+              "introduced": "7.4.0",
+              "fixed": "11.0.8"
+            }
+          ]
+        },
+        {
+          "id": "GHSA-hqmv-qgp3-jx75",
+          "aliases": [
+            "CVE-2026-140007"
+          ],
+          "source": "ghsa-reviewed",
+          "affected": [
+            {
+              "introduced": "11.0.3",
+              "fixed": "11.0.8"
+            }
+          ]
+        },
+        {
+          "id": "GHSA-cf2h-pxjq-68xw",
+          "aliases": [
+            "CVE-2026-140008"
+          ],
+          "source": "ghsa-reviewed",
+          "affected": [
+            {
+              "introduced": "11.0.0",
+              "fixed": "11.0.7"
+            }
+          ]
+        },
+        {
+          "id": "GHSA-3924-r96c-gp9w",
+          "aliases": [
+            "CVE-2026-141514"
+          ],
+          "source": "ghsa-reviewed",
+          "affected": [
+            {
+              "introduced": "11.0.6",
+              "fixed": "11.0.10"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "package": "semver",
+      "min": "7.8.6",
+      "added": "2026-12-16",
+      "advisories": [
+        {
+          "id": "GHSA-rfgr-cjwv-66j6",
+          "aliases": [
+            "CVE-2026-137201"
+          ],
+          "source": "ghsa-reviewed",
+          "affected": [
+            {
+              "introduced": "0",
+              "fixed": "5.7.3"
+            },
+            {
+              "introduced": "6.0.0",
+              "fixed": "6.3.2"
+            },
+            {
+              "introduced": "7.0.0",
+              "fixed": "7.8.6"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
