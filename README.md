@@ -351,6 +351,19 @@ make functional   # the Gherkin suite, 100% line coverage
 make check        # and pubrules sync --check
 ```
 
+## Fleet runs
+
+A state repository's `fleet-runs.json` (pubfleet's shape, checked by `pubfleet fleet-runs
+--check` in its CI) names the fleet-wide workflows the engine starts: at their times (UTC),
+within `late_after_minutes` after, or when a file it names changes on main. fleetruns.py's
+docstring has the rules: a journal row (head `convergence.fleet-runs`) is written before each
+`workflow_dispatch`, the run GitHub made is then found (event `workflow_dispatch`, the
+engine's App, created at or after the row) and followed to its end; one run in flight per
+workflow, a due time waits and is skipped, and said, once its lateness runs out; a cancelled
+run's time stays open. The dispatch token is minted per dispatch, `actions: write` on that one
+repository. `/fleet-runs` shows each run, its next time and its latest starts, with a Run now
+for the role convergence (the declared inputs only; refused while one is in flight).
+
 ## The nightly upgrade check
 
 A state repository declares it in `upgrade-checks.json` beside state.json (upgrades.py's docstring has

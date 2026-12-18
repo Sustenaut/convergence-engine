@@ -104,6 +104,13 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                         Ledger(plane, head=UPGRADES, name="upgrade-check.json"), site=s.site)
     upgrades.start()
     threading.Thread(target=upgrades.loop, args=(stop,), daemon=True, name="upgrade checks").start()
+    from .fleetruns import HEAD as FLEET_RUNS, FleetRuns, GitHub as FleetGitHub
+    # Fleet runs: the fleet-wide workflows a state repository's fleet-runs.json asks to start on time.
+    fleet_runs = FleetRuns(engine, FleetGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read, tokens.dispatch),
+                           Ledger(plane, head=FLEET_RUNS, name="fleet-run.json"),
+                           app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"), site=s.site)
+    fleet_runs.start()
+    threading.Thread(target=fleet_runs.loop, args=(stop,), daemon=True, name="fleet runs").start()
     from .audits import HEAD as AUDITS, AuditCommits
     from .workflows import GitHubReads, Workflows
     # Audit commits: a labelled pull request's report, for pubrules' audit workflow's run.
@@ -134,7 +141,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
     return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
-                      releases=releases, signing=signing, cuts=cuts)
+                      releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

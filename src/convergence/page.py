@@ -25,6 +25,8 @@ They show what the walks found and change nothing, but for the buttons named her
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
     POST /runs/ID/again                       an upgrade check's head checked again, next night (upgrades.py)
+    /fleet-runs                               the fleet-wide runs fleet-runs.json declares: times, next, last
+    POST /fleet-runs/NAME/run                 a person's Run now of one of them (fleetruns.py)
     POST /requests                            a caller's request (a bearer token, no sign-in)
     GET /requests/ID                          its state, for the caller that asked
     POST /audit-commits                       an audit report committed to its labelled PR (audits.py)
@@ -63,7 +65,7 @@ from collections.abc import Callable
 from html import escape
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -317,7 +319,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
-               signing: Any = None, cuts: Any = None) -> FastAPI:
+               signing: Any = None, cuts: Any = None, fleet_runs: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -871,6 +873,52 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if refused:
             return JSONResponse({"refused": refused}, status_code=409, headers=HEADERS)
         return JSONResponse({"again": "on the next round inside its window"}, status_code=202, headers=HEADERS)
+
+    @app.get("/fleet-runs")
+    def fleet_runs_page(request: Request) -> HTMLResponse:
+        """Each declared fleet run: its workflow, times, the next one, its latest starts, and Run now."""
+        if fleet_runs is None:
+            return _page("Fleet runs", "<p>This engine starts no fleet runs.</p>", 503)
+        actor = person(request)
+        body = ""
+        runs = fleet_runs.view()  # reads the files: their problem is this look's, not the last tick's
+        if fleet_runs.problem:
+            body += f"<p class=missing>{escape(fleet_runs.problem)}</p>"
+        for run in runs:
+            when = ", ".join(run["at"]) + " UTC" if run["at"] else "no time"
+            if run["days"]:
+                when += f" on {', '.join(run['days'])}"
+            if run["changed"]:
+                when += f"; when {', '.join(run['changed'])} changes"
+            inputs = ", ".join(f"{k}={v}" for k, v in sorted(run["inputs"].items())) or "none"
+            label = f"Run {run['name']} now"
+            why = "" if actor else "Sign in with the role convergence to start a run"
+            pressed = _unusable(label, why, f"fleet-{run['name']}") if why else (
+                f'<form method="post" action="/fleet-runs/{escape(run["name"])}/run">'
+                f'<input type="hidden" name="token" value="{token("fleet-run", actor, run["name"])}">'
+                f"<button>{escape(label)}</button></form>")
+            rows = [[escape(r["at"]), escape(r["kind"] + (f" {r['slot']}" if r.get("slot") else "")), escape(r["by"]),
+                     (f'<a href="{escape(r["url"])}">{escape(r["state"])}</a>' if r.get("url") else escape(r["state"]))
+                     + (f" <span class=why>{escape(r['why'])}</span>" if r.get("why") else "")]
+                    for r in run["rows"]]
+            body += (f"<h2 id=\"{escape(run['name'])}\">{escape(run['name'])}</h2>"
+                     + (f"<p>{escape(run['description'])}</p>" if run["description"] else "")
+                     + f"<p><code>{escape(run['workflow'])}</code>, inputs {escape(inputs)}. {escape(when)}, "
+                       f"late after {run['late_after_minutes']} minutes. Next: {escape(run['next'] or 'none')}.</p>"
+                     + pressed + _table(["Asked", "Why", "By", "State"], rows, "Not started yet."))
+        return _page("Fleet runs", body or "<p>No state repository declares a fleet run.</p>")
+
+    @app.post("/fleet-runs/{name}/run")
+    async def fleet_run_now(name: str, request: Request):
+        """A person's Run now: the declared workflow and inputs, dispatched unless one is in flight."""
+        actor = actor_of(request)
+        form = await form_of(request)
+        if not hmac.compare_digest(form.get("token", ""), token("fleet-run", actor, name)):
+            raise HTTPException(403, "the form has expired, or is someone else's: open the page again")
+        refused = fleet_runs.run_now(name, actor) if fleet_runs is not None else "this engine starts no fleet runs"
+        if refused:
+            return _page("Fleet runs", f"<p class=missing>Not started: {escape(refused)}</p>", status=409)
+        return RedirectResponse(f"/fleet-runs#{quote(name)}", status_code=303)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")
     async def cancel_need(id_: str, name: str, request: Request) -> JSONResponse:

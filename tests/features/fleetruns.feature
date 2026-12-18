@@ -1,0 +1,238 @@
+Feature: Fleet runs, started by the engine at their times
+  release-state's fleet-runs.json names the fleet-wide workflows the engine dispatches:
+  at their times (UTC), within late_after_minutes after, or when a file they name
+  changes. Each start is a journal row written before the dispatch, so a restart never
+  dispatches twice; the run GitHub made is then found (event workflow_dispatch, the
+  engine's App, created at or after the row) and followed to its end. One run in
+  flight per workflow: a due time waits while one is, and is skipped once its
+  lateness runs out. A person may Run now from the page.
+
+  Background:
+    Given release-state declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "02:41", late after 60 minutes
+    And the fleet runner, first looking at 2026-12-18T00:00:00Z
+
+  Scenario: Nothing starts before the time
+    When the fleet runner looks at 2026-12-18T02:40:00Z
+    Then no workflow was dispatched
+
+  Scenario: At its time the run is journaled, then dispatched, then followed to its end
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then "fleet-nightly.yml" was dispatched on "main" with the inputs "{}"
+    And the journal was written before the dispatch
+    And the last fleet row of "nightly" is "dispatched", for the time 2026-12-18T02:41:00Z, by "schedule"
+    Given GitHub shows the engine's run 501 of "fleet-nightly.yml", created at 2026-12-18T02:42:03Z, "in_progress"
+    When the fleet runner looks at 2026-12-18T02:43:00Z
+    Then the last fleet row of "nightly" is "in_progress", its GitHub run 501
+    Given GitHub's run 501 ended "success"
+    When the fleet runner looks at 2026-12-18T05:00:00Z
+    Then the last fleet row of "nightly" is "success", its GitHub run 501
+    And "fleet-nightly.yml" was dispatched 1 time
+
+  Scenario: A restart after the row was written dispatches nothing again
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the engine restarts
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+
+  Scenario: A run someone else started is not taken for the engine's
+    Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T02:42:01Z, "completed"
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    Then the last fleet row of "nightly" is "dispatched", its GitHub run 0
+
+  Scenario: A due time waits while the workflow has a run in flight, then starts
+    Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T02:30:00Z, "in_progress"
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then no workflow was dispatched
+    And the fleet runner said "nightly: waits, GitHub shows a run of Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml queued or in progress"
+    Given GitHub's run 400 ended "success"
+    When the fleet runner looks at 2026-12-18T03:00:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+
+  Scenario: A time whose lateness runs out with no start is skipped, and said
+    Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T02:30:00Z, "in_progress"
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the fleet runner looks at 2026-12-18T03:45:00Z
+    Then no workflow was dispatched
+    And the last fleet row of "nightly" is "skipped", for the time 2026-12-18T02:41:00Z, by "schedule"
+
+  Scenario: A cancelled run leaves its time open, so it starts again
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Given GitHub shows the engine's run 501 of "fleet-nightly.yml", created at 2026-12-18T02:42:03Z, "completed"
+    And GitHub's run 501 ended "cancelled"
+    When the fleet runner looks at 2026-12-18T02:43:00Z
+    And the fleet runner looks at 2026-12-18T02:44:00Z
+    Then "fleet-nightly.yml" was dispatched 2 times
+
+  Scenario: A refused dispatch is journaled and tried again while the time is open
+    Given GitHub refuses the next dispatch
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then the last fleet row of "nightly" is "not-started", for the time 2026-12-18T02:41:00Z, by "schedule"
+    When the fleet runner looks at 2026-12-18T02:43:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+    And the last fleet row of "nightly" is "dispatched", for the time 2026-12-18T02:41:00Z, by "schedule"
+
+  Scenario: A time before the engine first looked is not skipped
+    Given the fleet runner, first looking at 2026-12-18T05:00:00Z
+    When the fleet runner looks at 2026-12-18T05:01:00Z
+    Then no workflow was dispatched
+    And no fleet row was written
+
+  Scenario: A change to a named file starts the run, once per change
+    Given release-state's fleet run "nightly" also starts when "floors.json" changes
+    When the fleet runner looks at 2026-12-18T10:00:00Z
+    Then no workflow was dispatched
+    Given release-state's "floors.json" changes
+    When the fleet runner looks at 2026-12-18T10:01:00Z
+    And GitHub shows the engine's run 502 of "fleet-nightly.yml", created at 2026-12-18T10:01:02Z, "completed"
+    And GitHub's run 502 ended "success"
+    And the fleet runner looks at 2026-12-18T10:02:00Z
+    And the fleet runner looks at 2026-12-18T10:03:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+    And the last fleet row of "nightly" is "success", its GitHub run 502
+
+  Scenario Outline: A file the engine can't start runs from starts nothing, and says why
+    Given release-state's fleet-runs.json is <fault>
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then no workflow was dispatched
+    And the log says "<said>"
+
+    Examples:
+      | fault                        | said                                              |
+      | not JSON                     | Sustenaut/release-state/fleet-runs.json is not JSON |
+      | of another owner's workflow  | is not sustenaut's                                |
+      | of the version 2             | version must be 1                                 |
+
+  # --- The page --------------------------------------------------------------------------
+
+  Scenario: The page shows each run, its next time, and Run now for a person with the role
+    When "ops@example.com" opens the fleet runs page at 2026-12-18T01:00:00Z
+    Then the page shows "fleet-nightly.yml" and "Next: 2026-12-18T02:41:00Z"
+    And it has a "Run nightly now" button
+
+  Scenario: Run now dispatches the declared inputs, journaled with the person
+    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+    And the last fleet row of "nightly" is "dispatched", by "ops@example.com"
+
+  Scenario: Run now is refused while the workflow has a run in flight
+    Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T09:30:00Z, "in_progress"
+    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z
+    Then the press is refused, saying "queued or in progress"
+    And no workflow was dispatched
+
+  Scenario: Run now from another site is refused
+    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z, from another site
+    Then the press is refused with 403
+    And no workflow was dispatched
+
+  # --- What can go wrong ----------------------------------------------------------------
+
+  Scenario: A state repository without the file declares no run, and says nothing
+    Given release-state has no fleet-runs.json
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then no workflow was dispatched
+    And the log says nothing
+
+  Scenario: A run declared by two state repositories starts once, from the first, and is said
+    Given "Sustenaut/release-state-2" also declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "03:41", late after 60 minutes
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+    And the log says "Sustenaut/release-state-2/fleet-runs.json: run nightly is declared twice; the first one stands"
+
+  Scenario: A journal that refuses a row stops the look, and says why
+    Given the journal refuses rows
+    When the fleet runner looks at 2026-12-18T02:42:00Z, and is refused
+    Then no workflow was dispatched
+    And the refusal says "the fleet-runs journal refused a row (StorageDown)"
+
+  Scenario: GitHub that can't be read starts nothing, and is said
+    Given GitHub can't be read
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then no workflow was dispatched
+    And the fleet runner said "nightly: GitHub could not be read (RuntimeError)"
+
+  Scenario: A started run is followed again once GitHub can be read
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And GitHub can't be read
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    Then the fleet runner said "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml: GitHub could not be read (RuntimeError)"
+    And the last fleet row of "nightly" is "dispatched", its GitHub run 0
+
+  Scenario: A dispatch whose run never shows is journaled lost, and its time is not started again
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the fleet runner looks at 2026-12-18T02:53:00Z
+    Then the fleet runner said "nightly: lost"
+    And the last fleet row of "nightly" is "lost", for the time 2026-12-18T02:41:00Z, by "schedule"
+    And "fleet-nightly.yml" was dispatched 1 time
+
+  Scenario: An engine stopped between the row and the dispatch finds the run if GitHub made it
+    Given the engine stops during the next dispatch
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the engine restarts
+    And GitHub shows the engine's run 501 of "fleet-nightly.yml", created at 2026-12-18T02:42:03Z, "in_progress"
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    Then the last fleet row of "nightly" is "in_progress", its GitHub run 501
+
+  Scenario: An engine stopped between the row and the dispatch starts the time again if GitHub made no run
+    Given the engine stops during the next dispatch
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the engine restarts
+    And the fleet runner looks at 2026-12-18T02:53:00Z
+    Then the fleet runner said "nightly: not-started"
+    And "fleet-nightly.yml" was dispatched 1 time
+    And the last fleet row of "nightly" is "dispatched", for the time 2026-12-18T02:41:00Z, by "schedule"
+
+  Scenario: A followed run GitHub no longer lists keeps its last state
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And GitHub shows the engine's run 501 of "fleet-nightly.yml", created at 2026-12-18T02:42:03Z, "in_progress"
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    And GitHub no longer lists run 501
+    And the fleet runner looks at 2026-12-18T02:44:00Z
+    Then the last fleet row of "nightly" is "in_progress", its GitHub run 501
+
+  Scenario: A time is tried at most three times
+    Given GitHub refuses the next 3 dispatches
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    And the fleet runner looks at 2026-12-18T02:44:00Z
+    And the fleet runner looks at 2026-12-18T02:45:00Z
+    Then no workflow was dispatched
+    And "nightly" has 3 fleet rows
+
+  Scenario: Through the engine's Caller, runs and the default branch are read with the rounds' token, a dispatch is sent with one minted for its repository
+    When the fleet runs adapter reads "Sustenaut/release-controlplane" and dispatches "fleet-nightly.yml" on its default branch
+    Then the Caller was asked, in order:
+      | token        | method | path                                                                                  | operation |
+      | read         | GET    | /repos/Sustenaut/release-controlplane                                                 |           |
+      | read         | GET    | /repos/Sustenaut/release-controlplane/actions/workflows/fleet-nightly.yml/runs?per_page=30 |           |
+      | dispatch:release-controlplane | POST | /repos/Sustenaut/release-controlplane/actions/workflows/fleet-nightly.yml/dispatches | dispatch  |
+    And the adapter read the default branch "trunk" and run 77 by "sustenaut-convergence[bot]"
+
+  # --- The page, when it can't --------------------------------------------------------------
+
+  Scenario: The page shows a run's days, the files it starts on, and what is wrong with a file
+    Given release-state's fleet run "nightly" runs on "mon,thu"
+    And release-state's fleet run "nightly" also starts when "floors.json" changes
+    And "Sustenaut/release-state-2" also declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "03:41", late after 60 minutes
+    When "ops@example.com" opens the fleet runs page at 2026-12-18T01:00:00Z
+    Then the page shows "on mon, thu; when floors.json changes" and "declared twice"
+
+  Scenario: An engine that starts no fleet runs says so
+    When "ops@example.com" opens the fleet runs page of an engine that starts none
+    Then the press is refused with 503
+
+  Scenario: Run now of a run nobody declared is refused
+    When "ops@example.com" presses Run weekly now at 2026-12-18T10:00:00Z
+    Then the press is refused, saying "no run weekly is declared"
+
+  Scenario: Run now with another person's form is refused
+    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z, with another person's form
+    Then the press is refused with 403
+    And no workflow was dispatched
+
+  Scenario: Run now while the engine's own start is in flight is refused
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And "ops@example.com" presses Run nightly now at 2026-12-18T02:45:00Z
+    Then the press is refused, saying "is in flight"
+    And "fleet-nightly.yml" was dispatched 1 time

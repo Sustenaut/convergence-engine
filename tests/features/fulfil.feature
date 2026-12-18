@@ -38,6 +38,12 @@ Feature: A person's Fulfil
     Then the result's "tokens" is "["ghs_1"]"
     And the result's "asked.0" is "{"permissions": {"actions": "read"}, "repositories": ["pubrel"]}"
 
+  Scenario: A fleet run's token may write Actions in one repository, and nothing else
+    Given GitHub's token mint
+    When the fleet-run token for release-controlplane is asked for
+    Then the result's "tokens" is "["ghs_1"]"
+    And the result's "asked.0" is "{"permissions": {"actions": "write"}, "repositories": ["release-controlplane"]}"
+
   Scenario: A release's members token may read team memberships, and nothing else
     Given GitHub's token mint
     When the members token is asked for
