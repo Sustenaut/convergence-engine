@@ -13,6 +13,13 @@ cd /work/repo
 git config http.https://github.com/.extraheader "$(basic "$GITHUB_TOKEN")"
 git config user.name "$APPROVED_BY"
 git config user.email "$APPROVED_BY@users.noreply.github.com"
+# The image's one toolchain is read-only: say so plainly, not as rustup's permission denial.
+if [ -f rust-toolchain.toml ]; then
+  PINNED=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+  HAVE=$(cd / && rustc --version | cut -d' ' -f2)  # outside the pin, so rustup runs its default
+  [ -z "$PINNED" ] || [ "$PINNED" = "$HAVE" ] || {
+    echo "this release image has Rust $HAVE; $REPOSITORY pins $PINNED: rebuild the release image" >&2; exit 1; }
+fi
 # The repository's own pinned pubrules, which its release.json's checks run.
 make venv
 cat > /work/bin/release-sign <<'SIGN'
