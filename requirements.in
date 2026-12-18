@@ -6,6 +6,6 @@
 # App's installation tokens (github-app, which signs with cryptography).
 pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.27.6/pubint-0.27.6-py3-none-any.whl
 # pubdeploy: its need machine (pubdeploy.machine), which says each move a live run's need may make.
-pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.18.1/pubdeploy-0.18.1-py3-none-any.whl
+pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.19.0/pubdeploy-0.19.0-py3-none-any.whl
 fastapi==0.142.2
 uvicorn==0.54.0
