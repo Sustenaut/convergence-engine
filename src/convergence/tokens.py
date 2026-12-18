@@ -1,7 +1,8 @@
 """The GitHub App's installation tokens: one that may only read, for the rounds; one with
 the write permissions the needs use, for a person's Fulfil alone; and one for an access
 proposal, which may push a branch and open a pull request in one repository and nothing else;
-one for a commit status on one repository (the nightly upgrade check's); one for an audit
+one for a commit status on one repository (the nightly upgrade check's); one for a fleet run's
+workflow_dispatch on one repository; one for an audit
 report's commit on one repository; and, for a release's checks, one that reads a run's
 approvals on one repository and one that reads team memberships.
 
@@ -43,6 +44,9 @@ AUDIT = {"contents": "write"}
 # release squad's membership, in the organization. Each minted for that release, never given to a
 # Job, and not kept.
 APPROVALS = {"actions": "read"}
+# What a fleet run's start needs (fleetruns.py): one workflow_dispatch on one repository. Minted
+# for that dispatch and that repository alone, never given to a Job, and not kept.
+DISPATCH = {"actions": "write"}
 MEMBERS = {"members": "read"}
 CORPUS = {"contents": "read"}
 CORPUS_REPOSITORY = "publet-corpus"  # the parent corpus a release Job builds against
@@ -97,6 +101,11 @@ class Tokens:
         """An audit commit's token: contents write on that repository (its name) alone, minted
         for that commit."""
         return self._mint(AUDIT, [repository])
+
+    def dispatch(self, repository: str) -> str:
+        """A fleet run's token: actions write on that repository (its name) alone, minted for one
+        workflow_dispatch."""
+        return self._mint(DISPATCH, [repository])
 
     def approvals(self, repository: str) -> str:
         """A release's token for its run's approvals: actions read on that repository alone."""

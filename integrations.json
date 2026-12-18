@@ -32,6 +32,7 @@
       "paths": [
         "release/cut.sh",
         "src/convergence/cuts.py",
+        "src/convergence/fleetruns.py",
         "src/convergence/proposals.py",
         "src/convergence/workflows.py",
         "tests/steps/upgrade_steps.py"
