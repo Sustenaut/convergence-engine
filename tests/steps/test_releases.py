@@ -14,7 +14,7 @@ from convergence.approvals import Ledger
 from convergence.callers import Requester
 from convergence.journals import Journals
 from convergence.page import create_app
-from convergence.releases import HEAD, Release, Releases
+from convergence.releases import HEAD, SCHEMA, Release, Releases
 from convergence.workflows import GitHubReads, Workflows
 
 from .github_fake import FakeGitHub
@@ -300,6 +300,22 @@ def journal_refuses_later(rel: ReleaseWorld) -> None:
 @then("the engine's log says the release's outcome was not journaled")
 def log_says(rel: ReleaseWorld) -> None:
     assert any("was not journaled" in line for line in rel.lines)
+
+
+@given(parsers.parse('an earlier engine journaled a "{state}" release'))
+def earlier_engine(rel: ReleaseWorld, state: str) -> None:
+    earlier = Ledger(rel.base.storage, head=HEAD, name="release.json")
+    earlier.load()
+    earlier.append({"schema": SCHEMA, "id": "earlier", "state": state})
+
+
+@given("the engine has restarted")
+def restarted(rel: ReleaseWorld) -> None:
+    old = rel.releases
+    rel.releases = Releases(old.workflows, old.github, old.actions_token, old.members_token,
+                            Ledger(rel.base.storage, head=HEAD, name="release.json"), clock=old.clock, log=old.log)
+    rel.releases.start()
+    rel.serve(rel.releases)
 
 
 @given("the engine has verified 200 releases of other runs")

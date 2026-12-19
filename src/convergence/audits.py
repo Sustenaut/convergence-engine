@@ -79,6 +79,10 @@ class AuditCommits:
         self.workflows, self.github, self.token, self.ledger = workflows, github, token, ledger
         self.clock, self.log = clock, log
 
+    def start(self) -> None:
+        """Where the journal ends, so the first event after a restart follows it."""
+        self.ledger.load()
+
     def commit(self, requester: Requester, body: Any) -> dict[str, Any]:
         """The outcome, as the run's answer: {"state": "committed", "commit": SHA} or
         {"state": "unchanged"}; a Refused says why not, and is journaled once the run counts."""

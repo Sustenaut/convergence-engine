@@ -136,6 +136,10 @@ class Releases:
         self._lock = threading.Lock()
         self.on_verified: Callable[[Release], None] | None = None  # cuts.Cuts.start, where this engine cuts
 
+    def start(self) -> None:
+        """Where the journal ends, so the first event after a restart follows it; releases stay in memory only."""
+        self.ledger.load()
+
     def ask(self, requester: Requester, body: Any) -> Release:
         """A release verified, or refused; a Refused before the run counts stores nothing."""
         self.workflows.check(requester, WORKFLOW, EVENTS)
