@@ -18,6 +18,12 @@ Feature: Audit commits for labelled pull requests
     And the write named no blob
     And the audit journal holds "committing", "committed"
 
+  Scenario: A repository's immutable subject claim is let in, with its own ids
+    Given the audit run's token has an immutable sub
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 201
+    And the audit commit is "committed"
+
   Scenario: A report the branch already holds is not committed again
     Given the branch already holds that report
     When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
@@ -123,6 +129,7 @@ Feature: Audit commits for labelled pull requests
       | nothing else                                     | audit/pubrel.md       | the head         | 400    | bad-path                 |
       | the audit run's token names another pull request | audit/pubrel-0.9.3.md | the head         | 403    | not-this-pr              |
       | the audit run's token's sub is another           | audit/pubrel-0.9.3.md | the head         | 403    | not-this-pr              |
+      | the audit run's token's immutable sub is another | audit/pubrel-0.9.3.md | the head         | 403    | not-this-pr              |
       | nothing else                                     | audit/pubrel-0.9.3.md | an older commit  | 409    | report-of-another-commit |
       | nothing else                                     | audit/pubrel-0.9.3.md | no commit at all | 409    | report-of-another-commit |
       | nothing else                                     | audit/pubrel-0.9.3.md | no front matter  | 409    | report-of-another-commit |

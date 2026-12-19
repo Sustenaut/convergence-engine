@@ -74,6 +74,7 @@ Feature: Releases a squad member approved in GitHub
       | the sub of another environment           | 403    | not-this-environment  |
       | an immutable sub of another repository id | 403   | not-this-environment  |
       | an immutable sub of another environment  | 403    | not-this-environment  |
+      | an immutable sub without its owner's id  | 403    | not-this-environment  |
 
   Scenario Outline: A body that is not a release is refused, and nothing is journaled
     When the release run posts <body>

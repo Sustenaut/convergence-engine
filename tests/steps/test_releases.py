@@ -154,6 +154,8 @@ CHANGED = {
     "an immutable sub of another environment": {
         "repository_owner_id": "343693649",
         "sub": "repo:Sustenaut@343693649/pubrel@99:environment:release-pubint"},
+    "an immutable sub without its owner's id": {
+        "sub": "repo:Sustenaut@343693649/pubrel@99:environment:release-pubrel"},
 }
 
 
