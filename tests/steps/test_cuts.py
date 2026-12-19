@@ -455,9 +455,19 @@ def enqueued(cw: CutWorld, number: int, repo: str) -> None:
     assert {"enqueued": number} in [{k: v for k, v in c.items() if k != "at"} for c in cw.release.changes]
 
 
+@when(parsers.parse("{hours:d} hours pass"))
+def hours_pass(cw: CutWorld, hours: int) -> None:
+    cw.rel.base.now += hours * 3600
+
+
+@then("GitHub was asked to queue it once")
+def queued_once(cw: CutWorld) -> None:
+    assert [c["path"] for c in cw.rel.github.writes()] == ["/graphql"]
+
+
 @then(parsers.parse("pull request {number:d} is now {closed}"))
 def closed(cw: CutWorld, number: int, closed: str) -> None:
-    writes = [(c["method"], c["path"]) for c in cw.rel.github.writes()]
+    writes = [(c["method"], c["path"]) for c in cw.rel.github.writes() if c["path"] != "/graphql"]
     if closed == "left alone":
         assert writes == []
         return

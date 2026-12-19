@@ -74,7 +74,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 PUBLET = re.compile(r"(?:.+/)?publets/[^/]+/publet\.json")
 SECURITY_COLUMNS = ["kind", "name", "command", "tool", "result"]
 # A main whose ruleset merges only through its merge queue takes the pull request this way.
-ENQUEUE = "mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { id } } }"
+ENQUEUE = "mutation Enqueue($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { id } } }"
 BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale")
 
 # The Job's one command: the release image's script (release/cut.sh), which clones, signs
@@ -348,8 +348,7 @@ class Cuts:
             self.releases.end(release, "released", "")
             return
         message = merged.get("message") if isinstance(merged, dict) else ""
-        self.log(f"convergence: release {release.id}: GitHub refused the merge ({status}, {message}); "
-                 "looked at again next time")
+        self._refused(release, f"GitHub refused the merge ({status}, {message})")
 
     def _enqueue(self, release: Any, pull: dict) -> None:
         """A main that merges only through its merge queue: the pull request goes into the queue, once, as
@@ -369,10 +368,19 @@ class Cuts:
             "query": ENQUEUE, "variables": {"id": str(pull.get("node_id") or "")}}, operation="open-pr")
         errors = answer.get("errors") if isinstance(answer, dict) else None
         if status >= 300 or errors or not isinstance(answer, dict):
-            self.log(f"convergence: release {release.id}: GitHub did not queue the pull request ({status}, "
-                     f"{errors or answer}); looked at again next time")
+            self._refused(release, f"GitHub did not queue the pull request ({status}, {errors or answer})")
             return
         self.releases.note(release, {"enqueued": release.pr})
+        self._next[release.id] = self.clock() + WAITING
+
+    def _refused(self, release: Any, why: str) -> None:
+        """GitHub would not merge or queue the pull request: logged, asked again a minute later, and at the
+        release token's end the pull request is closed and the release fails, saying why."""
+        if self.clock() >= release.token_until:
+            self._close(release)
+            self.releases.end(release, "failed", f"{why[:300]}; the pull request was closed")
+            return
+        self.log(f"convergence: release {release.id}: {why}; looked at again next time")
         self._next[release.id] = self.clock() + WAITING
 
     def _close(self, release: Any) -> None:
