@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Mapping
+from typing import Any
 
 from .walker import PASSED
 
@@ -22,6 +23,14 @@ DATASET = "calls_convergence_engine"
 # Its reports name it "engine", as release-state's SLA block and so observability's
 # OBSERVABILITY_SENDERS name it (convergence_engine/engine), and as its calls do (the Caller's app).
 SENDER = "engine"
+
+
+def started(ledger: Any) -> Any:
+    """A journal-only ledger, at the event its head points at. Its next event follows that one
+    (If-Match); one that starts unloaded asks storage to move a head that has never moved, so
+    after a restart every append was refused (journal-refused) until the head was read."""
+    ledger.load()
+    return ledger
 
 
 def base_env(environ: Mapping[str, str]) -> dict[str, str]:
@@ -116,11 +125,11 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     from .workflows import GitHubReads, Workflows
     # Audit commits: a labelled pull request's report, for pubrules' audit workflow's run.
     reads = GitHubReads(caller, tokens.read)
-    audits = AuditCommits(Workflows(reads), reads, tokens.audit, Ledger(plane, head=AUDITS, name="audit-commit.json"))
+    audits = AuditCommits(Workflows(reads), reads, tokens.audit, started(Ledger(plane, head=AUDITS, name="audit-commit.json")))
     from .releases import HEAD as RELEASES, Releases
     # Releases: a squad member's approval in GitHub, verified (the cut comes with its Job).
     releases = Releases(Workflows(reads), reads, tokens.approvals, tokens.members,
-                        Ledger(plane, head=RELEASES, name="release.json"))
+                        started(Ledger(plane, head=RELEASES, name="release.json")))
     signing = None
     if os.environ.get("CONVERGENCE_RELEASE_CREDENTIAL_FILE"):
         import json
