@@ -622,12 +622,12 @@ pubbase==0.1.1 \
     --hash=sha256:5f987832796b05bce5e9de3ec2b09c5e5cf39f4230e9d9a03bd7b62b2c3f3bb2
 pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.19.0/pubdeploy-0.19.0-py3-none-any.whl \
     --hash=sha256:880d5267a744840f41bf519b1792b4d7b5ea80423217329ea496bb02114cecac
-pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.11.1/pubfleet-0.11.1-py3-none-any.whl \
-    --hash=sha256:ad99c272cf2ae121f2fae33e415712cfb53ee6773fa32c1c1dfb006136e6d06a
-pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.7/pubint-0.27.7-py3-none-any.whl \
-    --hash=sha256:2ec5cfa54e4b387710f3ff0dc7041f5fad7f90ea6a8ac17bc48480108229f0d8
-pubrules==0.64.1 \
-    --hash=sha256:6b4f16ee19e1a41b2b7a0953b2370755bb80961deb22f1cbbad65548433fcfb3
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.12.0/pubfleet-0.12.0-py3-none-any.whl \
+    --hash=sha256:c8f3795dff70cfa7af9ae5c00e6ffc378cc5996d3bd05b822d132525cefd4f6c
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.8/pubint-0.27.8-py3-none-any.whl \
+    --hash=sha256:e017a0c3d358e9dc702fd3d392be74dbe0bd1068f54ebc1bdb4490f7d06e6f1d
+pubrules==0.65.0 \
+    --hash=sha256:2b80c6dd74f7c3596a99204cc35b817f53cdb53fd8b084f5f52017e00e5d65ab
 pubsec @ https://github.com/Sustenaut/pubsec/releases/download/v0.9.0/pubsec-0.9.0-py3-none-any.whl \
     --hash=sha256:f5ce87d0a9a57f27b700e67ab8584d964be10e21fecedaede5cd2a2cb0883951
 pubtestrules==0.4.0 \
@@ -876,9 +876,9 @@ six==1.17.0 \
 sortedcontainers==2.4.0 \
     --hash=sha256:25caa5a06cc30b6b83d11423433f65d1f9d76c4c6a0c90e3379eaa43b9bfdb88 \
     --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0
-starlette==1.10.0 \
-    --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4 \
-    --hash=sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b
+starlette==1.11.1 \
+    --hash=sha256:46888dc77b765c260339ff1e0a60e99af9b3b7b2c99406f82659aa38d2fa289a \
+    --hash=sha256:7a64dce8da5876dbb8d5d2e973c1c46e72afcdaa1ad69635a8162913e60c3649
 typing-inspection==0.4.5 \
     --hash=sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7 \
     --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
