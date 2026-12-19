@@ -43,7 +43,10 @@ subjects: [{kind: ServiceAccount, name: app, namespace: convergence}]
 # host, so "GitHub, the engine and the registries only" (engine-release-cut.md) is HTTPS
 # anywhere here: what holds a token misused is R3 (/cut takes only the approved release).
 # The cluster's own addresses are left out, so the Job cannot reach the API server or
-# another namespace's pods.
+# another namespace's pods. One exception: this cluster's public address is its own node,
+# so a call to the engine (convergence.sustenaut.eu, the node's IP) is rewritten to the
+# ingress controller's pod, Traefik's websecure port in kube-system, and only that is let
+# through. The engine itself still takes calls only from its proxy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -63,3 +66,10 @@ spec:
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
       ports:
         - {port: 443, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {port: 8443, protocol: TCP}
