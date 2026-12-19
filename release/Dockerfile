@@ -25,6 +25,9 @@ ARG CARGO_DENY=0.22.3 CARGO_VET=0.10.5
 # branch and checks each release's own security record.
 ARG PUB_TAG=v0.6.1
 ARG PUBREL_TAG=v0.10.0
+# pub is built from a clone of its tag, not `cargo install --git`: pub --version names a
+# release only where `git describe` finds its tag, or in a cargo checkout under a `.cargo`
+# home, and this image's CARGO_HOME is /usr/local/cargo. pubrel refuses an unreleased pub.
 # build-essential and cmake build aws-lc-sys, which pub's ML-DSA-87 signing links.
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates make \
       build-essential cmake pkg-config \
@@ -39,7 +42,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-cer
     && export CARGO_HOME=/usr/local/cargo \
     && cargo install --locked cargo-deny --version "${CARGO_DENY}" \
     && cargo install --locked cargo-vet --version "${CARGO_VET}" \
-    && cargo install --locked --git https://github.com/Sustenaut/publet --tag "${PUB_TAG}" publet-cli \
+    && git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${PUB_TAG}" https://github.com/Sustenaut/publet /tmp/publet \
+    && cargo install --locked --path /tmp/publet/porcelain \
     && cargo install --locked --git https://github.com/Sustenaut/pubrel --tag "${PUBREL_TAG}" pubrel \
     && rm -rf /usr/local/cargo/registry /usr/local/cargo/git /tmp/* \
     && chmod -R a+rX /usr/local/rustup /usr/local/cargo
