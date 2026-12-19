@@ -25,6 +25,12 @@ Feature: A release's cut Job has its objects signed with the approver's KMS key
     And the release journal's last event is signing the claim
     And KMS signed 1 mu
 
+  Scenario: An object publet names by sha2-256, such as a domain generation, is signed too
+    When the cut Job asks for a signature of a claim, named by its sha2-256 identifier
+    Then the answer is 200
+    And the signature verifies over the claim with the approver's public key
+    And KMS signed 1 mu
+
   Scenario: The security claim that records this approval is signed, and its cut commit kept
     When the cut Job asks for a signature of a security claim recording this approval, cut at "e" * 40
     Then the answer is 200

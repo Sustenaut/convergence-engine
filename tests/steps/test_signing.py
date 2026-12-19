@@ -172,6 +172,13 @@ def asks_claim(sw: SignWorld) -> None:
     sw.post(sw.request(claim()))
 
 
+@when("the cut Job asks for a signature of a claim, named by its sha2-256 identifier")
+def asks_claim_sha256(sw: SignWorld) -> None:
+    body = sw.request(claim())
+    body["message_id"] = cid_of(claim(), "sha2-256")
+    sw.post(body)
+
+
 @when("the cut Job asks for a signature of bytes that are not CBOR")
 def asks_bytes(sw: SignWorld) -> None:
     sw.post(sw.request(b"\xff not cbor"))
