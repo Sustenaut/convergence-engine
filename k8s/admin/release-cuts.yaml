@@ -54,8 +54,9 @@ metadata:
   namespace: releases
 spec:
   podSelector: {}
+  # Ingress with no rules: nothing may reach a cut Job. No `ingress: []`: the API server
+  # stores no empty list, so it would differ from the file on every check.
   policyTypes: [Ingress, Egress]
-  ingress: []
   egress:
     - ports:
         - {port: 53, protocol: UDP}
