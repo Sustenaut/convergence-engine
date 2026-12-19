@@ -25,11 +25,14 @@ make venv
 cat > /work/bin/release-sign <<'SIGN'
 #!/bin/sh
 # PUB_SIGNER: pub's request and its object on stdin, the signature (hex) on stdout.
-curl -fsS --retry 3 -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
-  --data-binary @- "$ENGINE/releases/$RELEASE/sign" | python3 -c 'import json,sys; print(json.load(sys.stdin)["signature"])'
+# A refusal's reason goes to stderr, which pub shows: curl -f alone would hide it.
+answer=$(curl -sS --retry 3 --fail-with-body -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
+  --data-binary @- "$ENGINE/releases/$RELEASE/sign") || { echo "the engine refused to sign: $answer" >&2; exit 1; }
+printf '%s' "$answer" | python3 -c 'import json,sys; print(json.load(sys.stdin)["signature"])'
 SIGN
 chmod +x /work/bin/release-sign
-curl -fsS -H "Authorization: Bearer $RELEASE_TOKEN" "$ENGINE/releases/$RELEASE/key" > /work/key.json
+curl -sS --fail-with-body -H "Authorization: Bearer $RELEASE_TOKEN" "$ENGINE/releases/$RELEASE/key" > /work/key.json \
+  || { cat /work/key.json; exit 1; }
 # The corpus signs as the one ML-DSA-87 key release.json enrols for the approver: pubrel
 # refuses a login with none, or several, and says why.
 AUTHOR=$(pubrel signer --package "$PACKAGE" "$APPROVED_BY")
@@ -50,5 +53,5 @@ pubrel prepare --package "$PACKAGE" --approved-by "$APPROVED_BY" --approval "$AP
 cat /work/prepare.out
 PR=$(grep -o 'https://github.com/[^ ]*/pull/[0-9]*' /work/prepare.out | tail -1 | sed 's#.*/##')
 HEAD=$(gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha)
-curl -fsS -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
+curl -sS --fail-with-body -H "Authorization: Bearer $RELEASE_TOKEN" -H 'Content-Type: application/json' \
   --data "{\"pr\": $PR, \"head_sha\": \"$HEAD\"}" "$ENGINE/releases/$RELEASE/cut"

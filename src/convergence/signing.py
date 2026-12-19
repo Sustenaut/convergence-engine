@@ -67,11 +67,21 @@ class Kms(Protocol):
     def sign_mu(self, package: str, login: str, mu: bytes) -> bytes: ...
 
 
-def cid_of(data: bytes) -> str:
-    """publet's identifier of `data`: `pub:sha2-384:` and the digest in lower-case base32,
-    unpadded."""
-    digest = base64.b32encode(hashlib.sha384(data).digest()).decode().rstrip("=").lower()
-    return f"pub:sha2-384:{digest}"
+def cid_of(data: bytes, hash_name: str = "sha2-384") -> str:
+    """publet's identifier of `data`: `pub:sha2-384:` (or, for the objects publet still
+    names by it, such as domains, generations and legacy keys, `pub:sha2-256:`) and the
+    digest in lower-case base32, unpadded."""
+    digest = base64.b32encode(HASHES[hash_name](data).digest()).decode().rstrip("=").lower()
+    return f"pub:{hash_name}:{digest}"
+
+
+HASHES = {"sha2-384": hashlib.sha384, "sha2-256": hashlib.sha256}
+
+
+def names(message_id: Any, data: bytes) -> bool:
+    """Whether `message_id` is publet's identifier of `data`, under either hash publet names
+    objects by: both digest exactly these bytes."""
+    return isinstance(message_id, str) and any(message_id == cid_of(data, h) for h in HASHES)
 
 
 def signed_message(purpose: str, target: bytes) -> bytes:
@@ -174,7 +184,7 @@ class Signing:
             raise Refused(400, "bad-target") from None
         if not target or len(target) > TARGET_BYTES:
             raise Refused(413, "target-too-large")
-        if body["message_id"] != cid_of(target):
+        if not names(body["message_id"], target):
             raise Refused(400, "not-this-target")
         if not hmac.compare_digest(public, self._public(release)):
             raise Refused(403, "not-the-enrolled-key")
