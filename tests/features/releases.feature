@@ -26,6 +26,12 @@ Feature: Releases a squad member approved in GitHub
     Then the answer is 201
     And the release is "verified", approved by "Schryer", to be signed with "release-pubrel-schryer"
 
+  Scenario: A repository's immutable subject claim is let in, with its own ids
+    Given the release run's token has an immutable sub
+    When the release run asks for a release of "pubrel"
+    Then the answer is 201
+    And the release is "verified", approved by "Schryer", to be signed with "release-pubrel-schryer"
+
   Scenario: The run that asked reads its release, and no other run does
     Given the release run asked for a release of "pubrel"
     When the release run reads its release
@@ -66,6 +72,9 @@ Feature: Releases a squad member approved in GitHub
       | another environment                      | 403    | not-this-environment  |
       | no environment                           | 403    | not-this-environment  |
       | the sub of another environment           | 403    | not-this-environment  |
+      | an immutable sub of another repository id | 403   | not-this-environment  |
+      | an immutable sub of another environment  | 403    | not-this-environment  |
+      | an immutable sub without its owner's id  | 403    | not-this-environment  |
 
   Scenario Outline: A body that is not a release is refused, and nothing is journaled
     When the release run posts <body>

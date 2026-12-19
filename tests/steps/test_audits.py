@@ -208,6 +208,10 @@ CHANGED = {
     "the event push": {"event_name": "push"},
     "names another pull request": {"ref": "refs/pull/8/merge"},
     "'s sub is another": {"sub": f"repo:{REPO}:environment:release-pubrel"},
+    "an immutable sub": {"repository_owner_id": "343693649",
+                         "sub": "repo:Sustenaut@343693649/pubrel@99:pull_request"},
+    "'s immutable sub is another": {"repository_owner_id": "343693649",
+                                    "sub": "repo:Sustenaut@343693649/pubrel@100:pull_request"},
 }
 
 
@@ -216,7 +220,7 @@ def token_has(audit: AuditWorld, changed: str) -> None:
     audit.claims.update(CHANGED[changed])
 
 
-@given(parsers.re(r"the audit run's token(?P<changed> names another pull request|'s sub is another)"))
+@given(parsers.re(r"the audit run's token(?P<changed> names another pull request|'s sub is another|'s immutable sub is another)"))
 def token_names(audit: AuditWorld, changed: str) -> None:
     audit.claims.update(CHANGED[changed.strip()])
 

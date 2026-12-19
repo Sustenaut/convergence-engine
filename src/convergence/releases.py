@@ -150,7 +150,7 @@ class Releases:
         if requester.ref != MAIN:
             raise Refused(403, "not-main")
         if requester.environment != environment \
-                or requester.sub != f"repo:{requester.repository}:environment:{environment}":
+                or not requester.sub_is(f"environment:{environment}"):
             raise Refused(403, "not-this-environment")
         with self._lock:
             for earlier in self.releases.values():

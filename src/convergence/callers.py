@@ -45,7 +45,7 @@ LEEWAY = 60  # clock skew allowed on exp and nbf
 SA_PREFIX = "system:serviceaccount:"
 # The claims a run of pubrules' own workflows is checked by (workflows.py), recorded as they are.
 WORKFLOW_CLAIMS = ("ref", "sub", "event_name", "environment", "job_workflow_ref", "job_workflow_sha",
-                   "run_attempt")
+                   "run_attempt", "repository_owner_id")
 # The k3s server's ServiceAccount token issuer (shared-infra's infra/k8s-jwks.json).
 CLUSTER_ISSUER = "https://kubernetes.default.svc.cluster.local"
 
@@ -76,6 +76,7 @@ class Requester:
     job_workflow_ref: str = ""
     job_workflow_sha: str = ""
     run_attempt: str = ""
+    repository_owner_id: str = ""
     # A person's bearer token (TeamRealm): their realm subject id and the roles its
     # access claim carries, which say the groups whose gates they may read.
     subject: str = ""
@@ -99,6 +100,16 @@ class Requester:
             return (self.repository_id, self.run_id) == (other.repository_id, other.run_id)
         return self.name == other.name
 
+    def sub_is(self, rest: str) -> bool:
+        """Whether the token's `sub` is this repository's, then `:rest`. GitHub writes it as
+        `repo:OWNER/NAME:rest`, or, for a repository that uses immutable subject claims, as
+        `repo:OWNER@OWNER_ID/NAME@REPOSITORY_ID:rest`, whose ids must be the token's own."""
+        owner, _, name = self.repository.partition("/")
+        forms = {f"repo:{self.repository}:{rest}"}
+        if self.repository_owner_id and self.repository_id:
+            forms.add(f"repo:{owner}@{self.repository_owner_id}/{name}@{self.repository_id}:{rest}")
+        return self.kind == "github" and self.sub in forms
+
     def reads(self, group: str) -> bool:
         """Whether this is a person in `group`, who may read that group's gates and how they
         were decided, as its members may see them on the page."""
@@ -113,7 +124,8 @@ class Requester:
                                   ("event_name", self.event_name), ("environment", self.environment),
                                   ("job_workflow_ref", self.job_workflow_ref),
                                   ("job_workflow_sha", self.job_workflow_sha),
-                                  ("run_attempt", self.run_attempt)) if v}
+                                  ("run_attempt", self.run_attempt),
+                                  ("repository_owner_id", self.repository_owner_id)) if v}
 
     @classmethod
     def from_record(cls, data: dict[str, str]) -> Requester:
