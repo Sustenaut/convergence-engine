@@ -104,11 +104,12 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                         Ledger(plane, head=UPGRADES, name="upgrade-check.json"), site=s.site)
     upgrades.start()
     threading.Thread(target=upgrades.loop, args=(stop,), daemon=True, name="upgrade checks").start()
-    from .fleetruns import HEAD as FLEET_RUNS, FleetRuns, GitHub as FleetGitHub
+    from .fleetruns import HEAD as FLEET_RUNS, TENANT as FLEET_FACTS, FleetRuns, GitHub as FleetGitHub
     # Fleet runs: the fleet-wide workflows a state repository's fleet-runs.json asks to start on time.
     fleet_runs = FleetRuns(engine, FleetGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read, tokens.dispatch),
                            Ledger(plane, head=FLEET_RUNS, name="fleet-run.json"),
-                           app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"), site=s.site)
+                           app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"), site=s.site,
+                           buffer=plane.for_tenant(FLEET_FACTS))
     fleet_runs.start()
     threading.Thread(target=fleet_runs.loop, args=(stop,), daemon=True, name="fleet runs").start()
     from .audits import HEAD as AUDITS, AuditCommits

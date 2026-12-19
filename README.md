@@ -268,7 +268,7 @@ Actions: only the read account's token can read them, and only that child holds 
 | What | Where | For |
 |---|---|---|
 | GitHub App "Sustenaut convergence" (`github-app.json`): contents write and pull requests write (access proposals alone: `tokens.py` mints those for one proposal on release-state; a round's and a Fulfil's tokens name their permissions, without them); members read (a release's squad check alone); metadata read; actions write (`deploy.rollout`, `service.health`: dispatching the deploy workflow), secrets write (`github.secret`, `github.deploy-settings`), variables write (`github.variable`, `github.gate`), environments write (`github.deploy-settings` in an environment), deployments write (`auth.access`: each apply recorded as a deployment in the environment `access`, which a round's check reads back) | Bitwarden `convergence-app-id`, `-app-key`, `-installation-id`; Secret `convergence-github-app` | the clones and `gh` in the walks: a round's token is minted with the read permissions alone, pull requests read among them for the access page's open proposals (`tokens.py`), a Fulfil's with the write permissions its needs use, a proposal's with contents and pull requests on release-state, an audit commit's with contents write on that one repository, a release's with actions read on its repository (the run's approvals) and with members read (the squad) |
-| The ServiceAccount's projected token, audience storage.sustenaut.eu | `/var/run/secrets/storage/token` | principal `k8s:convergence/app`: reads and writes tenant `plane`, writes `need-states` and `calls-convergence-engine` |
+| The ServiceAccount's projected token, audience storage.sustenaut.eu | `/var/run/secrets/storage/token` | principal `k8s:convergence/app`: reads and writes tenant `plane`, writes `need-states`, `fleet-runs` and `calls-convergence-engine` |
 | A read-only Bitwarden machine account's token (optional) | Bitwarden `convergence-bitwarden-read-token`; Secret `convergence-bitwarden` | `./pubsec run`, so the bitwarden.* needs are checked |
 | The write machine account's token, read and write on Sustenaut (optional) | Secret `convergence-bitwarden-write`, put there by hand (no item in Sustenaut, which the read account sees) | a Fulfil's walk alone, as `PUBSEC_WRITE_TOKEN_FILE`: `bitwarden.generated` and the other needs that write to Bitwarden |
 | A projected token for Google, audience `convergence-google-read` | `/var/run/secrets/google-read/token` | gcloud's credential, without a key (`google.py`): traded through shared-infra's Workload Identity pool `convergence` for `convergence-key-reader`, which views the project (accounts, keys, Workload Identity bindings); every walk, a Fulfil's too, gets it, since no walk makes a Google key |
@@ -363,6 +363,13 @@ workflow, a due time waits and is skipped, and said, once its lateness runs out;
 run's time stays open. The dispatch token is minted per dispatch, `actions: write` on that one
 repository. `/fleet-runs` shows each run, its next time and its latest starts, with a Run now
 for the role convergence (the declared inputs only; refused while one is in flight).
+
+Each look also writes facts for observability's `fleet_run_silent` and `fleet_run_unstarted`
+rules, into storage's `fleet-runs` buffer (loaded into BigQuery's `convergence.fleet_runs`): a
+`look` per run every 30 minutes and at once when its file's commit changes, announcing its next
+time, and a `start` each time a row's state changes. A row's `why` is cut to 300 characters in
+its fact by the engine; `by`, a person's email on a Run now, is in the fact only and never in a
+signal. A put storage refuses is logged and dropped; the journal is the record.
 
 ## The nightly upgrade check
 

@@ -28,11 +28,27 @@ Every EVERY seconds the loop looks:
 A person's Run now (POST /fleet-runs/NAME/run, the role convergence) starts a run with the
 declared inputs only, journaled with their email; it is refused while that workflow has a run
 in flight, and is no time's start, so the next time still runs.
+
+Facts, for observability's fleet_run_silent and fleet_run_unstarted rules (the need-states
+pattern of facts.py: the engine says what it saw, the rules are observability's). Put in the
+buffer of storage's tenant `fleet-runs` (inbox/fleet-runs/), loaded by the integrations ingest
+pod into BigQuery's `convergence.fleet_runs`:
+
+- a `look` per declared run every LOOK_EVERY seconds, and at once when its file's commit
+  changes, announcing the run's next time and the commit it read: a run with no recent look
+  means this loop stopped, and a time announced but never started means it missed one;
+- a `start` each time a row's state changes, the newest of a row's facts its state.
+
+A row's `why` is cut to WHY characters here, by the engine. `by` (a person's email) is in the
+fact only: observability never carries it into a signal. A file that could not be put is said
+in the log and dropped: the journal is the record, and the next look follows.
 """
 
 from __future__ import annotations
 
 import datetime
+import hashlib
+import io
 import json
 import threading
 import time
@@ -40,6 +56,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
+import fastavro
 from pubfleet.fleet_runs import due, problems, slots
 
 from .approvals import JournalRefused
@@ -52,6 +69,29 @@ LOST = 600.0  # a dispatch with no run found after this long is journaled lost
 TRIES = 3  # dispatches of one time, at most, a cancelled or refused one included
 OPEN = ("dispatching", "dispatched", "queued", "in_progress", "waiting", "requested", "pending")
 RETRY = ("cancelled", "not-started")  # a time's row that does not end the time; lost might have run
+LOOK_EVERY = 1800.0  # a look fact per run this often: observability calls a run silent after 120 minutes
+WHY = 300  # characters of a row's why in its fact
+
+TENANT = "fleet-runs"
+FOLDER = "inbox/fleet-runs/"
+_TIME = {"type": "long", "logicalType": "timestamp-micros"}
+# The columns of convergence.fleet_runs; the same as pubint's FLEET_RUN_SCHEMA, which loads it.
+SCHEMA = fastavro.parse_schema({
+    "type": "record", "name": "fleet_run", "fields": [
+        {"name": "observed_at", "type": _TIME},
+        {"name": "kind", "type": "string"},
+        {"name": "run", "type": "string"},
+        {"name": "workflow", "type": "string"},
+        {"name": "state_repository", "type": "string"},
+        {"name": "state_commit", "type": "string"},
+        {"name": "slot", "type": ["null", _TIME]},
+        {"name": "late_after_minutes", "type": "long"},
+        {"name": "start_kind", "type": "string"},
+        {"name": "state", "type": "string"},
+        {"name": "why", "type": "string"},
+        {"name": "github_run", "type": "long"},
+        {"name": "by", "type": "string"},
+    ]})
 
 
 def _iso(moment: float) -> str:
@@ -64,6 +104,31 @@ def _epoch(text: str) -> float:
 
 def _utc(moment: float) -> datetime.datetime:
     return datetime.datetime.fromtimestamp(moment, datetime.UTC)
+
+
+def encode(found: list[dict[str, Any]]) -> bytes:
+    """Facts as one file; the same facts always give the same bytes."""
+    out = io.BytesIO()
+    marker = hashlib.sha256(repr(sorted(map(repr, found))).encode()).digest()[:16]
+    fastavro.writer(out, SCHEMA, found, codec="deflate", sync_marker=marker)
+    return out.getvalue()
+
+
+def decode(data: bytes) -> list[dict[str, Any]]:
+    return list(fastavro.reader(io.BytesIO(data)))
+
+
+def place(moment: float, data: bytes) -> str:
+    return f"{FOLDER}{time.strftime('%Y-%m-%d/%H%M%S', time.gmtime(moment))}-{hashlib.sha256(data).hexdigest()[:16]}.avro"
+
+
+def refusal(error: Exception, repository: str) -> str:
+    """A dispatch's refusal, for its row: GitHub's answer, and what most likely caused it."""
+    text = f"{type(error).__name__}: {str(error)[:200]}"
+    if "app-token" in text and "HTTP 422" in text:
+        text += (f" (GitHub would not mint the token: does the engine App's installation have Actions write"
+                 f" and access to {repository}?)")
+    return text
 
 
 def parts(workflow: str) -> tuple[str, str]:
@@ -100,9 +165,13 @@ class GitHub:
 
 
 class FleetRuns:
-    def __init__(self, engine: Any, github: Any, ledger: Any, *, app: str, site: str = "",
+    def __init__(self, engine: Any, github: Any, ledger: Any, *, app: str, site: str = "", buffer: Any = None,
                  log: Callable[[str], None] = print, clock: Callable[[], float] = time.time):
         self.engine, self.github, self.ledger, self.app, self.site = engine, github, ledger, app, site
+        self.buffer = buffer
+        self.told: dict[tuple[str, str], str] = {}  # (key, at) -> the state a start fact last said
+        self.looked: dict[str, tuple[float, str]] = {}  # run -> when its last look fact was, and its commit
+        self.facts: list[dict[str, Any]] = []  # facts not yet put
         self.log, self.clock = log, clock
         self.rows: list[dict[str, Any]] = []
         self.blobs: dict[str, str] = {}  # NAME:PATH -> the blob last seen at main
@@ -117,12 +186,61 @@ class FleetRuns:
         self.rows = list(document.get("rows") or [])
         self.blobs = dict(document.get("blobs") or {})
         self.since = str(document.get("since") or _iso(self.clock()))
+        self.told = {(r["key"], r["at"]): r["state"] for r in self.rows}  # said before this start
 
     def _write(self) -> None:
         try:
             self.ledger.append({"schema": 1, "since": self.since, "blobs": self.blobs, "rows": self.rows[-KEEP:]})
         except JournalRefused as e:
             raise JournalRefused(f"the fleet-runs journal refused a row ({e})") from None
+        for row in self.rows[-KEEP:]:  # each row whose state changed since its last fact
+            if self.told.get((row["key"], row["at"])) != row["state"]:
+                self.told[(row["key"], row["at"])] = row["state"]
+                self.facts.append(row)
+
+    # --- The facts
+
+    def _fact(self, kind: str, now: float, **found: Any) -> dict[str, Any]:
+        fact = {"observed_at": _utc(now), "kind": kind, "run": "", "workflow": "", "state_repository": "",
+                "state_commit": "", "slot": None, "late_after_minutes": 0, "start_kind": "", "state": "", "why": "",
+                "github_run": 0, "by": ""}
+        fact.update(found)
+        return fact
+
+    def _look(self, name: str, run: dict[str, Any], now: float) -> None:
+        """A look fact for `run` when its last is LOOK_EVERY old or read another commit."""
+        when, commit = self.looked.get(name, (0.0, ""))
+        if now - when < LOOK_EVERY and commit == run["commit"]:
+            return
+        self.looked[name] = (now, run["commit"])
+        upcoming = next(slots(run, _utc(now), _utc(now) + datetime.timedelta(days=8)), None)
+        self.facts.append(self._fact("look", now, run=name, workflow=run["workflow"], state_repository=run["state"],
+                                     state_commit=run["commit"].rsplit("@", 1)[1], slot=upcoming,
+                                     late_after_minutes=run["late_after_minutes"]))
+
+    def _put(self, now: float) -> None:
+        """The facts gathered, as one file in the buffer: a row's newest state only."""
+        with self.lock:
+            gathered, self.facts = self.facts, []
+        newest: dict[Any, dict[str, Any]] = {}
+        for fact in gathered:
+            if "key" in fact:  # a row: its state as now, the one fact of it in this file
+                state, commit = fact["declared"].rsplit("@", 1)
+                newest[(fact["key"], fact["at"])] = self._fact(
+                    "start", now, run=fact["run"], workflow=fact["workflow"], state_repository=state,
+                    state_commit=commit, slot=_utc(_epoch(fact["slot"])) if fact["slot"] else None,
+                    late_after_minutes=int(fact.get("late_after_minutes") or 0), start_kind=fact["kind"],
+                    state=fact["state"], why=str(fact.get("why") or "")[:WHY], github_run=int(fact["github_run"]),
+                    by=fact["by"])
+            else:
+                newest[("look", fact["run"], fact["observed_at"])] = fact
+        if self.buffer is None or not newest:
+            return
+        data = encode(list(newest.values()))
+        try:
+            self.buffer.put_buffer(place(now, data), data)
+        except Exception as e:  # noqa: BLE001 - facts are best effort; the journal is the record
+            self.log(f"convergence: fleet runs: no facts put ({type(e).__name__})")
 
     # --- The file
 
@@ -175,6 +293,9 @@ class FleetRuns:
         for name, run in sorted(declared.items()):
             for key, kind, slot in self._wanted(name, run, now):
                 said.append(self._start(name, run, key, kind, slot, now))
+            with self.lock:
+                self._look(name, run, now)
+        self._put(now)
         return [s for s in said if s]
 
     def _wanted(self, name: str, run: dict[str, Any], now: float) -> list[tuple[str, str, str]]:
@@ -229,7 +350,7 @@ class FleetRuns:
             tries = len(self._rows(key))
             row = {"key": key, "run": name, "kind": kind, "slot": slot, "workflow": run["workflow"],
                    "inputs": dict(run.get("inputs") or {}), "declared": run["commit"], "by": by or "schedule",
-                   "at": _iso(now), "github_run": 0, "url": ""}
+                   "at": _iso(now), "github_run": 0, "url": "", "late_after_minutes": run["late_after_minutes"]}
             if kind == "skip":
                 row.update(state="skipped", why=f"no start within {run['late_after_minutes']} minutes of {slot}")
                 self.rows.append(row)
@@ -254,7 +375,7 @@ class FleetRuns:
             self.github.dispatch(repository, file, ref, row["inputs"])
         except Exception as e:  # noqa: BLE001 - journaled, and tried again while the time is open
             with self.lock:
-                row.update(state="not-started", why=f"{type(e).__name__}: {str(e)[:300]}")
+                row.update(state="not-started", why=refusal(e, repository))
                 self._write()
             self.log(f"convergence: fleet runs: {name}: not started: {row['why']}")
             return f"{name}: not started"
@@ -325,6 +446,7 @@ class FleetRuns:
             return f"no run {name} is declared"
         now = self.clock()
         said = self._start(name, run, f"{name}@person:{_iso(now)}", "person", "", now, by=actor)
+        self._put(now)
         return "" if said.endswith("dispatched") else said.split(": ", 1)[-1]
 
     # --- The page

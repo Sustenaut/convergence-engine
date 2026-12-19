@@ -236,3 +236,71 @@ Feature: Fleet runs, started by the engine at their times
     And "ops@example.com" presses Run nightly now at 2026-12-18T02:45:00Z
     Then the press is refused, saying "is in flight"
     And "fleet-nightly.yml" was dispatched 1 time
+
+  Scenario: A look announces each run's next time every 30 minutes, for observability
+    When the fleet runner looks at 2026-12-18T00:01:00Z
+    Then the fleet facts hold 1 looks of "nightly"
+    And the last look of "nightly" announces 2026-12-18T02:41:00Z, late after 60 minutes, at release-state's commit
+    When the fleet runner looks at 2026-12-18T00:30:00Z
+    Then the fleet facts hold 1 looks of "nightly"
+    When the fleet runner looks at 2026-12-18T00:31:00Z
+    Then the fleet facts hold 2 looks of "nightly"
+
+  Scenario: A new commit of the file is looked at at once
+    When the fleet runner looks at 2026-12-18T00:01:00Z
+    And release-state declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "03:10", late after 90 minutes
+    And the fleet runner looks at 2026-12-18T00:02:00Z
+    Then the fleet facts hold 2 looks of "nightly"
+    And the last look of "nightly" announces 2026-12-18T03:10:00Z, late after 90 minutes, at release-state's commit
+
+  Scenario: Each change of a start's state is a fact, its newest state only in each look
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then the fleet facts hold 1 starts of "nightly"
+    And the last start fact of "nightly" is "dispatched", a time start for 2026-12-18T02:41:00Z by "schedule", its GitHub run 0
+    And the last start fact of "nightly" is late after 60 minutes
+    Given GitHub shows the engine's run 501 of "fleet-nightly.yml", created at 2026-12-18T02:42:03Z, "in_progress"
+    When the fleet runner looks at 2026-12-18T02:43:00Z
+    And the fleet runner looks at 2026-12-18T02:44:00Z
+    Then the fleet facts hold 2 starts of "nightly"
+    And the last start fact of "nightly" is "in_progress", a time start for 2026-12-18T02:41:00Z by "schedule", its GitHub run 501
+
+  Scenario: A restart says no start again
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    And the engine restarts
+    And the fleet runner looks at 2026-12-18T02:43:00Z
+    Then the fleet facts hold 1 starts of "nightly"
+
+  Scenario: A skipped time is a fact, with why
+    Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T02:30:00Z, "in_progress"
+    When the fleet runner looks at 2026-12-18T03:45:00Z
+    Then the last start fact of "nightly" is "skipped", a skip start for 2026-12-18T02:41:00Z by "schedule", its GitHub run 0
+    And the last start fact of "nightly" says why "no start within 60 minutes of 2026-12-18T02:41:00Z"
+
+  Scenario: A token GitHub would not mint says what most likely caused it
+    Given GitHub refuses the next dispatch, saying "github.app-token mint-in-app: HTTP 422"
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then the last fleet row of "nightly" says why "does the engine App's installation have Actions write and access to Sustenaut/release-controlplane?"
+    And the last start fact of "nightly" is "not-started", a time start for 2026-12-18T02:41:00Z by "schedule", its GitHub run 0
+    And the last start fact of "nightly" says why "HTTP 422"
+
+  Scenario: A fact's why is cut to 300 characters by the engine
+    Given GitHub refuses the next dispatch, saying "github.app-token mint-in-app: HTTP 422 and then a very long answer from GitHub, said again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again"
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then every fleet fact's why is at most 300 characters, the row's longer
+
+  Scenario: Run now is a person's start fact, with their email in the fact only
+    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z
+    Then the last start fact of "nightly" is "dispatched", a person start for no time by "ops@example.com", its GitHub run 0
+
+  Scenario: Facts storage refuses are said and dropped; the journal is the record
+    Given storage refuses the fleet facts
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then the log says "convergence: fleet runs: no facts put (RuntimeError)"
+    And the last fleet row of "nightly" is "dispatched", for the time 2026-12-18T02:41:00Z, by "schedule"
+    And no fleet facts were put
+
+  Scenario: Without a buffer, no facts are put
+    Given the fleet runner has no buffer
+    When the fleet runner looks at 2026-12-18T02:42:00Z
+    Then "fleet-nightly.yml" was dispatched 1 time
+    And no fleet facts were put
