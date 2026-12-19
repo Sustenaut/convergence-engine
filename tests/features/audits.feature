@@ -37,6 +37,12 @@ Feature: Audit commits for labelled pull requests
     When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
     Then the answer is 201
 
+  Scenario: A run of an annotated tag names the tag object, as GitHub's token does
+    Given pubrules' tag v0.60.0 is annotated
+    And the audit run's token names the tag object as its workflow sha
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 201
+
   Scenario: The run's workflow claims are recorded with the request
     When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
     Then the audit journal's run records "job_workflow_ref", "job_workflow_sha", "event_name", "sub" and "ref"
@@ -73,6 +79,16 @@ Feature: Audit commits for labelled pull requests
 
   Scenario: An annotated tag that names no commit is refused
     Given pubrules' tag v0.60.0 is annotated, but its tag object is gone
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 403
+    And the answer is the JSON:
+      """
+      {"refused": "tag-moved"}
+      """
+
+  Scenario: An annotated tag that points at something other than a commit is refused
+    Given pubrules' tag v0.60.0 is annotated, but its tag object points at a tree
+    And the audit run's token names the tag object as its workflow sha
     When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
     Then the answer is 403
     And the answer is the JSON:
