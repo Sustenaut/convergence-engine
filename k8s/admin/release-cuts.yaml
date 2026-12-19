@@ -43,7 +43,11 @@ subjects: [{kind: ServiceAccount, name: app, namespace: convergence}]
 # host, so "GitHub, the engine and the registries only" (engine-release-cut.md) is HTTPS
 # anywhere here: what holds a token misused is R3 (/cut takes only the approved release).
 # The cluster's own addresses are left out, so the Job cannot reach the API server or
-# another namespace's pods.
+# another namespace's pods, with one exception: the shared Traefik. The engine's own
+# address (convergence.sustenaut.eu) is this server's public IP, and a pod's connection
+# to it is rewritten in the cluster to Traefik's pod on its websecure port 8443
+# (shared-infra's infra/cloud-init), which the rule for 443 anywhere does not match.
+# Without it the Job's first call to the engine (GET /releases/ID/key) is refused.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -63,3 +67,10 @@ spec:
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
       ports:
         - {port: 443, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {port: 8443, protocol: TCP}
