@@ -48,6 +48,23 @@ class Ledger:
         self.events.append("journal")
 
 
+class Buffer:
+    """Storage's buffer of the tenant fleet-runs: what was put, or a refusal."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        self.refuse = False
+
+    def put_buffer(self, place: str, data: bytes) -> dict[str, str]:
+        if self.refuse:
+            raise RuntimeError("storage said 503")
+        self.files[place] = data
+        return {"place": place}
+
+    def facts(self) -> list[dict[str, Any]]:
+        return [f for place in sorted(self.files) for f in fleetruns.decode(self.files[place])]
+
+
 class Stopped(BaseException):
     """The engine's pod stopped mid-dispatch: no `except Exception` catches it."""
 
@@ -58,6 +75,7 @@ class GitHub:
         self.runs_: dict[int, dict[str, Any]] = {}
         self.dispatched: list[tuple[str, str, str, dict[str, str]]] = []
         self.refuse_next = 0
+        self.refusal = "GitHub said 422"
         self.unreadable = False
         self.crash_next = False
 
@@ -75,7 +93,7 @@ class GitHub:
             raise Stopped()
         if self.refuse_next:
             self.refuse_next -= 1
-            raise RuntimeError("GitHub said 422")
+            raise RuntimeError(self.refusal)
         self.events.append("dispatch")
         self.dispatched.append((repository, file, ref, dict(inputs)))
 
@@ -102,6 +120,7 @@ def fleet(tmp_path: Path) -> SimpleNamespace:
     clone.mkdir()
     _git(clone, "init", "-q", "-b", "main")
     world = SimpleNamespace(events=events, ledger=Ledger(events), github=GitHub(events), clone=clone, lines=[],
+                            buffer=Buffer(), with_buffer=True,
                             engine=SimpleNamespace(settings=SimpleNamespace(states=[STATE]), clones=clones),
                             now=0.0, said=[], file={"version": 1, "runs": {}}, runner=None, response=None)
     return world
@@ -115,12 +134,14 @@ def _commit(fleet: SimpleNamespace) -> None:
 
 def _runner(fleet: SimpleNamespace) -> fleetruns.FleetRuns:
     fleet.runner = fleetruns.FleetRuns(fleet.engine, fleet.github, fleet.ledger, app=APP, site=SITE,
+                                       buffer=fleet.buffer if fleet.with_buffer else None,
                                        log=fleet.lines.append, clock=lambda: fleet.now)
     fleet.runner.start()
     return fleet.runner
 
 
 @given(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
+@when(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
 def declares(fleet: SimpleNamespace, name: str, workflow: str, at: str, late: int) -> None:
     fleet.file["runs"][name] = {"workflow": workflow, "at": [at], "late_after_minutes": late}
     _commit(fleet)
@@ -181,6 +202,22 @@ def run_ended(fleet: SimpleNamespace, id_: int, conclusion: str) -> None:
 @given("GitHub refuses the next dispatch")
 def refuses(fleet: SimpleNamespace) -> None:
     fleet.github.refuse_next = 1
+
+
+@given(parsers.parse('GitHub refuses the next dispatch, saying "{text}"'))
+def refuses_saying(fleet: SimpleNamespace, text: str) -> None:
+    fleet.github.refuse_next, fleet.github.refusal = 1, text
+
+
+@given("storage refuses the fleet facts")
+def buffer_refuses(fleet: SimpleNamespace) -> None:
+    fleet.buffer.refuse = True
+
+
+@given("the fleet runner has no buffer")
+def no_buffer(fleet: SimpleNamespace) -> None:
+    fleet.with_buffer = False
+    _runner(fleet)
 
 
 @given(parsers.parse("GitHub refuses the next {count:d} dispatches"))
@@ -422,3 +459,66 @@ def caller_asked(fleet: SimpleNamespace, datatable: list[list[str]]) -> None:
 def adapter_read(fleet: SimpleNamespace, branch: str, id_: int, actor: str) -> None:
     assert fleet.adapter.branch == branch
     assert [(r["id"], r["actor"], r["url"]) for r in fleet.adapter.runs] == [(id_, actor, f"https://gh/runs/{id_}")]
+
+
+def _facts(fleet: SimpleNamespace, kind: str, name: str) -> list[dict[str, Any]]:
+    return [f for f in fleet.buffer.facts() if f["kind"] == kind and f["run"] == name]
+
+
+def _iso(moment: Any) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ") if moment else ""
+
+
+@then(parsers.parse('the fleet facts hold {count:d} looks of "{name}"'))
+def looks_held(fleet: SimpleNamespace, count: int, name: str) -> None:
+    assert len(_facts(fleet, "look", name)) == count, fleet.buffer.facts()
+
+
+@then(parsers.parse('the last look of "{name}" announces {slot}, late after {late:d} minutes, at release-state\'s commit'))
+def look_says(fleet: SimpleNamespace, name: str, slot: str, late: int) -> None:
+    look = _facts(fleet, "look", name)[-1]
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=fleet.clone, capture_output=True, text=True,
+                          check=True).stdout.strip()
+    assert (_iso(look["slot"]), look["late_after_minutes"], look["state_repository"], look["state_commit"]) == (
+        slot, late, STATE, head), look
+    assert look["workflow"] == "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml"
+    assert look["start_kind"] == look["state"] == look["by"] == look["why"] == ""
+
+
+@then(parsers.parse('the fleet facts hold {count:d} starts of "{name}"'))
+def starts_held(fleet: SimpleNamespace, count: int, name: str) -> None:
+    assert len(_facts(fleet, "start", name)) == count, fleet.buffer.facts()
+
+
+@then(parsers.parse('the last start fact of "{name}" is "{state}", a {kind} start for {slot} by "{by}", its GitHub run {id_:d}'))
+def start_says(fleet: SimpleNamespace, name: str, state: str, kind: str, slot: str, by: str, id_: int) -> None:
+    fact = _facts(fleet, "start", name)[-1]
+    assert (fact["state"], fact["start_kind"], _iso(fact["slot"]) or "no time", fact["by"], fact["github_run"]) == (
+        state, kind, slot, by, id_), fact
+    assert fact["state_repository"] == STATE and len(fact["state_commit"]) == 40, fact
+
+
+@then(parsers.parse('the last start fact of "{name}" is late after {late:d} minutes'))
+def start_late(fleet: SimpleNamespace, name: str, late: int) -> None:
+    assert _facts(fleet, "start", name)[-1]["late_after_minutes"] == late
+
+
+@then(parsers.parse('the last start fact of "{name}" says why "{text}"'))
+def start_why(fleet: SimpleNamespace, name: str, text: str) -> None:
+    assert text in _facts(fleet, "start", name)[-1]["why"]
+
+
+@then(parsers.parse('the last fleet row of "{name}" says why "{text}"'))
+def row_why(fleet: SimpleNamespace, name: str, text: str) -> None:
+    assert text in _last(fleet, name)["why"]
+
+
+@then(parsers.parse("every fleet fact's why is at most {count:d} characters"))
+def why_cut(fleet: SimpleNamespace, count: int) -> None:
+    whys = [f["why"] for f in fleet.buffer.facts()]
+    assert whys and 0 < max(map(len, whys)) <= count
+
+
+@then("no fleet facts were put")
+def no_facts(fleet: SimpleNamespace) -> None:
+    assert fleet.buffer.files == {}
