@@ -130,7 +130,7 @@ class AuditCommits:
         if hashlib.sha256(data).hexdigest() != digest:
             raise Refused(400, "content-sha256-differs")
         record["content_sha256"] = digest
-        if requester.sub != f"repo:{requester.repository}:pull_request" \
+        if not requester.sub_is("pull_request") \
                 or requester.ref != f"refs/pull/{pr}/merge":
             raise Refused(403, "not-this-pr")
         if audited_commit(content) != head:

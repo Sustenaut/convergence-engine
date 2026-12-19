@@ -146,6 +146,14 @@ CHANGED = {
     "another environment": {"environment": "release-pubint"},
     "no environment": {"environment": None},
     "the sub of another environment": {"sub": f"repo:{REPO}:environment:release-pubint"},
+    "an immutable sub": {"repository_owner_id": "343693649",
+                         "sub": "repo:Sustenaut@343693649/pubrel@99:environment:release-pubrel"},
+    "an immutable sub of another repository id": {
+        "repository_owner_id": "343693649",
+        "sub": "repo:Sustenaut@343693649/pubrel@100:environment:release-pubrel"},
+    "an immutable sub of another environment": {
+        "repository_owner_id": "343693649",
+        "sub": "repo:Sustenaut@343693649/pubrel@99:environment:release-pubint"},
 }
 
 
