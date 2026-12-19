@@ -136,6 +136,44 @@ Feature: A verified release is cut by a Job of its own, and its pull request mer
       | the pull request was closed on GitHub                                     | the pull request was closed on GitHub without merging    | left alone                |
       | GitHub shows no pull request 17                                           | GitHub shows no such pull request                        | left alone                |
 
+  Scenario: A main that merges only through its merge queue gets the release pull request queued, once, as the App
+    Given the release is merging pull request 17 at "a" * 40
+    And main merges only through its merge queue, "ci / passed" passed, and GitHub says the pull request is "clean"
+    When the engine looks at its releases
+    Then pull request 17 was put in the merge queue with a token for "pubrel"
+    And the release is still "merging"
+    When 61 seconds pass
+    And the engine looks at its releases
+    Then pull request 17 was put in the merge queue with a token for "pubrel"
+    When the merge queue merges the pull request
+    And 61 seconds pass
+    And the engine looks at its releases
+    Then the release ends "released"
+
+  Scenario: A merge queue GitHub refuses leaves the release merging, the refusal logged, and asks again later
+    Given the release is merging pull request 17 at "a" * 40
+    And main merges only through its merge queue, "ci / passed" passed, and GitHub says the pull request is "clean"
+    And GitHub answers the queue request with errors
+    When the engine looks at its releases
+    Then the release is still "merging"
+    And the engine's log says it will look again
+
+  Scenario: A queued pull request the queue does not merge before the release token ends is closed, and the release fails
+    Given the release is merging pull request 17 at "a" * 40
+    And main merges only through its merge queue, "ci / passed" passed, and GitHub says the pull request is "clean"
+    And the engine looks at its releases
+    And 4 hours have passed
+    When the engine looks at its releases
+    Then the release ends "failed", saying "the merge queue did not merge the pull request in time; it was closed"
+
+  Scenario: A merge GitHub refuses leaves the release merging, the refusal logged
+    Given the release is merging pull request 17 at "a" * 40
+    And main requires "ci / passed", which passed, and GitHub says the pull request is "clean"
+    And GitHub refuses the merge with 405
+    When the engine looks at its releases
+    Then the release is still "merging"
+    And the engine's log says it will look again
+
   Scenario: A pull request merged on GitHub ends the release released
     Given the release is merging pull request 17 at "a" * 40
     And the pull request was merged on GitHub

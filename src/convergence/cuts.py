@@ -73,6 +73,8 @@ BRANCH = re.compile(r"release/v[0-9][0-9A-Za-z.+-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
 PUBLET = re.compile(r"(?:.+/)?publets/[^/]+/publet\.json")
 SECURITY_COLUMNS = ["kind", "name", "command", "tool", "result"]
+# A main whose ruleset merges only through its merge queue takes the pull request this way.
+ENQUEUE = "mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { id } } }"
 BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale")
 
 # The Job's one command: the release image's script (release/cut.sh), which clones, signs
@@ -335,12 +337,43 @@ class Cuts:
                 return
             self._next[release.id] = self.clock() + WAITING
             return
+        if any(isinstance(r, dict) and r.get("type") == "merge_queue" for r in rules):
+            self._enqueue(release, pull)
+            return
         token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
         status, merged = self.github.call("PUT", f"/repos/{repository}/pulls/{release.pr}/merge", token,
                                           body={"merge_method": "squash", "sha": head}, operation="open-pr")
         if status < 300 and isinstance(merged, dict) and merged.get("merged"):
             self.releases.note(release, {"merged": str(merged.get("sha") or "")})
             self.releases.end(release, "released", "")
+            return
+        message = merged.get("message") if isinstance(merged, dict) else ""
+        self.log(f"convergence: release {release.id}: GitHub refused the merge ({status}, {message}); "
+                 "looked at again next time")
+
+    def _enqueue(self, release: Any, pull: dict) -> None:
+        """A main that merges only through its merge queue: the pull request goes into the queue, once, as
+        the App; GitHub merges it when the queue's checks pass, and the next look sees it merged. One the
+        queue drops is held to the release token's end, then closed, like any rule the App cannot meet."""
+        if any("enqueued" in change for change in release.changes):  # journaled, so a restart keeps it
+            if self.clock() >= release.token_until:
+                self._close(release)
+                self.releases.end(release, "failed", "the merge queue did not merge the pull request in time; "
+                                  "it was closed")
+                return
+            self._next[release.id] = self.clock() + WAITING
+            return
+        repository = release.requester.repository
+        token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
+        status, answer = self.github.call("POST", "/graphql", token, body={
+            "query": ENQUEUE, "variables": {"id": str(pull.get("node_id") or "")}}, operation="open-pr")
+        errors = answer.get("errors") if isinstance(answer, dict) else None
+        if status >= 300 or errors or not isinstance(answer, dict):
+            self.log(f"convergence: release {release.id}: GitHub did not queue the pull request ({status}, "
+                     f"{errors or answer}); looked at again next time")
+            return
+        self.releases.note(release, {"enqueued": release.pr})
+        self._next[release.id] = self.clock() + WAITING
 
     def _close(self, release: Any) -> None:
         repository = release.requester.repository
