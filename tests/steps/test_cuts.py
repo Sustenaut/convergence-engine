@@ -239,6 +239,36 @@ def main_requires_state(cw: CutWorld, result: str, state: str) -> None:
     cw.rel.github.answer("PUT", f"{PULLS}/{cw.number}/merge", 200, {"merged": True, "sha": "m" * 40})
 
 
+@given(parsers.parse('main merges only through its merge queue, "ci / passed" passed, '
+                      'and GitHub says the pull request is "{state}"'))
+def merge_queue(cw: CutWorld, state: str) -> None:
+    cw.pull["node_id"] = "PR_kwDO17"
+    cw.checks("success", state)
+    rules = cw.rel.github.routes[("GET", f"/repos/{REPO}/rules/branches/main")][1]
+    rules.append({"type": "merge_queue", "parameters": {"merge_method": "SQUASH"}})
+    cw.rel.github.answer("POST", "/graphql", 200, {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}})
+
+
+@given("GitHub answers the queue request with errors")
+def queue_errors(cw: CutWorld) -> None:
+    cw.rel.github.answer("POST", "/graphql", 200, {"errors": [{"message": "Pull request is not mergeable"}]})
+
+
+@given(parsers.parse("GitHub refuses the merge with {status:d}"))
+def merge_refused(cw: CutWorld, status: int) -> None:
+    cw.rel.github.answer("PUT", f"{PULLS}/{cw.number}/merge", status, {"message": "Changes must be made through the merge queue"})
+
+
+@when("the merge queue merges the pull request")
+def queue_merged(cw: CutWorld) -> None:
+    merged_on_github(cw)
+
+
+@given("the engine looks at its releases")
+def given_looks(cw: CutWorld) -> None:
+    looks(cw)
+
+
 @given(parsers.parse('main requires "ci / passed", which {result}'))
 def main_requires(cw: CutWorld, result: str) -> None:
     cw.checks("success" if result == "passed" else "failure", "clean")
@@ -416,9 +446,28 @@ def merged(cw: CutWorld, number: int, head: str, repo: str) -> None:
     assert put["authorization"] == f"Bearer ghs_write_{repo}"
 
 
+@then(parsers.parse('pull request {number:d} was put in the merge queue with a token for "{repo}"'))
+def enqueued(cw: CutWorld, number: int, repo: str) -> None:
+    (post,) = cw.rel.github.writes()
+    assert post["method"] == "POST" and post["path"] == "/graphql"
+    assert "enqueuePullRequest" in post["body"]["query"] and post["body"]["variables"] == {"id": "PR_kwDO17"}
+    assert post["authorization"] == f"Bearer ghs_write_{repo}"
+    assert {"enqueued": number} in [{k: v for k, v in c.items() if k != "at"} for c in cw.release.changes]
+
+
+@when(parsers.parse("{hours:d} hours pass"))
+def hours_pass(cw: CutWorld, hours: int) -> None:
+    cw.rel.base.now += hours * 3600
+
+
+@then("GitHub was asked to queue it once")
+def queued_once(cw: CutWorld) -> None:
+    assert [c["path"] for c in cw.rel.github.writes()] == ["/graphql"]
+
+
 @then(parsers.parse("pull request {number:d} is now {closed}"))
 def closed(cw: CutWorld, number: int, closed: str) -> None:
-    writes = [(c["method"], c["path"]) for c in cw.rel.github.writes()]
+    writes = [(c["method"], c["path"]) for c in cw.rel.github.writes() if c["path"] != "/graphql"]
     if closed == "left alone":
         assert writes == []
         return
