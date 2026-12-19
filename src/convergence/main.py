@@ -117,10 +117,12 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     # Audit commits: a labelled pull request's report, for pubrules' audit workflow's run.
     reads = GitHubReads(caller, tokens.read)
     audits = AuditCommits(Workflows(reads), reads, tokens.audit, Ledger(plane, head=AUDITS, name="audit-commit.json"))
+    audits.start()
     from .releases import HEAD as RELEASES, Releases
     # Releases: a squad member's approval in GitHub, verified (the cut comes with its Job).
     releases = Releases(Workflows(reads), reads, tokens.approvals, tokens.members,
                         Ledger(plane, head=RELEASES, name="release.json"))
+    releases.start()
     signing = None
     if os.environ.get("CONVERGENCE_RELEASE_CREDENTIAL_FILE"):
         import json

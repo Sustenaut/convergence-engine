@@ -18,6 +18,13 @@ Feature: Audit commits for labelled pull requests
     And the write named no blob
     And the audit journal holds "committing", "committed"
 
+  Scenario: After a restart, an audit commit is journaled after the earlier engine's last event
+    Given an earlier engine journaled a "committed" audit commit
+    And the engine has restarted
+    When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head
+    Then the answer is 201
+    And the audit journal holds "committed", "committing", "committed"
+
   Scenario: A repository's immutable subject claim is let in, with its own ids
     Given the audit run's token has an immutable sub
     When the audit run asks to commit "audit/pubrel-0.9.3.md" audited at the head

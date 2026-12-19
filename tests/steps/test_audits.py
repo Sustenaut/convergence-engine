@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Ledger
-from convergence.audits import HEAD, AuditCommits
+from convergence.audits import HEAD, SCHEMA, AuditCommits
 from convergence.journals import Journals
 from convergence.page import create_app
 from convergence.workflows import GitHubReads, Workflows
@@ -329,6 +329,23 @@ def github_fails(audit: AuditWorld, fails: str, code: str | None) -> None:
 @when(parsers.parse('the ServiceAccount integrations:app asks to commit "{path}"'))
 def account_asks(audit: AuditWorld, path: str) -> None:
     audit.post({"pr": 7, "path": path}, bearer=SA_TOKEN)
+
+
+@given(parsers.parse('an earlier engine journaled a "{outcome}" audit commit'))
+def earlier_engine(audit: AuditWorld, outcome: str) -> None:
+    earlier = Ledger(audit.base.storage, head=HEAD, name="audit-commit.json")
+    earlier.load()
+    earlier.append({"schema": SCHEMA, "outcome": outcome})
+
+
+@given("the engine has restarted")
+def restarted(audit: AuditWorld) -> None:
+    old = audit.audits
+    audit.audits = AuditCommits(old.workflows, old.github, old.token,
+                                Ledger(audit.base.storage, head=HEAD, name="audit-commit.json"),
+                                clock=old.clock, log=old.log)
+    audit.audits.start()
+    audit.serve(audit.audits)
 
 
 @given("the engine commits no audit reports")

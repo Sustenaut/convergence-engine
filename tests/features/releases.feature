@@ -164,6 +164,13 @@ Feature: Releases a squad member approved in GitHub
       """
     And there are no releases
 
+  Scenario: After a restart, a release is journaled after the earlier engine's last event
+    Given an earlier engine journaled a "verified" release
+    And the engine has restarted
+    When the release run asks for a release of "pubrel"
+    Then the answer is 201
+    And the release journal holds "verified", "verifying", "verified"
+
   Scenario: A verification whose outcome the journal refuses still answers the run
     Given the release journal refuses after its first event
     When the release run asks for a release of "pubrel"
