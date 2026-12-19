@@ -283,10 +283,11 @@ Feature: Fleet runs, started by the engine at their times
     And the last start fact of "nightly" is "not-started", a time start for 2026-12-18T02:41:00Z by "schedule", its GitHub run 0
     And the last start fact of "nightly" says why "HTTP 422"
 
-  Scenario: A fact's why is cut to 300 characters by the engine
+  Scenario: A long refusal is cut so its hint still fits the fact's 300 characters
     Given GitHub refuses the next dispatch, saying "github.app-token mint-in-app: HTTP 422 and then a very long answer from GitHub, said again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again and again"
     When the fleet runner looks at 2026-12-18T02:42:00Z
-    Then every fleet fact's why is at most 300 characters, the row's longer
+    Then every fleet fact's why is at most 300 characters
+    And the last start fact of "nightly" says why "access to Sustenaut/release-controlplane?)"
 
   Scenario: Run now is a person's start fact, with their email in the fact only
     When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z

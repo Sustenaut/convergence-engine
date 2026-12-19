@@ -513,11 +513,10 @@ def row_why(fleet: SimpleNamespace, name: str, text: str) -> None:
     assert text in _last(fleet, name)["why"]
 
 
-@then(parsers.parse("every fleet fact's why is at most {count:d} characters, the row's longer"))
+@then(parsers.parse("every fleet fact's why is at most {count:d} characters"))
 def why_cut(fleet: SimpleNamespace, count: int) -> None:
     whys = [f["why"] for f in fleet.buffer.facts()]
-    assert whys and max(map(len, whys)) == count
-    assert max(len(r.get("why", "")) for r in fleet.runner.rows) > count
+    assert whys and 0 < max(map(len, whys)) <= count
 
 
 @then("no fleet facts were put")

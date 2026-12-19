@@ -124,7 +124,7 @@ def place(moment: float, data: bytes) -> str:
 
 def refusal(error: Exception, repository: str) -> str:
     """A dispatch's refusal, for its row: GitHub's answer, and what most likely caused it."""
-    text = f"{type(error).__name__}: {str(error)[:200]}"
+    text = f"{type(error).__name__}: {str(error)[:150]}"  # with the hint, within the fact's 300
     if "app-token" in text and "HTTP 422" in text:
         text += (f" (GitHub would not mint the token: does the engine App's installation have Actions write"
                  f" and access to {repository}?)")
