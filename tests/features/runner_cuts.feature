@@ -115,8 +115,8 @@ Feature: A verified release is cut on its approve job's runner, and the engine c
       | GitHub says run 4321 is "completed"                      | 403    | not-from-the-run                   |
       | GitHub says run 4321 ran another commit                  | 403    | not-from-the-run                   |
       | the run cut "release/v0.9.5" instead                     | 403    | not-the-release-branch             |
-      | the run cut two commits                                  | 403    | not-one-commit-on-the-approved-one |
-      | the run cut from a commit main never had                 | 403    | not-on-the-approved-commit         |
+      | the run cut two commits                                  | 403    | not-one-commit-on-the-cut-one      |
+      | the run cut from a commit main never had                 | 403    | not-on-the-cut-commit              |
       | the run's commit also changes ".github/workflows/ci.yml" | 403    | changes-more-than-a-release        |
       | the run's commit also changes "src/lib.rs"               | 403    | changes-more-than-a-release        |
       | the run's commit makes "corpus/link" a link              | 403    | changes-more-than-a-release        |
@@ -124,12 +124,25 @@ Feature: A verified release is cut on its approve job's runner, and the engine c
       | pubrel's origin already has another "release/v0.9.4"     | 409    | push-refused                       |
       | GitHub does not open the pull request                    | 409    | pr-not-opened                      |
 
-  Scenario: A bundle whose signed approval names another cut commit is refused
-    Given the run took the cut and signed the security claim, cut at "e" * 40
+  Scenario: Main moved on after the approval: the run cuts from main as it is, and the bundle is taken
+    Given main moved on after the approval
+    And the run took the cut and signed the security claim, cut at main
+    And the run cut "release/v0.9.4", changing "Cargo.toml", "CHANGELOG.md" and the package publet
+    When the run posts its bundle with the plan
+    Then the answer is 200
+    And the release is "merging" with pull request 17
+
+  Scenario Outline: A bundle cut from a commit that is not main's is refused
+    Given the run took the cut and signed the security claim, cut at <cut>
     And the run cut "release/v0.9.4", changing "Cargo.toml", "CHANGELOG.md" and the package publet
     When the run posts its bundle with the plan
     Then the answer is 403
-    And the release ends "failed", saying "not-signed-from-the-approved-commit"
+    And the release ends "failed", saying "not-cut-from-main"
+
+    Examples:
+      | cut                                  |
+      | "e" * 40, which main never had       |
+      | "main", which is not a commit        |
 
   Scenario: A pull request that records another approval is closed, and the release fails
     Given the run took the cut and signed the security claim, cut at the approved commit

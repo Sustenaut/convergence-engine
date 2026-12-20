@@ -22,16 +22,23 @@ reviews/all-releases-waves.md):
    posts the commit it made as a git bundle, with the plan `pubrel ready` printed.
 3. **The bundle (R2, R3).** Taken only while the release is `cutting` and handed off,
    only from the run (GitHub says the run is still running), BUNDLE_BYTES at most. The plan
-   must be the one approved (its SHA-256, in pubrel's canonical form), and the approval it
-   signed must name the approved commit as the one it cut from; the bundle must hold
-   one branch, the plan's release branch, whose one commit's one parent is the approved
-   commit; it may change only the files a release changes (RELEASE_FILES: the changelog,
+   must be the one approved (its SHA-256, in pubrel's canonical form), and the commit the
+   approval it signed names as cut from must be main's: the approved commit, or one main
+   reached after it (`pubrel prepare` cuts from origin/main, and refuses a changed plan, as
+   in a Job). The bundle must hold one branch, the plan's release branch, whose one
+   commit's one parent is that cut commit; it may change only the files a release changes (RELEASE_FILES: the changelog,
    the version manifests and the corpus), no `.github/` file, no link and no submodule.
    The engine then pushes the branch and opens the pull request as its App, and takes it
    as /cut takes the Job's (cuts.py, R3 there: the package publet records this approval,
-   cut from the approved commit). From there it merges as cuts.py does. A bundle refused
+   and the cut commit). From there it merges as cuts.py does. A bundle refused
    ends the release `failed`.
 4. **The corpus token** is revoked once the bundle is taken or refused, or the release ends.
+
+What the engine does not check itself, the release pull request's required checks do: the
+changelog's and publet's prose against the signed record is pubrel's `release / release`
+check, a required status check on main in every repository that releases this way (pubrel,
+pubrules, pubfleet), and cuts.py merges only once main's required checks pass. A repository
+without that required check must not be cut on a runner.
 
 A release whose main moved after it was cut is not cut again here: the run is gone. It
 ends `failed`, and a new labelled pull request asks again.
@@ -193,8 +200,7 @@ class RunnerCuts(Cuts):
             raise Refused(400, "not-a-bundle")
         if hashlib.sha256(canonical(body["plan"]).encode()).hexdigest() != release.plan_sha256:
             raise Refused(403, "not-the-approved-plan")
-        if release.cut_sha != release.requester.sha:  # what it signed says it was cut from the approved commit
-            raise Refused(403, "not-signed-from-the-approved-commit")
+        self._on_main(release)
         tags = [p.get("tag") for p in body["plan"] if isinstance(p, dict)]
         if not tags or len(tags) != len(body["plan"]) or not all(isinstance(t, str) and t for t in tags):
             raise Refused(403, "not-the-approved-plan")
@@ -214,14 +220,26 @@ class RunnerCuts(Cuts):
             raise Refused(403, "not-a-release-branch")
         return self._verify(release, data, branch)
 
+    def _on_main(self, release: Any) -> None:
+        """The commit the signed approval was cut from is main's, at or after the approved one."""
+        cut, approved, repository = release.cut_sha, release.requester.sha, release.requester.repository
+        if not SHA.fullmatch(cut):
+            raise Refused(403, "not-cut-from-main")
+        if cut == approved:
+            return
+        after = self._get(f"/repos/{repository}/compare/{approved}...{cut}") or {}
+        held = self._get(f"/repos/{repository}/compare/{cut}...main") or {}
+        if after.get("status") != "ahead" or held.get("status") not in ("ahead", "identical"):
+            raise Refused(403, "not-cut-from-main")
+
     def _git(self, cwd: Path, *argv: str, token: str = "") -> Ran:
         env = git_env(token, self.base_env) if token else {**self.base_env, "GIT_TERMINAL_PROMPT": "0"}
         return self.runner(["git", *argv], cwd, env, GIT_TIMEOUT)
 
     def _verify(self, release: Any, data: bytes, branch: str) -> tuple[str, str, str]:
         """The bundle's branch, its commit and that commit's subject, once it holds one commit
-        on the approved one changing only a release's files."""
-        approved, repository = release.requester.sha, release.requester.repository
+        on the cut one (main's, _on_main) changing only a release's files."""
+        approved, repository = release.cut_sha, release.requester.repository
         self.work.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
             root = Path(tmp)
@@ -241,10 +259,10 @@ class RunnerCuts(Cuts):
                 raise Refused(503, "github-unavailable")
             if self._git(git, "fetch", "--quiet", "--no-tags", "../cut.bundle",
                          f"refs/heads/{branch}:refs/heads/cut").code != 0:
-                raise Refused(403, "not-on-the-approved-commit")
+                raise Refused(403, "not-on-the-cut-commit")
             commits = self._git(git, "rev-list", "--parents", f"{approved}..cut").stdout.split()
             if len(commits) != 2 or commits[1] != approved:
-                raise Refused(403, "not-one-commit-on-the-approved-one")
+                raise Refused(403, "not-one-commit-on-the-cut-one")
             head = commits[0]
             changed = self._git(git, "diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", approved, head).stdout
             fields = changed.split("\0")

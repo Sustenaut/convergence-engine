@@ -65,7 +65,7 @@ class RunnerWorld:
         git(self.work, "push", "--quiet", "origin", "HEAD:main")
         self.approved = git(self.work, "rev-parse", "HEAD")
         self.rel.claims["sha"] = self.approved
-        self.plan, self.bundle_text, self.head = plan(), "", ""
+        self.plan, self.bundle_text, self.head, self.base = plan(), "", "", ""
         self.publet_rows = self.sw.approval(approved_sha=self.approved, cut_sha=self.approved,
                                             approved_plan=sha_of(self.plan))
 
@@ -112,7 +112,8 @@ class RunnerWorld:
         return cut
 
     def cut(self, branch: str, files: dict[str, str], commits: int = 1, base: str = "", links: tuple = ()) -> None:
-        """The run's cut: commits on the approved commit (or `base`), bundled as pubrel's branch."""
+        """The run's cut: commits on the cut commit (the approved one, or `base`), bundled as pubrel's branch."""
+        base = base or self.base
         git(self.work, "checkout", "--quiet", "-B", branch, base or self.approved)
         for n in range(commits):
             for path, text in files.items():
@@ -180,10 +181,32 @@ def took_and_signed(cw: RunnerWorld) -> None:
     assert cw.sw.post(cw.sw.request(security_claim(cw.publet_rows))).status_code == 200
 
 
-@given(parsers.parse('the run took the cut and signed the security claim, cut at "e" * 40'))
-def took_and_signed_elsewhere(cw: RunnerWorld) -> None:
+@given("main moved on after the approval")
+def main_moved(cw: RunnerWorld) -> None:
+    git(cw.work, "checkout", "--quiet", "main")
+    (cw.work / "README.md").write_text("later\n")
+    git(cw.work, "add", ".")
+    git(cw.work, "commit", "--quiet", "-m", "later")
+    git(cw.work, "push", "--quiet", "origin", "HEAD:main")
+    cw.main = git(cw.work, "rev-parse", "HEAD")
+    gh = cw.rel.github
+    gh.answer("GET", f"/repos/{REPO}/compare/{cw.approved}...{cw.main}", 200, {"status": "ahead"})
+    gh.answer("GET", f"/repos/{REPO}/compare/{cw.main}...main", 200, {"status": "identical"})
+
+
+@given("the run took the cut and signed the security claim, cut at main")
+def took_and_signed_main(cw: RunnerWorld) -> None:
     took(cw)
-    rows = {**cw.publet_rows, "cut_sha": "e" * 40}
+    cw.publet_rows = {**cw.publet_rows, "cut_sha": cw.main}
+    assert cw.sw.post(cw.sw.request(security_claim(cw.publet_rows))).status_code == 200
+    cw.base = cw.main
+
+
+@given(parsers.re(r'the run took the cut and signed the security claim, cut at (?P<cut>"e" \* 40|"main"), .*'))
+def took_and_signed_elsewhere(cw: RunnerWorld, cut: str) -> None:
+    took(cw)
+    rows = {**cw.publet_rows, "cut_sha": "e" * 40 if "*" in cut else "main"}
+    cw.rel.github.answer("GET", f"/repos/{REPO}/compare/{cw.approved}...{'e' * 40}", 404, {})
     assert cw.sw.post(cw.sw.request(security_claim(rows))).status_code == 200
 
 
