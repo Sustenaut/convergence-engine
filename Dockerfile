@@ -41,7 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-cer
     && echo "${GCLOUD_SHA256}  gcloud.tgz" | sha256sum -c - && tar -xzf gcloud.tgz -C /opt \
     && ln -s /opt/google-cloud-sdk/bin/gcloud /usr/local/bin/gcloud \
     && rm -rf /tmp/*
-COPY --from=ghcr.io/astral-sh/uv:0.12.18@sha256:3adc3706091ce7c2fe595e669628caedd6d951551b92b258b7e7dbe06d9440bc /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /uvx /usr/local/bin/
 # From GitHub's releases and PyPI, and when either fails (GitHub's downloads 504 at
 # times), from storage's mirrors of the same files: the lock's hashes decide either way.
 COPY requirements.lock scripts/mirrored-lock.py /tmp/
