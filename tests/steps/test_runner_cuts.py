@@ -192,6 +192,14 @@ def main_moved(cw: RunnerWorld) -> None:
     gh = cw.rel.github
     gh.answer("GET", f"/repos/{REPO}/compare/{cw.approved}...{cw.main}", 200, {"status": "ahead"})
     gh.answer("GET", f"/repos/{REPO}/compare/{cw.main}...main", 200, {"status": "identical"})
+    gh.answer("GET", f"/repos/{REPO}/actions/runs?branch=main&event=push&head_sha={cw.main}&per_page=1", 200,
+              {"workflow_runs": [{"head_sha": cw.main, "head_branch": "main", "event": "push"}]})
+
+
+@given("main never pointed at that commit: no push run on main has it")
+def never_pointed(cw: RunnerWorld) -> None:
+    cw.rel.github.answer("GET", f"/repos/{REPO}/actions/runs?branch=main&event=push&head_sha={cw.main}&per_page=1",
+                         200, {"workflow_runs": [{"head_sha": cw.main, "head_branch": "feature", "event": "push"}]})
 
 
 @given("the run took the cut and signed the security claim, cut at main")

@@ -132,6 +132,15 @@ Feature: A verified release is cut on its approve job's runner, and the engine c
     Then the answer is 200
     And the release is "merging" with pull request 17
 
+  Scenario: A commit main holds but never pointed at is not main's, and its bundle is refused
+    Given main moved on after the approval
+    And main never pointed at that commit: no push run on main has it
+    And the run took the cut and signed the security claim, cut at main
+    And the run cut "release/v0.9.4", changing "Cargo.toml", "CHANGELOG.md" and the package publet
+    When the run posts its bundle with the plan
+    Then the answer is 403
+    And the release ends "failed", saying "not-cut-from-main"
+
   Scenario Outline: A bundle cut from a commit that is not main's is refused
     Given the run took the cut and signed the security claim, cut at <cut>
     And the run cut "release/v0.9.4", changing "Cargo.toml", "CHANGELOG.md" and the package publet

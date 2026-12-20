@@ -24,7 +24,8 @@ reviews/all-releases-waves.md):
    only from the run (GitHub says the run is still running), BUNDLE_BYTES at most. The plan
    must be the one approved (its SHA-256, in pubrel's canonical form), and the commit the
    approval it signed names as cut from must be main's: the approved commit, or one main
-   reached after it (`pubrel prepare` cuts from origin/main, and refuses a changed plan, as
+   pointed at after it, which GitHub shows after the approved commit, held by main and with
+   a push run on main (`pubrel prepare` cuts from origin/main, and refuses a changed plan, as
    in a Job). The bundle must hold one branch, the plan's release branch, whose one
    commit's one parent is that cut commit; it may change only the files a release changes (RELEASE_FILES: the changelog,
    the version manifests and the corpus), no `.github/` file, no link and no submodule.
@@ -230,6 +231,12 @@ class RunnerCuts(Cuts):
         after = self._get(f"/repos/{repository}/compare/{approved}...{cut}") or {}
         held = self._get(f"/repos/{repository}/compare/{cut}...main") or {}
         if after.get("status") != "ahead" or held.get("status") not in ("ahead", "identical"):
+            raise Refused(403, "not-cut-from-main")
+        # An ancestor of main is not always a commit main pointed at (a queue that merges with a
+        # merge commit keeps a pull request's own commits): only one main pointed at has a push run.
+        runs = self._get(f"/repos/{repository}/actions/runs?branch=main&event=push&head_sha={cut}&per_page=1") or {}
+        if not any(isinstance(r, dict) and r.get("head_sha") == cut and r.get("head_branch") == "main"
+                   and r.get("event") == "push" for r in runs.get("workflow_runs") or []):
             raise Refused(403, "not-cut-from-main")
 
     def _git(self, cwd: Path, *argv: str, token: str = "") -> Ran:
