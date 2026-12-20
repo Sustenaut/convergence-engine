@@ -180,6 +180,13 @@ def took_and_signed(cw: RunnerWorld) -> None:
     assert cw.sw.post(cw.sw.request(security_claim(cw.publet_rows))).status_code == 200
 
 
+@given(parsers.parse('the run took the cut and signed the security claim, cut at "e" * 40'))
+def took_and_signed_elsewhere(cw: RunnerWorld) -> None:
+    took(cw)
+    rows = {**cw.publet_rows, "cut_sha": "e" * 40}
+    assert cw.sw.post(cw.sw.request(security_claim(rows))).status_code == 200
+
+
 @given("someone took the release token before its run did")
 def token_leaked(cw: RunnerWorld) -> None:
     asked(cw)

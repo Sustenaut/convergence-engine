@@ -22,7 +22,8 @@ reviews/all-releases-waves.md):
    posts the commit it made as a git bundle, with the plan `pubrel ready` printed.
 3. **The bundle (R2, R3).** Taken only while the release is `cutting` and handed off,
    only from the run (GitHub says the run is still running), BUNDLE_BYTES at most. The plan
-   must be the one approved (its SHA-256, in pubrel's canonical form); the bundle must hold
+   must be the one approved (its SHA-256, in pubrel's canonical form), and the approval it
+   signed must name the approved commit as the one it cut from; the bundle must hold
    one branch, the plan's release branch, whose one commit's one parent is the approved
    commit; it may change only the files a release changes (RELEASE_FILES: the changelog,
    the version manifests and the corpus), no `.github/` file, no link and no submodule.
@@ -192,6 +193,8 @@ class RunnerCuts(Cuts):
             raise Refused(400, "not-a-bundle")
         if hashlib.sha256(canonical(body["plan"]).encode()).hexdigest() != release.plan_sha256:
             raise Refused(403, "not-the-approved-plan")
+        if release.cut_sha != release.requester.sha:  # what it signed says it was cut from the approved commit
+            raise Refused(403, "not-signed-from-the-approved-commit")
         tags = [p.get("tag") for p in body["plan"] if isinstance(p, dict)]
         if not tags or len(tags) != len(body["plan"]) or not all(isinstance(t, str) and t for t in tags):
             raise Refused(403, "not-the-approved-plan")

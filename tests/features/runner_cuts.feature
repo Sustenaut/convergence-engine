@@ -124,6 +124,13 @@ Feature: A verified release is cut on its approve job's runner, and the engine c
       | pubrel's origin already has another "release/v0.9.4"     | 409    | push-refused                       |
       | GitHub does not open the pull request                    | 409    | pr-not-opened                      |
 
+  Scenario: A bundle whose signed approval names another cut commit is refused
+    Given the run took the cut and signed the security claim, cut at "e" * 40
+    And the run cut "release/v0.9.4", changing "Cargo.toml", "CHANGELOG.md" and the package publet
+    When the run posts its bundle with the plan
+    Then the answer is 403
+    And the release ends "failed", saying "not-signed-from-the-approved-commit"
+
   Scenario: A pull request that records another approval is closed, and the release fails
     Given the run took the cut and signed the security claim, cut at the approved commit
     And the run cut "release/v0.9.4", changing "Cargo.toml", "CHANGELOG.md" and the package publet
