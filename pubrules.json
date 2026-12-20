@@ -57,13 +57,15 @@
       "CALL_LOG_METRIC_SECONDS",
       "CALL_LOG_DEADLINE_SECONDS",
       "CONVERGENCE_IMAGE",
-      "CONVERGENCE_RELEASE_IMAGE"
+      "CONVERGENCE_RELEASE_IMAGE",
+      "CONVERGENCE_CUT"
     ],
     "defaults": {
       "CALL_LOG_METRIC_SECONDS": null,
       "CALL_LOG_DEADLINE_SECONDS": null,
       "CONVERGENCE_IMAGE": null,
-      "CONVERGENCE_RELEASE_IMAGE": null
+      "CONVERGENCE_RELEASE_IMAGE": null,
+      "CONVERGENCE_CUT": null
     },
     "deploy": "deploy.yml"
   },

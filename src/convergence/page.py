@@ -35,6 +35,7 @@ They show what the walks found and change nothing, but for the buttons named her
     GET /releases/ID/key                      the approver's KMS key, for the release's cut Job (signing.py)
     POST /releases/ID/sign                    one object signed with it, for that Job
     POST /releases/ID/cut                     the pull request that Job opened, checked and then merged (cuts.py)
+    POST /releases/ID/bundle                  the commit a release's approve job cut on its runner (runner_cuts.py)
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -1066,9 +1067,31 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return refusal(e)
         return JSONResponse(answer, headers=HEADERS)
 
+    @app.post("/releases/{id_}/bundle")
+    async def release_bundle(id_: str, request: Request) -> JSONResponse:
+        """The commit the release's approve job cut on its runner: checked, pushed, opened and
+        then merged (runner_cuts.py)."""
+        from .runner_cuts import BUNDLE_BYTES
+        try:
+            found = cut_of(id_, request)
+            if not hasattr(cuts, "bundle"):
+                raise Refused(503, "no-runner-cuts")
+            raw = await request.body()
+            if len(raw) > BUNDLE_BYTES * 4 // 3 + 65536:
+                raise Refused(413, "too-large")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                raise Refused(400, "not-json") from None
+            answer = cuts.bundle(found, body)
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(answer, headers=HEADERS)
+
     @app.get("/releases/{id_}")
     def release_poll(id_: str, request: Request) -> JSONResponse:
-        """The release, for the run that asked (the same run id and repository) and no one else."""
+        """The release, for the run that asked (the same run id and repository) and no one else;
+        where the run cuts it, the cut's tokens once, to the attempt that asked (runner_cuts.py)."""
         try:
             if releases is None:
                 raise Refused(503, "no-releases")
@@ -1076,9 +1099,10 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             found = releases.get(id_)
             if found is None or not found.requester.same(requester):
                 raise Refused(403, "not-your-release")
+            cut = cuts.hand_off(found, requester) if hasattr(cuts, "hand_off") else None
         except Refused as e:
             return refusal(e)
-        return JSONResponse(found.answer(), headers=HEADERS)
+        return JSONResponse({**found.answer(), **({"cut": cut} if cut else {})}, headers=HEADERS)
 
     @app.get("/requests/{id_}")
     def poll(id_: str, request: Request) -> JSONResponse:

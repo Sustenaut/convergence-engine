@@ -33,6 +33,7 @@
         "release/cut.sh",
         "src/convergence/cuts.py",
         "src/convergence/proposals.py",
+        "src/convergence/runner_cuts.py",
         "src/convergence/workflows.py",
         "tests/steps/upgrade_steps.py"
       ],
