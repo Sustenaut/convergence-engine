@@ -183,6 +183,34 @@ Feature: Rounds of read-only walks
     When the engine starts and lists the services
     Then it lists Sustenaut/notifier with no units
 
+  Scenario: Until its first round walks a service, a new engine shows the newest walk storage holds of each unit
+    Given Sustenaut/notifier's pubrules.json deploys the namespace "notifier" and the units "notifier-eu"
+    And storage holds a walk of Sustenaut/notifier's unit "notifier" that found "auth.access:team" ready
+    And storage holds a walk of Sustenaut/notifier's unit "notifier-eu" that found "k8s.namespace:notifier-eu" drift
+    When the engine starts and lists the services
+    Then Sustenaut/notifier's last walk has 2 journals
+    And Sustenaut/notifier's last walk says "auth.access:team" is ready
+    And Sustenaut/observability has no last walk
+    And nothing was walked by pubdeploy
+
+  Scenario Outline: A service shows no stored walk unless storage holds one of this service for every unit
+    Given Sustenaut/notifier's pubrules.json deploys the namespace "notifier" and the units "notifier-eu"
+    And storage holds a walk of <repository>'s unit "notifier" that found "auth.access:team" ready
+    When the engine starts and lists the services
+    Then Sustenaut/notifier has no last walk
+
+    Examples:
+      | repository             |
+      | Sustenaut/notifier     |
+      | Sustenaut/notifier-old |
+
+  Scenario: A stored walk storage will not give back is said, and the first round walks the service
+    Given Sustenaut/notifier's pubrules.json deploys the namespace "notifier" and the units "notifier-eu"
+    And storage refuses everything
+    When the engine starts and lists the services
+    Then Sustenaut/notifier has no last walk
+    And it prints a line matching "convergence: Sustenaut/notifier: no stored walk read at start (RuntimeError)"
+
   Scenario: The list at start waits for no round: while one runs, the round lists them itself
     Given a round is running
     When the engine starts and lists the services

@@ -11,6 +11,11 @@ A Fulfil is one approved request's walk of one unit with --fulfil (approvals.py)
 never while the same service is being walked (by a round or another request), with
 the installation token that may write and the Bitwarden write token's file, which no
 round ever gets. The journal says who approved it (PUBRULES_WALK_BY, their email).
+
+A new pod has walked nothing, and its first round waits (a deploy of the engine is
+usually still finishing). Until a round walks a service, the service shows the newest
+walk storage holds of each of its units (journals.py), so its pages, and /access, are
+not empty after every deploy of the engine.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from pubdeploy import units as deploy_units
 from . import facts, state, walker
 from .clones import CloneFailed, Clones
 from .config import Settings
+from .journals import Journals
 from .walker import Credentials, Walk, walk
 
 
@@ -68,11 +74,12 @@ class Engine:
     def __init__(self, settings: Settings, clones: Clones, github_token: Callable[[], str], buffer: Buffer | None,
                  *, base_env: Mapping[str, str], walker: Callable[..., Walk] = walk,
                  log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
-                 fulfil_token: Callable[[], str] | None = None):
+                 fulfil_token: Callable[[], str] | None = None, journals: Journals | None = None):
         self.settings, self.clones, self.github_token, self.buffer = settings, clones, github_token, buffer
         self.base_env, self.walker, self.log, self.clock = dict(base_env), walker, log, clock
         # The installation token that may write: a Fulfil's alone. Rounds read with github_token.
         self.fulfil_token = fulfil_token
+        self.journals = journals  # the walks storage holds, shown until a round walks a service
         self.status = Status()
         self.started = clock()
         self._running = threading.Lock()
@@ -145,7 +152,30 @@ class Engine:
                 service.units = state.units(self.clones.refresh(repository, credentials.github_token))
             except CloneFailed as e:
                 self.log(f"convergence: {e}")
+            self._stored(service)
         return True
+
+    def _stored(self, service: Service) -> None:
+        """The newest walk storage holds of each of the service's units, as its last walk:
+        all of them or none, each this service's and this unit's. Best effort: the first round
+        walks it anyway."""
+        if self.journals is None or not service.units:
+            return
+        documents = []
+        try:
+            for unit in service.units:
+                walks = self.journals.history(service.repository, unit, limit=1)
+                document = self.journals.journal(walks[0]["hash"]) if walks else {}
+                said = document.get("service") or {}
+                if document.get("schema") != walker.SCHEMA or said.get("repository") != service.repository \
+                        or said.get("unit") != unit:
+                    return
+                documents.append(document)
+        except Exception as e:  # noqa: BLE001 - any refusal: the first round walks it
+            self.log(f"convergence: {service.repository}: no stored walk read at start ({type(e).__name__})")
+            return
+        started = min(str((d.get("walk") or {}).get("started_at") or "") for d in documents)
+        service.last = Walk(service.repository, started, documents=documents)
 
     def _round(self, by: str) -> None:
         try:
