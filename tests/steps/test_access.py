@@ -16,7 +16,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Approvals, Ledger
 from convergence.changes import HEAD as CHANGES
-from convergence.changes import Change, Changes
+from convergence.changes import Busy, Change, Changes
 from convergence.clones import Clones, Ran
 from convergence.config import settings
 from convergence.engine import Engine, Service
@@ -907,3 +907,35 @@ def log_entries(pubtest_ctx, types: str) -> None:
 def log_fulfil(pubtest_ctx, sha: str, id_: str) -> None:
     (commit,) = [e for e in _data(pubtest_ctx)["entries"] if e["type"] == "commit" and e["sha"] == sha]
     assert commit["fulfil"]["id"] == id_ and commit["fulfil"]["url"] == f"/runs/{id_}"
+
+
+# --- A freeze's hold on the lock (freezes.py)
+
+@given(parsers.parse('a freeze holds the change lock until "{until}"'))
+def freeze_holds(world: World, until: str) -> None:
+    world.changes.take_hold({"id": "f1", "what": "auth", "until": until, "by": "owner@example.eu"})
+
+
+@when("a freeze asks for the change lock")
+def freeze_asks(world: World) -> None:
+    try:
+        world.changes.take_hold({"id": "f1", "what": "auth", "until": "2026-12-10T21:30:00Z", "by": "owner@example.eu"})
+        world.freeze_refused = ""
+    except Busy as e:
+        world.freeze_refused = str(e)
+
+
+@then(parsers.parse('the freeze is refused, saying "{text}"'))
+def freeze_refused(world: World, text: str) -> None:
+    assert text in world.freeze_refused, world.freeze_refused
+    assert world.changes.hold is None
+
+
+@when("the freeze releases the change lock")
+def freeze_releases(world: World) -> None:
+    world.changes.release_hold()
+
+
+@then("a freeze still holds the change lock")
+def freeze_still_holds(world: World) -> None:
+    assert world.changes.hold is not None and world.changes.hold["id"] == "f1"

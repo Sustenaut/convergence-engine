@@ -48,9 +48,11 @@
         "executor/Dockerfile",
         "k8s/engine.yaml",
         "k8s/kustomization.yaml",
+        "src/convergence/freezes.py",
         "src/convergence/upgrades.py",
         "tests/golden/job.json",
         "tests/steps/test_cuts.py",
+        "tests/steps/test_freezes.py",
         "tests/steps/test_runs.py",
         "tests/steps/upgrade_steps.py"
       ],

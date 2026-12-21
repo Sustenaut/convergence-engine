@@ -97,7 +97,25 @@ class Busy(Exception):
 
     def __init__(self, held: Change):
         super().__init__(f"{held.by}'s change is in flight since {_iso(held.at)}: wait for it to end")
-        self.held = held
+        self.held: Change | None = held
+        self.frozen: dict[str, Any] | None = None
+
+
+class Frozen(Busy):
+    """The lock is held by a freeze (freezes.py): auth is being updated, no change starts. A
+    removal waits in line, as it does behind a change."""
+
+    def __init__(self, hold: dict[str, Any]):
+        Exception.__init__(self, frozen_said(hold))
+        self.held, self.frozen = None, dict(hold)
+
+
+def frozen_said(hold: dict[str, Any]) -> str:
+    """The one sentence a freeze's refusals say: "auth is being updated: access changes are
+    paused until 13:45 UTC"."""
+    until = str(hold.get("until") or "")
+    clock = f"{until[11:16]} UTC" if len(until) >= 16 else "it ends"
+    return f"{hold.get('what') or 'auth'} is being updated: access changes are paused until {clock}"
 
 
 @dataclass
@@ -151,6 +169,10 @@ class Changes:
         self.current: Change | None = None
         self.done: list[Change] = []
         self.waiting: list[tuple[str, str, list[dict[str, Any]], str, str]] = []  # removals' turns, with notes
+        # A freeze's hold on the lock (freezes.py): no change starts while it is there. Not a
+        # change: it has no pull request, no step, and no timeout; freezes.py journals it and
+        # puts it back at start.
+        self.hold: dict[str, Any] | None = None
         self.lock = threading.RLock()
 
     # --- The journal
@@ -212,6 +234,8 @@ class Changes:
                 raise Refusal(f"a {kind} change is {' or '.join(KINDS.get(kind, ('nothing',)))} of "
                               f"{subject or 'its subject'} alone", status=400)
         with self.lock:
+            if self.hold is not None:
+                raise Frozen(self.hold)
             if self.current is not None:
                 raise Busy(self.current)
             repository, _, _ = self.where()
@@ -313,8 +337,24 @@ class Changes:
             if self.current is None:
                 self._next()
 
+    # --- A freeze's hold (freezes.py)
+
+    def take_hold(self, hold: dict[str, Any]) -> None:
+        """The lock, held by a freeze: refused (Busy) while a change is in flight, since a freeze
+        waits for no one. Taking it again (an engine's restart) just puts it back."""
+        with self.lock:
+            if self.current is not None:
+                raise Busy(self.current)
+            self.hold = dict(hold)
+
+    def release_hold(self) -> None:
+        """The freeze has ended: the next removal in line, if any, starts."""
+        with self.lock:
+            self.hold = None
+            self._next()
+
     def _next(self) -> None:
-        while self.waiting and self.current is None:
+        while self.waiting and self.current is None and self.hold is None:
             kind, subject, asked, by, note = self.waiting.pop(0)
             refused = self.queue(kind, subject, asked, by, note)
             if refused:

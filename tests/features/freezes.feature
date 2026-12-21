@@ -1,0 +1,312 @@
+Feature: The admin freeze: a unit closed to changes while it is updated
+  A state repository declares a freeze in freezes.json. A person with the role convergence
+  freezes the unit for some minutes: the engine holds the team-wide change lock, disables the
+  unit's deploy workflow and reads it back, then runs freeze.py in a stripped Job from the
+  declared image, by digest. Unfreeze runs the same image, enables the workflow, dispatches it
+  if main moved, and releases the lock. While frozen, no run of the unit starts and a round
+  shows the declared needs as skipped. The engine never unfreezes by itself.
+
+  Background:
+    Given release-state declares a freeze of Sustenaut/auth for up to 30 minutes
+    And the freezer, at 2026-12-21T12:00:00Z
+
+  Scenario: A freeze holds the lock, turns the workflow off, and runs the stripped Job
+    When owner@example.eu freezes Sustenaut/auth for 15 minutes because "Keycloak 26.9 switch"
+    And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+    Then the freeze is "frozen" until "2026-12-21T12:15:00Z"
+    And the change lock is held by freeze "f1"
+    And GitHub was asked "disable auth.yml"
+    And the Job "freeze-f1" runs "python /recorder/freeze.py freeze --until 2026-12-21T12:15:00Z" as "freeze" in "auth"
+    And the Job "freeze-f1" runs the declared image by digest, with only the declared secret, and its pods are freezers
+    And the freeze journal's current steps read "job done, lock done, workflow done"
+
+  Scenario: A freeze Job that fails is unfrozen, then the workflow goes back on and the lock is released
+    Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+    When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+    And the Job "freeze-f1" ends "Failed" saying "verdict: nothing done: keycloak said 401"
+    Then no freeze is current, the last ended "failed"
+    And the Job "unfreeze-f1-1" runs "python /recorder/freeze.py unfreeze" as "freeze" in "auth"
+    And GitHub was asked "disable auth.yml, enable auth.yml"
+    And the change lock is free
+
+  Scenario: A freeze waits for no change in flight
+    Given an access change is in flight
+    When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+    Then the freeze is refused, saying "change is in flight"
+    And GitHub was asked nothing
+
+  Scenario Outline: A freeze outside its declaration is refused
+    When owner@example.eu freezes <repository> for <minutes> minutes because "<reason>"
+    Then the freeze is refused, saying "<said>"
+
+    Examples:
+      | repository         | minutes | reason | said                                         |
+      | Sustenaut/auth     | 31      | switch | lasts 1 to 30 minutes                        |
+      | Sustenaut/notifier | 5       | switch | no state repository declares a freeze of     |
+
+  Scenario: A freeze with no reason is refused
+    When owner@example.eu freezes Sustenaut/auth for 5 minutes because " "
+    Then the freeze is refused, saying "a freeze needs a reason"
+
+  Scenario: A declaration whose image is not pinned by digest declares nothing
+    Given release-state declares a freeze of Sustenaut/auth by the tag "ghcr.io/x/recorder:main"
+    When the freezer reads the declarations
+    Then the freezer's problem says "not pinned by digest"
+
+  Scenario: Unfreeze runs the same image, turns the workflow on, dispatches it when main moved
+    Given Sustenaut/auth is frozen
+    And main moves to "def456"
+    When owner@example.eu unfreezes "f1"
+    And the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
+    Then no freeze is current, the last ended "ended"
+    And the Job "unfreeze-f1-1" runs "python /recorder/freeze.py unfreeze" as "freeze" in "auth"
+    And GitHub was asked "disable auth.yml, enable auth.yml, dispatch auth.yml"
+    And the change lock is free
+
+  Scenario: Unfreeze with main where it was dispatches nothing
+    Given Sustenaut/auth is frozen
+    When owner@example.eu unfreezes "f1"
+    And the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
+    Then GitHub was asked "disable auth.yml, enable auth.yml"
+
+  Scenario: A failed unfreeze keeps the freeze and the lock; Unfreeze again runs a new Job
+    Given Sustenaut/auth is frozen
+    When owner@example.eu unfreezes "f1"
+    And the Job "unfreeze-f1-1" ends "Failed" saying "verdict: still frozen in part: run unfreeze again"
+    Then the freeze is "unfreeze-failed" until "2026-12-21T12:15:00Z"
+    And the change lock is held by freeze "f1"
+    When owner@example.eu unfreezes "f1"
+    And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
+    Then no freeze is current, the last ended "ended"
+
+  Scenario: A restarted engine holds the lock again and follows the Job it made, never a second
+    When owner@example.eu freezes Sustenaut/auth for 15 minutes, and the engine stops while its Job runs
+    And the engine starts again, and the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+    Then the freeze is "frozen" until "2026-12-21T12:15:00Z"
+    And the change lock is held by freeze "f1"
+    And the Job "freeze-f1" was made once
+
+  Scenario: While frozen, no run or Fulfil of the unit starts, and other units are untouched
+    Given Sustenaut/auth is frozen
+    When runs of Sustenaut/auth's unit "auth" and Sustenaut/notifier's unit "notifier" start
+    Then the run of "auth" is refused, saying "auth is being updated: access changes are paused until 12:15 UTC"
+    And the run of "notifier" is not refused
+
+  Scenario: A round of the frozen unit shows the declared needs skipped, neither drift nor unknown
+    Given Sustenaut/auth is frozen
+    When a round walks Sustenaut/auth with "auth.access:team" unknown and "k8s.secret:a" ready
+    Then the need "auth.access:team" is "skipped"
+    And the round's summary is "1 ready, 1 skipped"
+
+  Scenario: A need of another repository named in skip_needs is skipped in that repository's round
+    Given Sustenaut/auth is frozen
+    When a round walks Sustenaut/release-state with "auth.access:team" unknown and "k8s.secret:a" ready
+    Then the need "auth.access:team" is "skipped"
+    And the round's summary is "1 ready, 1 skipped"
+
+  Scenario: Past its end, the frozen unit goes red, so the alert goes out
+    Given Sustenaut/auth is frozen
+    And it is 2026-12-21T12:16:00Z
+    When a round walks Sustenaut/auth with "auth.access:team" unknown and "k8s.secret:a" ready
+    Then the need "freeze:workflow" is "drift"
+
+  Scenario: A workflow found disabled with no freeze current turns the unit red
+    Given GitHub shows auth.yml disabled
+    When the freezer looks
+    And a round walks Sustenaut/auth with "auth.access:team" ready and "k8s.secret:a" ready
+    Then the need "freeze:workflow" is "drift"
+
+  Rule: Declarations, refusals and failures
+
+    Scenario Outline: A declaration that is not sound declares nothing, and says why
+      Given release-state's freezes.json reads '<text>'
+      When the freezer reads the declarations
+      Then the freezer's problem says "<said>"
+
+      Examples:
+        | text                                                     | said                         |
+        | not json                                                 | is not JSON                  |
+        | {"version": 2, "freezes": {}}                            | is not {"version": 1         |
+        | {"version": 1, "freezes": {"Sustenaut/auth": {"unit": "auth"}}} | needs unit, namespace |
+
+    Scenario: A declaration whose names are not names declares nothing
+      Given release-state declares a freeze of Sustenaut/auth in the namespace "Auth NS"
+      When the freezer reads the declarations
+      Then the freezer's problem says "is not a name"
+
+    Scenario: A state repository with no freezes.json declares nothing, and says nothing
+      Given release-state has no freezes.json
+      When the freezer reads the declarations
+      Then the freezer declares nothing, with no problem
+
+    Scenario: A second freeze while one is current is refused
+      Given Sustenaut/auth is frozen
+      When owner@example.eu freezes Sustenaut/auth for 5 minutes because "again"
+      Then the freeze is still refused, saying "freeze f1 is current: unfreeze it first"
+
+    Scenario: Unfreeze of a freeze not current, or one still freezing, is refused
+      When owner@example.eu unfreezes "f9"
+      Then the unfreeze is refused, saying "that freeze is not current"
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      And owner@example.eu unfreezes "f1"
+      Then the unfreeze is refused, saying "it is freezing: wait for it"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+
+    Scenario: A workflow that does not read disabled fails the freeze before any Job
+      Given GitHub ignores disabling auth.yml
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      Then no freeze is current, the last ended "failed"
+      And the last freeze says "auth.yml reads active after disable"
+      And no Job was made
+
+    Scenario: A failed freeze whose workflow cannot be turned back on says so
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      And GitHub refuses enabling auth.yml
+      And the Job "freeze-f1" ends "Failed" saying "verdict: nothing done"
+      Then no freeze is current, the last ended "failed"
+      And the last freeze's step "workflow" is "failed"
+      And the change lock is free
+
+    Scenario: A workflow that does not read active keeps the freeze, with Unfreeze again
+      Given Sustenaut/auth is frozen
+      And GitHub ignores enabling auth.yml
+      When owner@example.eu unfreezes "f1"
+      And the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
+      Then the freeze is "unfreeze-failed" until "2026-12-21T12:15:00Z"
+      And the current freeze says "auth.yml reads disabled_manually after enable"
+
+    Scenario: A Job that is gone fails the freeze, after its unfreeze
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      And the Job "freeze-f1" is deleted
+      Then no freeze is current, the last ended "failed"
+      And the last freeze says "Job freeze-f1 is gone"
+
+    Scenario: A Job that never ends fails the freeze past its deadline, after its unfreeze
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      And 13 minutes pass while its Job runs
+      Then no freeze is current, the last ended "failed"
+      And the last freeze says "Job freeze-f1 did not end in time"
+
+    Scenario: A Job whose output cannot be read may have frozen: the freeze stays, lock held, workflow off, until an unfreeze passes
+      Given the cluster refuses the Jobs' logs
+      And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      Then the freeze is "unfreeze-failed" until "2026-12-21T12:15:00Z"
+      And the current freeze says "no verdict"
+      And the change lock is held by freeze "f1"
+      And GitHub was asked "disable auth.yml"
+      Given the cluster answers the Jobs' logs
+      When owner@example.eu unfreezes "f1"
+      And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
+      Then no freeze is current, the last ended "ended"
+      And GitHub was asked "disable auth.yml, enable auth.yml"
+
+    Scenario: A journal that refuses a step is logged; the freeze goes on
+      Given storage refuses every write
+      When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      Then the freeze is "frozen" until "2026-12-21T12:15:00Z"
+      And the freezer logged "the journal refused a row"
+
+    Scenario: A restarted engine with no freeze current holds nothing
+      When the engine starts again
+      Then the change lock is free
+
+    Scenario: A restarted engine resumes an unfreeze at the Job it made
+      Given Sustenaut/auth is frozen
+      When owner@example.eu unfreezes "f1", and the engine stops while its Job runs
+      And the engine starts again, and the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
+      Then no freeze is current, the last ended "ended"
+      And the Job "unfreeze-f1-1" was made once
+
+    Scenario: The freezer looks only at workflows no freeze holds, and says when GitHub does not answer
+      Given Sustenaut/auth is frozen
+      When the freezer looks
+      Then the freezer found no workflow left disabled
+      Given the freeze has ended
+      And GitHub does not answer
+      When the freezer looks
+      Then the freezer logged "auth.yml not read (RuntimeError)"
+
+    Scenario: A frozen unit cannot be fulfilled
+      Given Sustenaut/auth is frozen
+      When the engine is asked whether Sustenaut/auth's unit "auth" can be fulfilled
+      Then the engine says it cannot: "frozen"
+
+    Scenario: The freeze's GitHub calls: the workflow with a token for that repository, main with the rounds'
+      When the freeze's GitHub turns auth.yml off, reads it, reads main, turns it on and dispatches it
+      Then GitHub was called "PUT /repos/Sustenaut/auth/actions/workflows/auth.yml/disable" with "dispatch:auth" as "dispatch"
+      And GitHub was called "GET /repos/Sustenaut/auth/actions/workflows/auth.yml" with "read" as "read"
+      And GitHub was called "GET /repos/Sustenaut/auth/commits/main" with "read" as "read"
+      And GitHub was called "PUT /repos/Sustenaut/auth/actions/workflows/auth.yml/enable" with "dispatch:auth" as "dispatch"
+      And GitHub was called "POST /repos/Sustenaut/auth/actions/workflows/auth.yml/dispatches" with "dispatch:auth" as "dispatch"
+
+  Rule: The freezes page
+
+    Scenario: Signed in, I freeze from the page, see its steps, and unfreeze
+      Given I am signed in with the role convergence
+      When I open /freezes
+      Then the page offers "Freeze auth"
+      And the page says "A laptop deploy walk of the unit reopens the admin tunnel"
+      When I press Freeze with 15 minutes because "switch"
+      Then the answer is 303
+      Given the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      When I open /freezes
+      Then the page offers "Unfreeze auth"
+      And the page says "step: realms done"
+      When I press Unfreeze of "f1"
+      Then the answer is 303
+      Given the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
+      When I open /freezes as JSON
+      Then the JSON's current freeze is none, and the ended one is "ended"
+
+    Scenario: Not signed in, the page shows Freeze and Unfreeze unusable
+      When I open /freezes
+      Then the page says "Sign in with the role convergence to freeze"
+      Given Sustenaut/auth is frozen
+      When I open /freezes
+      Then the page says "Sign in with the role convergence to unfreeze"
+      Given it is 2026-12-21T12:16:00Z
+      When I open /freezes
+      Then the page says "Past its end at 2026-12-21T12:15:00Z: unfreeze it."
+
+    Scenario: A failed unfreeze shows why and Unfreeze again; the ended list keeps why
+      Given the cluster refuses the Jobs' logs
+      And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      And I am signed in with the role convergence
+      When I press Freeze with 15 minutes because "switch"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      And I open /freezes
+      Then the page offers "Unfreeze again"
+      And the page says "no verdict"
+      Given the cluster answers the Jobs' logs
+      When owner@example.eu unfreezes "f1"
+      And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
+      And I open /freezes
+      Then the page says "then the unfreeze Job: no verdict"
+
+    Scenario Outline: The page's forms refuse what they cannot take
+      Given I am signed in with the role convergence
+      When I post <form> to <path>
+      Then the answer is <status>
+      And the answer says "<said>"
+
+      Examples:
+        | form                                                     | path                  | status | said                                  |
+        | repository=Sustenaut/auth&minutes=5&reason=x&token=bad  | /freezes              | 403    | the form has expired                  |
+        | repository=Sustenaut/auth&minutes=x&reason=x&token=good | /freezes              | 409    | lasts 1 to 30 minutes                 |
+        | token=bad                                                | /freezes/f1/unfreeze  | 403    | the form has expired                  |
+        | token=good                                               | /freezes/f1/unfreeze  | 409    | that freeze is not current            |
+
+    Scenario: An engine that freezes nothing says so
+      Given an engine without freezes, and I am signed in with the role convergence
+      When I open /freezes
+      Then the answer is 503
+      When I post repository=Sustenaut/auth&minutes=5&reason=x&token=good to /freezes
+      Then the answer is 503
+      When I post token=good to /freezes/f1/unfreeze
+      Then the answer is 503

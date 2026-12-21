@@ -80,6 +80,7 @@ class Engine:
         # The installation token that may write: a Fulfil's alone. Rounds read with github_token.
         self.fulfil_token = fulfil_token
         self.journals = journals  # the walks storage holds, shown until a round walks a service
+        self.freezes: Any = None  # freezes.py, set by main: a frozen unit is neither fulfilled nor run
         self.status = Status()
         self.started = clock()
         self._running = threading.Lock()
@@ -234,8 +235,10 @@ class Engine:
             return
         service.last, service.failure = result, ""
         for document in result.documents:
+            if self.freezes is not None:  # a frozen unit's skip_needs read "skipped", never drift (freezes.py)
+                self.freezes.overlay(service.repository, document)
             counts = document.get("summary", {})
-            said = ", ".join(f"{counts[s]} {s}" for s in ("ready", "missing", "drift", "blocked", "unknown")
+            said = ", ".join(f"{counts[s]} {s}" for s in ("ready", "missing", "drift", "blocked", "unknown", "skipped")
                              if counts.get(s))
             self.log(f"convergence: {service.repository} {document['service']['unit']}: {said or 'no needs'}")
             self._publish(document)
@@ -249,7 +252,13 @@ class Engine:
             return "no-such-unit"
         if self.fulfil_token is None:
             return "fulfils-nothing"
+        if self.frozen(repository, unit):
+            return "frozen"
         return ""
+
+    def frozen(self, repository: str, unit: str) -> str:
+        """Why nothing of that unit may run now (freezes.py: it is being updated), or ""."""
+        return self.freezes.frozen(repository, unit) if self.freezes is not None else ""
 
     def _zones_of(self, repository: str) -> str | None:
         owner = repository.split("/")[0]

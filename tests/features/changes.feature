@@ -358,3 +358,28 @@ Feature: A confirmed access change, from pull request to Fulfil
       And the engine takes a step
       When the engine takes a step
       Then no change is in flight
+
+  Rule: A freeze holds the lock (freezes.py): no change starts, removals wait, no timeout
+
+    Scenario: A freeze waits for no one: refused while a change is in flight
+      When a freeze asks for the change lock
+      Then the freeze is refused, saying "owner@example.eu's change is in flight"
+
+    Scenario: A removal queued while frozen waits, and starts once the freeze ends
+      Given the pull request is closed on GitHub
+      And the engine takes a step
+      And a freeze holds the change lock until "2026-12-10T21:30:00Z"
+      When the engine queues the removal of anna@example.org
+      And the engine takes a step
+      Then no change is in flight
+      When the freeze releases the change lock
+      Then the change in flight is "ch1", "opened" for "anna@example.org" removed
+
+    Scenario: A freeze's hold is no change: 30 minutes do not end it
+      Given the pull request is closed on GitHub
+      And the engine takes a step
+      And a freeze holds the change lock until "2026-12-10T21:30:00Z"
+      And 31 minutes have passed
+      When the engine takes a step
+      Then a freeze still holds the change lock
+      And no change is in flight
