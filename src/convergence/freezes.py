@@ -1,0 +1,476 @@
+"""The admin freeze: while a unit is being updated, nothing changes its accounts, clients or
+permissions, and sign-in keeps working (two-slot deploy, step 2; step-2-engine-plan.md).
+
+A state repository declares it in `freezes.json`, beside state.json, so turning it on is a
+reviewed pull request:
+
+    {"version": 1,
+     "freezes": {"Sustenaut/auth": {
+        "unit": "auth", "namespace": "auth", "account": "freeze",
+        "image": "ghcr.io/sustenaut/sustenaut-auth-recorder@sha256:...",
+        "secret": {"name": "auth-secrets", "key": "config-client-secret", "env": "ADMIN_SECRET"},
+        "workflow": "auth.yml", "what": "auth",
+        "skip_needs": ["auth.access:team", "k8s.manifests:k8s/admin/keycloak-cluster.yaml"],
+        "max_minutes": 30}}}
+
+A person with the role convergence freezes it for some minutes (at most max_minutes). In order,
+each step journaled (head `convergence.freezes`) before the next starts:
+
+  1. lock     the team-wide change lock (changes.py) is held by the freeze: no access change
+              starts and removals wait in line. Refused while a change is in flight.
+  2. workflow the repository's deploy workflow is disabled (a merge to main deploys nothing),
+              read back, and main's commit recorded.
+  3. job      Job `freeze-<id>` runs `python /recorder/freeze.py freeze --until T` from the
+              declared image (by digest), as the declared account, with the one declared
+              secretKeyRef: jobs.command_manifest, stripped. Its pods carry sustenaut/role=freezer.
+              It passes when the Job completes and its last `verdict:` line says "frozen".
+
+If the Job fails, freeze.py has undone its own steps: the workflow is enabled again, the lock
+released, and the freeze ends "failed".
+
+Unfreeze (a person's button) runs Job `unfreeze-<id>-<n>` from the same image digest, enables the
+workflow again (read back), dispatches it on main if main moved while it was off, and releases
+the lock. A failed unfreeze leaves the freeze current with Unfreeze again; each step is safe to
+run again. The engine never unfreezes by itself.
+
+While frozen: no run of the declared unit starts (Chooser.start) and none is fulfilled
+(Engine.can_fulfil "frozen"); a round's walk of the unit shows each of skip_needs as
+"skipped", neither drift nor unknown, so the freeze pages no one. Past its end, and whenever
+the workflow is found disabled with no freeze current, the unit gets a drift need
+`freeze:workflow`, so it goes red and the alert goes out the usual way.
+
+At start, the journal's current freeze holds the lock again and resumes at its first step not
+done (a Job already made is followed, never made twice).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+from .approvals import JournalRefused
+from .changes import Busy, frozen_said
+from .jobs import command_manifest
+
+FILE = "freezes.json"
+HEAD = "convergence.freezes"
+KEEP = 200  # ended freezes kept in the head document
+EVERY = 60.0  # how often the loop looks, in seconds
+FOLLOW = 5.0  # how often a Job is looked at
+JOB_SECONDS = 600  # a freeze or unfreeze Job's deadline
+SCRIPT = "/recorder/freeze.py"
+LABELS = {"sustenaut/role": "freezer"}
+VERDICT = re.compile(r"^verdict: (.*)$", re.M)
+STEP = re.compile(r"^(?:step|undo|step failed): .*$", re.M)
+NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")
+ENV = re.compile(r"[A-Z_][A-Z0-9_]*")
+NEED = "freeze:workflow"
+
+
+class Refused(Exception):
+    """A person's freeze or unfreeze not taken, and why."""
+
+
+@dataclass(frozen=True)
+class Declaration:
+    repository: str
+    unit: str
+    namespace: str
+    account: str
+    image: str
+    secret: tuple[str, str, str]  # Secret name, key, the env variable it becomes
+    workflow: str
+    what: str
+    skip_needs: tuple[str, ...]
+    max_minutes: int
+
+
+def declarations(text: str, where: str = FILE) -> list[Declaration]:
+    """Every declaration in the file; a ValueError says what is wrong with it."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise ValueError(f"{where} is not JSON") from None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("freezes"), dict):
+        raise ValueError(f'{where} is not {{"version": 1, "freezes": {{...}}}}')
+    found = []
+    for repository, e in sorted(data["freezes"].items()):
+        fields = ("unit", "namespace", "account", "image", "workflow")
+        secret = e.get("secret") if isinstance(e, dict) else None
+        if (not isinstance(e, dict) or not all(isinstance(e.get(k), str) and e[k] for k in fields)
+                or not isinstance(secret, dict) or not all(isinstance(secret.get(k), str) and secret[k]
+                                                           for k in ("name", "key", "env"))
+                or not isinstance(e.get("max_minutes"), int) or not 1 <= e["max_minutes"] <= 30
+                or not isinstance(e.get("skip_needs", []), list)
+                or not all(isinstance(n, str) for n in e.get("skip_needs", []))):
+            raise ValueError(f"{where}: {repository} needs {', '.join(fields)}, secret {{name, key, env}}, "
+                             "max_minutes (1 to 30) and skip_needs (a list of need ids)")
+        if "@sha256:" not in e["image"]:
+            raise ValueError(f"{where}: {repository}'s image is not pinned by digest (name@sha256:...)")
+        if not (NAME.fullmatch(e["namespace"]) and NAME.fullmatch(e["account"]) and ENV.fullmatch(secret["env"])
+                and re.fullmatch(r"[\w.-]+\.ya?ml", e["workflow"])):
+            raise ValueError(f"{where}: {repository}'s namespace, account, secret env or workflow is not a name")
+        found.append(Declaration(repository, e["unit"], e["namespace"], e["account"], e["image"],
+                                 (secret["name"], secret["key"], secret["env"]), e["workflow"],
+                                 str(e.get("what") or e["unit"]), tuple(e.get("skip_needs", [])), e["max_minutes"]))
+    return found
+
+
+def verdict(output: str) -> str:
+    """freeze.py's last `verdict:` line, or ""."""
+    found = VERDICT.findall(output)
+    return found[-1].strip() if found else ""
+
+
+def steps(output: str) -> list[str]:
+    """freeze.py's step lines, kept whole for the freeze's page (no secret, no person's data)."""
+    return STEP.findall(output)[-20:]
+
+
+def _iso(moment: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+
+
+class GitHub:
+    """What the freeze asks of GitHub, through the engine's Caller (proposals.GitHub.call): the
+    workflow off, on and its state with a dispatch token (actions: write on that repository
+    alone), main's commit with the rounds' token."""
+
+    def __init__(self, github: Any, read_token: Callable[[], str], dispatch_token: Callable[[str], str]):
+        self.github, self.read_token, self.dispatch_token = github, read_token, dispatch_token
+
+    def _token(self, repository: str) -> str:
+        return self.dispatch_token(repository.split("/", 1)[1])
+
+    def switch(self, repository: str, workflow: str, on: bool) -> None:
+        self.github.call(self._token(repository), "PUT",
+                         f"/repos/{repository}/actions/workflows/{quote(workflow)}/{'enable' if on else 'disable'}",
+                         operation="dispatch")
+
+    def state(self, repository: str, workflow: str) -> str:
+        """"active", "disabled_manually", or what else GitHub says."""
+        found = self.github.call(self.read_token(), "GET", f"/repos/{repository}/actions/workflows/{quote(workflow)}")
+        return str((found or {}).get("state") or "unknown")
+
+    def main(self, repository: str) -> str:
+        found = self.github.call(self.read_token(), "GET", f"/repos/{repository}/commits/main")
+        return str((found or {}).get("sha") or "")
+
+    def dispatch(self, repository: str, workflow: str) -> None:
+        self.github.call(self._token(repository), "POST",
+                         f"/repos/{repository}/actions/workflows/{quote(workflow)}/dispatches",
+                         operation="dispatch", body={"ref": "main"})
+
+
+class Freezes:
+    def __init__(self, engine: Any, changes: Any, kube: Any, github: Any, ledger: Any, *, site: str = "",
+                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep, new_id: Callable[[], str] | None = None,
+                 follow: float = FOLLOW, threads: bool = True):
+        self.engine, self.changes, self.kube, self.github, self.ledger = engine, changes, kube, github, ledger
+        self.site, self.log, self.clock, self.sleep, self.follow = site, log, clock, sleep, follow
+        self.new_id = new_id or (lambda: time.strftime("%Y%m%d%H%M%S", time.gmtime(self.clock())))
+        self.use_threads = threads
+        self.current: dict[str, Any] | None = None
+        self.ended: list[dict[str, Any]] = []
+        self.stray: dict[str, str] = {}  # repository -> the workflow found disabled with no freeze current
+        self.lock = threading.RLock()
+        self.threads: list[threading.Thread] = []
+        self.problem = ""
+
+    # --- The declarations
+
+    def declared(self) -> dict[str, Declaration]:
+        found: dict[str, Declaration] = {}
+        problems = []
+        for repository in self.engine.settings.states:
+            try:
+                text = (self.engine.clones.path(repository) / FILE).read_text(encoding="utf-8")
+            except OSError:
+                continue
+            try:
+                found.update({d.repository: d for d in declarations(text, f"{repository}/{FILE}")})
+            except ValueError as e:
+                problems.append(str(e))
+        self.problem = "; ".join(problems)
+        return found
+
+    # --- What the rest of the engine asks
+
+    def frozen(self, repository: str, unit: str) -> str:
+        """Why nothing of that unit may run now, or "": a current freeze of it, in any state."""
+        with self.lock:
+            c = self.current
+            if c is None or c["repository"] != repository or c["unit"] != unit:
+                return ""
+            return f"{frozen_said(c)} (freeze {c['id']}, {self.site}/freezes)"
+
+    def overlay(self, repository: str, document: dict[str, Any]) -> None:
+        """A round's walk of a frozen unit, before it is published: each of skip_needs is
+        "skipped" (neither drift nor unknown); past the freeze's end, or with the workflow left
+        disabled and no freeze, a drift need says so, so the unit goes red."""
+        unit = document.get("service", {}).get("unit")
+        with self.lock:
+            c = dict(self.current) if self.current else None
+            stray = self.stray.get(repository, "")
+        needs = document.setdefault("needs", [])
+        red = ""
+        if c is not None and c["repository"] == repository and c["unit"] == unit:
+            for need in needs:
+                if need.get("id") in c["skip_needs"]:
+                    need.update(state="skipped", summary=f"skipped: {frozen_said(c)}", details=[], fix="")
+            if c["state"] == "frozen" and self.clock() > c["until_at"]:
+                red = f"the freeze {c['id']} passed its end at {c['until']}: unfreeze it at {self.site}/freezes"
+        elif stray and stray == unit:
+            red = f"the deploy workflow is disabled and no freeze holds it: enable it, or freeze at {self.site}/freezes"
+        if red:
+            needs.append({"id": NEED, "type": "freeze", "name": "workflow", "implied_by": None, "after": [],
+                          "grade": "person", "state": "drift", "fulfilled": False, "summary": red, "fix": "",
+                          "details": [], "seconds": 0.0, "checked_at": _iso(self.clock())})
+        counts = {s: sum(n.get("state") == s for n in needs) for s in ("ready", "missing", "drift", "blocked",
+                                                                       "unknown", "skipped")}
+        document["summary"] = {k: v for k, v in counts.items() if v or k != "skipped"}
+
+    # --- The journal
+
+    def _write(self) -> None:
+        try:
+            self.ledger.append({"schema": 1, "current": self.current, "ended": self.ended[-KEEP:]})
+        except JournalRefused as e:
+            self.log(f"convergence: freeze: the journal refused a row ({e})")
+
+    def _step(self, name: str, state: str, said: str = "") -> None:
+        with self.lock:
+            assert self.current is not None
+            self.current["steps"][name] = {"state": state, "at": _iso(self.clock()), **({"said": said} if said else {})}
+            self._write()
+
+    def start(self) -> None:
+        """The journal: a current freeze holds the lock again and resumes at its first step not done."""
+        document = self.ledger.load() or {}
+        self.current, self.ended = document.get("current"), list(document.get("ended") or [])
+        if self.current is None:
+            return
+        self.changes.hold = {k: self.current[k] for k in ("id", "what", "until", "by")}
+        self.log(f"convergence: freeze {self.current['id']}: {self.current['state']}, resumed")
+        if self.current["state"] == "freezing":
+            self._spawn(self._freeze)
+        elif self.current["state"] == "unfreezing":
+            self._spawn(self._unfreeze)
+
+    def _spawn(self, target: Callable[[], None]) -> None:
+        if not self.use_threads:
+            target()
+            return
+        thread = threading.Thread(target=target, daemon=True, name="freeze")
+        self.threads = [t for t in self.threads if t.is_alive()]
+        self.threads.append(thread)
+        thread.start()
+
+    def wait(self, timeout: float = 10.0) -> None:
+        while self.threads:
+            self.threads.pop(0).join(timeout)
+
+    # --- A person
+
+    def freeze(self, repository: str, minutes: int, reason: str, by: str) -> dict[str, Any]:
+        declaration = self.declared().get(repository)
+        if declaration is None:
+            raise Refused(f"no state repository declares a freeze of {repository}")
+        if not 1 <= minutes <= declaration.max_minutes:
+            raise Refused(f"a freeze of {repository} lasts 1 to {declaration.max_minutes} minutes")
+        reason = " ".join(reason.split())[:200]
+        if not reason:
+            raise Refused("say why: a freeze needs a reason")
+        now = self.clock()
+        with self.lock:
+            if self.current is not None:
+                raise Refused(f"freeze {self.current['id']} is current: unfreeze it first")
+            until_at = now + minutes * 60
+            row = {"id": self.new_id(), "repository": repository, "unit": declaration.unit, "what": declaration.what,
+                   "namespace": declaration.namespace, "account": declaration.account, "image": declaration.image,
+                   "secret": list(declaration.secret), "workflow": declaration.workflow,
+                   "skip_needs": list(declaration.skip_needs), "by": by, "reason": reason,
+                   "at": _iso(now), "until": _iso(until_at), "until_at": until_at, "state": "freezing",
+                   "steps": {}, "unfreezes": 0}
+            try:
+                self.changes.take_hold({k: row[k] for k in ("id", "what", "until", "by")})
+            except Busy as e:
+                raise Refused(f"not frozen: {e}") from None
+            self.current = row
+            self._step("lock", "done")
+        self.log(f"convergence: freeze {row['id']} of {repository} by {by} until {row['until']}")
+        self._spawn(self._freeze)
+        return self.view_one(row)
+
+    def unfreeze(self, freeze_id: str, by: str) -> dict[str, Any]:
+        with self.lock:
+            c = self.current
+            if c is None or c["id"] != freeze_id:
+                raise Refused("that freeze is not current")
+            if c["state"] not in ("frozen", "unfreeze-failed"):
+                raise Refused(f"it is {c['state']}: wait for it")
+            c.update(state="unfreezing", unfrozen_by=by, unfreezes=c["unfreezes"] + 1)
+            for name in ("unjob", "unworkflow", "dispatch", "release"):
+                c["steps"].pop(name, None)
+            self._write()
+        self._spawn(self._unfreeze)
+        return self.view_one(c)
+
+    # --- The steps
+
+    def _freeze(self) -> None:
+        c = self.current
+        assert c is not None
+        try:
+            if c["steps"].get("workflow", {}).get("state") != "done":
+                c["main_at_freeze"] = self.github.main(c["repository"])
+                self.github.switch(c["repository"], c["workflow"], on=False)
+                state = self.github.state(c["repository"], c["workflow"])
+                if state != "disabled_manually":
+                    raise RuntimeError(f"{c['workflow']} reads {state} after disable")
+                self._step("workflow", "done", f"disabled at main {c['main_at_freeze'][:12]}")
+            ok, said = self._job(f"freeze-{c['id']}", ["freeze", "--until", c["until"]], "frozen")
+            self._step("job", "done" if ok else "failed", said)
+            if not ok:
+                raise RuntimeError(f"the freeze Job: {said}")
+        except Exception as e:  # noqa: BLE001 - said on the freeze, and undone
+            self.log(f"convergence: freeze {c['id']}: {type(e).__name__}: {e}")
+            self._back(c, f"{type(e).__name__}: {e}")
+            return
+        with self.lock:
+            c["state"] = "frozen"
+            self._write()
+        self.log(f"convergence: freeze {c['id']}: frozen until {c['until']}")
+
+    def _back(self, c: dict[str, Any], why: str) -> None:
+        """A freeze that failed: freeze.py undid its own steps; the workflow back on, the lock released."""
+        if c["steps"].get("workflow", {}).get("state") == "done":
+            try:
+                self.github.switch(c["repository"], c["workflow"], on=True)
+                self._step("workflow", "undone", self.github.state(c["repository"], c["workflow"]))
+            except Exception as e:  # noqa: BLE001 - left for the drift need and a person
+                self._step("workflow", "failed", f"not enabled again: {type(e).__name__}")
+        self._end(c, "failed", why)
+
+    def _unfreeze(self) -> None:
+        c = self.current
+        assert c is not None
+        try:
+            if c["steps"].get("unjob", {}).get("state") != "done":
+                ok, said = self._job(f"unfreeze-{c['id']}-{c['unfreezes']}", ["unfreeze"], "unfrozen")
+                self._step("unjob", "done" if ok else "failed", said)
+                if not ok:
+                    raise RuntimeError(f"the unfreeze Job: {said}")
+            if c["steps"].get("unworkflow", {}).get("state") != "done":
+                self.github.switch(c["repository"], c["workflow"], on=True)
+                state = self.github.state(c["repository"], c["workflow"])
+                if state != "active":
+                    raise RuntimeError(f"{c['workflow']} reads {state} after enable")
+                self._step("unworkflow", "done", "enabled")
+            if c["steps"].get("dispatch", {}).get("state") != "done":
+                main = self.github.main(c["repository"])
+                if main and main != c.get("main_at_freeze"):
+                    self.github.dispatch(c["repository"], c["workflow"])
+                    self._step("dispatch", "done", f"main moved to {main[:12]}: {c['workflow']} dispatched")
+                else:
+                    self._step("dispatch", "done", "main did not move")
+        except Exception as e:  # noqa: BLE001 - the freeze stays current, with Unfreeze again
+            self.log(f"convergence: unfreeze {c['id']}: {type(e).__name__}: {e}")
+            with self.lock:
+                c.update(state="unfreeze-failed", why=f"{type(e).__name__}: {e}")
+                self._write()
+            return
+        self._end(c, "ended", "")
+
+    def _end(self, c: dict[str, Any], state: str, why: str) -> None:
+        with self.lock:
+            c.update(state=state, ended_at=_iso(self.clock()), **({"why": why} if why else {}))
+            self.ended.append(c)
+            self.current = None
+            self._write()
+            self.changes.release_hold()
+        self.log(f"convergence: freeze {c['id']}: {state}")
+
+    def _job(self, name: str, args: list[str], wanted: str) -> tuple[bool, str]:
+        """The Job made (unless a restart finds it made), followed to its end: whether its last
+        verdict is the one wanted, and what it said."""
+        c = self.current
+        assert c is not None
+        if self.kube.job(c["namespace"], name) is None:
+            secret_name, key, env = c["secret"]
+            self.kube.create(command_manifest(
+                name, c["namespace"], c["account"], c["image"], ["python", SCRIPT, *args],
+                [{"name": env, "valueFrom": {"secretKeyRef": {"name": secret_name, "key": key}}}],
+                JOB_SECONDS, LABELS))
+        deadline = self.clock() + JOB_SECONDS + 120
+        while True:
+            job = self.kube.job(c["namespace"], name)
+            if job is None:
+                return False, f"Job {name} is gone"
+            conditions = {x.get("type"): x for x in (job.get("status") or {}).get("conditions") or []
+                          if x.get("status") == "True"}
+            done = "Complete" in conditions
+            failed = f"its Job failed ({conditions['Failed'].get('reason') or 'no reason given'})" \
+                if "Failed" in conditions else ""
+            if done or failed:
+                break
+            if self.clock() > deadline:
+                return False, f"Job {name} did not end in time"
+            self.sleep(self.follow)
+        try:
+            output = self.kube.logs(c["namespace"], name)
+        except Exception as e:  # noqa: BLE001 - judged without its lines
+            output = f"(no output: {type(e).__name__})"
+        said = verdict(output)
+        c.setdefault("lines", {})[name] = steps(output) + ([f"verdict: {said}"] if said else [])
+        if failed or said != wanted:
+            return False, said or failed or "no verdict"
+        return True, said
+
+    # --- Each round
+
+    def tick(self) -> None:
+        """The workflows of declarations with no freeze current: one found disabled is a drift need."""
+        stray = {}
+        for repository, d in self.declared().items():
+            with self.lock:
+                if self.current is not None and self.current["repository"] == repository:
+                    continue
+            try:
+                if self.github.state(repository, d.workflow) == "disabled_manually":
+                    stray[repository] = d.unit
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: freeze: {repository}: {d.workflow} not read ({type(e).__name__})")
+        with self.lock:
+            self.stray = stray
+
+    def loop(self, stop: threading.Event, every: float = EVERY) -> None:  # pragma: no cover - the pod's thread
+        while not stop.wait(every):
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: freeze: {type(e).__name__}: {e}")
+
+    # --- What the page shows
+
+    def view_one(self, c: dict[str, Any]) -> dict[str, Any]:
+        return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "state",
+                                   "steps", "image") if k in c} | {
+            "lines": c.get("lines", {}), **({"why": c["why"]} if c.get("why") else {})}
+
+    def view(self) -> dict[str, Any]:
+        declared = self.declared()
+        with self.lock:
+            return {"declared": {r: {"unit": d.unit, "what": d.what, "max_minutes": d.max_minutes,
+                                     "workflow": d.workflow, "skip_needs": list(d.skip_needs)}
+                                 for r, d in declared.items()},
+                    "current": self.view_one(self.current) if self.current else None,
+                    "ended": [self.view_one(c) for c in reversed(self.ended[-20:])],
+                    "problem": self.problem}

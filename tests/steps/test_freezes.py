@@ -1,0 +1,649 @@
+"""Steps for the admin freeze (freezes.feature): freezes.py against a faked cluster, GitHub and
+change lock, with release-state's freezes.json in a clone."""
+
+from __future__ import annotations
+
+import calendar
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from pytest_bdd import given, parsers, scenarios, then, when
+
+from convergence.approvals import Ledger
+from convergence.changes import Busy
+from convergence.engine import Engine, Service
+from convergence.freezes import HEAD, Freezes, Refused
+from convergence.jobs import Chooser
+from convergence.walker import Walk
+
+from .fakes import Storage, journal
+
+scenarios("freezes.feature")
+
+STATE = "Sustenaut/release-state"
+AUTH = "Sustenaut/auth"
+IMAGE = "ghcr.io/sustenaut/sustenaut-auth-recorder@sha256:" + "b" * 64
+
+
+def _at(iso: str) -> float:
+    return float(calendar.timegm(time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")))
+
+
+class Stopped(BaseException):
+    """The engine's pod stopped mid-freeze."""
+
+
+class Kube:
+    """Jobs as the API server keeps them; each ends when a step says so."""
+
+    def __init__(self) -> None:
+        self.made: list[dict[str, Any]] = []
+        self.ends: dict[str, tuple[str, str]] = {}  # name -> (condition, output)
+        self.stop_after_create = False
+        self.refuse_logs = False
+
+    def create(self, manifest: dict[str, Any]) -> dict[str, Any]:
+        self.made.append(manifest)
+        return manifest
+
+    def job(self, namespace: str, name: str) -> dict[str, Any] | None:
+        if not any(m["metadata"]["name"] == name for m in self.made):
+            return None
+        if self.stop_after_create:
+            raise Stopped  # the engine's pod stopped: no `except Exception` catches it
+        end = self.ends.get(name)
+        return {"status": {"conditions": [{"type": end[0], "status": "True", "reason": "BackoffLimitExceeded",
+                                           "message": "failed"}] if end else []}}
+
+    def logs(self, namespace: str, job: str) -> str:
+        if self.refuse_logs:
+            raise RuntimeError("kubectl logs: forbidden")
+        return "step: realms done\n" + self.ends[job][1] + "\n"
+
+
+class GitHub:
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.states: dict[str, str] = {}
+        self.main_sha = "abc123"
+        self.ignore: set[str] = set()
+        self.refuse: set[str] = set()
+        self.down = False
+
+    def switch(self, repository: str, workflow: str, on: bool) -> None:
+        verb = "enable" if on else "disable"
+        if verb in self.refuse:
+            raise RuntimeError("GitHub said 403")
+        self.asked.append(f"{verb} {workflow}")
+        if verb not in self.ignore:
+            self.states[workflow] = "active" if on else "disabled_manually"
+
+    def state(self, repository: str, workflow: str) -> str:
+        if self.down:
+            raise RuntimeError("GitHub said 502")
+        return self.states.get(workflow, "active")
+
+    def main(self, repository: str) -> str:
+        return self.main_sha
+
+    def dispatch(self, repository: str, workflow: str) -> None:
+        self.asked.append(f"dispatch {workflow}")
+
+
+class Lock:
+    """The change lock as freezes.py uses it (changes.Changes: take_hold, release_hold, hold)."""
+
+    def __init__(self) -> None:
+        self.hold: dict[str, Any] | None = None
+        self.current: Any = None
+
+    def take_hold(self, hold: dict[str, Any]) -> None:
+        if self.current is not None:
+            raise Busy(self.current)
+        self.hold = dict(hold)
+
+    def release_hold(self) -> None:
+        self.hold = None
+
+
+class World:
+    def __init__(self, tmp: Path) -> None:
+        self.tmp, self.storage, self.kube, self.github = tmp, Storage(), Kube(), GitHub()
+        self.lock, self.now, self.lines, self.refused = Lock(), 0.0, [], ""
+        self.engine = SimpleNamespace(settings=SimpleNamespace(states=(STATE,)),
+                                      clones=SimpleNamespace(path=lambda repository: tmp / repository))
+        self.freezes = self.made()
+
+    def made(self) -> Freezes:
+        return Freezes(self.engine, self.lock, self.kube, self.github, Ledger(self.storage, head=HEAD,
+                       name="freeze.json"), site="https://convergence.example", log=self.lines.append,
+                       clock=lambda: self.now, sleep=lambda s: time.sleep(0.002), new_id=lambda: "f1")
+
+    def declare(self, **changed: Any) -> None:
+        entry = {"unit": "auth", "namespace": "auth", "account": "freeze", "image": IMAGE,
+                 "secret": {"name": "auth-secrets", "key": "config-client-secret", "env": "ADMIN_SECRET"},
+                 "workflow": "auth.yml", "what": "auth", "skip_needs": ["auth.access:team"], "max_minutes": 30,
+                 **changed}
+        clone = self.tmp / STATE
+        clone.mkdir(parents=True, exist_ok=True)
+        (clone / "freezes.json").write_text(json.dumps({"version": 1, "freezes": {AUTH: entry}}))
+
+    def job(self, name: str) -> dict[str, Any]:
+        return next(m for m in self.kube.made if m["metadata"]["name"] == name)
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+@given(parsers.parse("release-state declares a freeze of Sustenaut/auth for up to {n:d} minutes"))
+def declared(world: World, n: int) -> None:
+    world.declare(max_minutes=n)
+
+
+@given(parsers.parse('release-state declares a freeze of Sustenaut/auth by the tag "{image}"'))
+def declared_by_tag(world: World, image: str) -> None:
+    world.declare(image=image)
+
+
+@given(parsers.parse("the freezer, at {iso}"))
+@given(parsers.parse("it is {iso}"))
+def at(world: World, iso: str) -> None:
+    world.now = _at(iso)
+
+
+@given("an access change is in flight")
+def change_in_flight(world: World) -> None:
+    world.lock.current = SimpleNamespace(by="owner@example.eu", at=world.now)
+
+
+@given("Sustenaut/auth is frozen")
+def frozen(world: World) -> None:
+    world.kube.ends["freeze-f1"] = ("Complete", "verdict: frozen")
+    world.freezes.use_threads = False
+    world.freezes.freeze(AUTH, 15, "switch", "owner@example.eu")
+    world.freezes.use_threads = True
+    assert world.freezes.current["state"] == "frozen", world.freezes.current
+
+
+@given(parsers.parse('main moves to "{sha}"'))
+def main_moves(world: World, sha: str) -> None:
+    world.github.main_sha = sha
+
+
+@given("GitHub shows auth.yml disabled")
+def workflow_disabled(world: World) -> None:
+    world.github.states["auth.yml"] = "disabled_manually"
+
+
+@when(parsers.parse('{by} freezes {repository} for {minutes:d} minutes because "{reason}"'))
+def freeze(world: World, by: str, repository: str, minutes: int, reason: str) -> None:
+    try:
+        world.freezes.freeze(repository, minutes, reason, by)
+    except Refused as e:
+        world.refused = str(e)
+
+
+@when(parsers.parse("{by} freezes Sustenaut/auth for {minutes:d} minutes, and the engine stops while its Job runs"))
+def freeze_then_stop(world: World, by: str, minutes: int) -> None:
+    world.kube.stop_after_create = True
+    world.freezes.use_threads = False
+    with pytest.raises(Stopped):
+        world.freezes.freeze(AUTH, minutes, "switch", by)
+
+
+@when(parsers.parse('the engine starts again, and the Job "{name}" ends "{condition}" saying "{said}"'))
+def restart(world: World, name: str, condition: str, said: str) -> None:
+    world.kube.stop_after_create = False
+    world.kube.ends[name] = (condition, said)
+    world.lock = Lock()
+    world.freezes = world.made()
+    world.freezes.start()
+    world.freezes.wait()
+
+
+@when(parsers.parse('{by} unfreezes "{freeze_id}"'))
+def unfreeze(world: World, by: str, freeze_id: str) -> None:
+    try:
+        world.freezes.unfreeze(freeze_id, by)
+    except Refused as e:
+        world.refused = str(e)
+
+
+@given(parsers.parse('the Job "{name}" ends "{condition}" saying "{said}"'))
+@when(parsers.parse('the Job "{name}" ends "{condition}" saying "{said}"'))
+@then(parsers.parse('the Job "{name}" ends "{condition}" saying "{said}"'))
+def job_ends(world: World, name: str, condition: str, said: str) -> None:
+    world.kube.ends[name] = (condition, said)
+    world.freezes.wait()
+
+
+@when("the freezer looks")
+def looks(world: World) -> None:
+    world.freezes.tick()
+
+
+@when(parsers.parse('a round walks Sustenaut/auth with "{a}" {sa} and "{b}" {sb}'))
+def round_walks(world: World, a: str, sa: str, b: str, sb: str) -> None:
+    class Rounds:
+        _record = Engine._record
+
+    rounds = Rounds()
+    rounds.freezes, rounds.log, rounds.published = world.freezes, world.lines.append, []
+    rounds._publish = rounds.published.append
+    document = journal(AUTH, "auth", {a: sa, b: sb})
+    rounds._record(Service(AUTH), Walk(AUTH, "2026-12-21T12:00:00Z", 1.0, [document]))
+    world.document = rounds.published[-1]
+
+
+@then(parsers.parse('the freeze is "{state}" until "{until}"'))
+def freeze_is(world: World, state: str, until: str) -> None:
+    current = world.freezes.current
+    assert current is not None and (current["state"], current["until"]) == (state, until), (current, world.lines)
+
+
+@then(parsers.parse('no freeze is current, the last ended "{state}"'))
+def none_current(world: World, state: str) -> None:
+    world.freezes.wait()
+    assert world.freezes.current is None
+    assert world.freezes.ended[-1]["state"] == state, world.freezes.ended[-1]
+
+
+@then(parsers.parse('the change lock is held by freeze "{freeze_id}"'))
+def lock_held(world: World, freeze_id: str) -> None:
+    assert world.lock.hold is not None and world.lock.hold["id"] == freeze_id
+    assert world.lock.hold["until"] == world.freezes.current["until"]
+
+
+@then("the change lock is free")
+def lock_free(world: World) -> None:
+    assert world.lock.hold is None
+
+
+@then(parsers.parse('GitHub was asked "{asked}"'))
+def asked(world: World, asked: str) -> None:
+    assert ", ".join(world.github.asked) == asked, world.github.asked
+
+
+@then("GitHub was asked nothing")
+def asked_nothing(world: World) -> None:
+    assert world.github.asked == []
+
+
+@then(parsers.parse('the Job "{name}" runs "{command}" as "{account}" in "{namespace}"'))
+def job_runs(world: World, name: str, command: str, account: str, namespace: str) -> None:
+    job = world.job(name)
+    pod = job["spec"]["template"]["spec"]
+    assert job["metadata"]["namespace"] == namespace
+    assert pod["serviceAccountName"] == account
+    (container,) = pod["containers"]
+    assert " ".join(container["command"]) == command
+
+
+@then("the Job \"freeze-f1\" runs the declared image by digest, with only the declared secret, and its pods are freezers")
+def job_stripped(world: World) -> None:
+    job = world.job("freeze-f1")
+    pod = job["spec"]["template"]
+    (container,) = pod["spec"]["containers"]
+    assert container["image"] == IMAGE
+    assert "envFrom" not in container
+    secrets = [e for e in container["env"] if "valueFrom" in e]
+    assert secrets == [{"name": "ADMIN_SECRET", "valueFrom": {"secretKeyRef": {"name": "auth-secrets",
+                                                                                "key": "config-client-secret"}}}]
+    assert not any("GITHUB" in e["name"] for e in container["env"])
+    assert pod["metadata"]["labels"]["sustenaut/role"] == "freezer"
+    assert pod["spec"].get("automountServiceAccountToken") is True
+
+
+@then(parsers.parse('the freeze journal\'s current steps read "{steps}"'))
+def journal_steps(world: World, steps: str) -> None:
+    current = world.storage.events(HEAD)[-1]["current"]
+    assert ", ".join(sorted(f"{k} {v['state']}" for k, v in current["steps"].items())) == steps, current["steps"]
+
+
+@then(parsers.parse('the freeze is refused, saying "{text}"'))
+def refused(world: World, text: str) -> None:
+    assert text in world.refused, world.refused
+    assert world.freezes.current is None and world.lock.hold is None
+
+
+@when("the freezer reads the declarations")
+def reads(world: World) -> None:
+    world.declared = world.freezes.declared()
+
+
+@then(parsers.parse('the freezer\'s problem says "{text}"'))
+def problem(world: World, text: str) -> None:
+    assert world.declared == {}
+    assert text in world.freezes.problem, world.freezes.problem
+
+
+@then(parsers.parse('the Job "{name}" was made once'))
+def made_once(world: World, name: str) -> None:
+    assert [m["metadata"]["name"] for m in world.kube.made].count(name) == 1
+
+
+def _chooser(world: World) -> tuple[Chooser, list[tuple[str, str]], list[str]]:
+    class Rounds:
+        frozen = Engine.frozen
+
+    engine = Rounds()
+    engine.freezes = world.freezes
+    finished: list[tuple[str, str]] = []
+    started: list[str] = []
+    runs = SimpleNamespace(engine=engine, _finish=lambda run, state, why: finished.append((state, why)))
+    job = SimpleNamespace(start=lambda run: started.append(run.id))
+    return Chooser(runs, job, job, lambda repository, unit: True), finished, started
+
+
+@when(parsers.parse('runs of {first}\'s unit "{u1}" and {second}\'s unit "{u2}" start'))
+def runs_start(world: World, first: str, u1: str, second: str, u2: str) -> None:
+    world.started = {}
+    for repository, unit in ((first, u1), (second, u2)):
+        chooser, finished, started = _chooser(world)
+        chooser.start(SimpleNamespace(id="r1", repository=repository, unit=unit, operation={}))
+        world.started[unit] = (finished, started)
+
+
+@then(parsers.parse('the run of "{unit}" is refused, saying "{text}"'))
+def run_refused(world: World, unit: str, text: str) -> None:
+    finished, started = world.started[unit]
+    assert started == [] and finished and finished[0][0] == "failed" and text in finished[0][1], finished
+
+
+@then(parsers.parse('the run of "{unit}" is not refused'))
+def run_not_refused(world: World, unit: str) -> None:
+    finished, started = world.started[unit]
+    assert started == ["r1"] and finished == []
+
+
+@then(parsers.parse('the need "{need}" is "{state}"'))
+def need_is(world: World, need: str, state: str) -> None:
+    found = {n["id"]: n["state"] for n in world.document["needs"]}
+    assert found.get(need) == state, found
+
+
+@then(parsers.parse('the round\'s summary is "{said}"'))
+def summary(world: World, said: str) -> None:
+    counts = world.document["summary"]
+    assert ", ".join(f"{v} {k}" for k, v in counts.items() if v) == said, counts
+
+
+# --- Declarations, refusals and failures
+
+@given(parsers.parse("release-state's freezes.json reads '{text}'"))
+def file_reads(world: World, text: str) -> None:
+    (world.tmp / STATE / "freezes.json").write_text(text)
+
+
+@given(parsers.parse('release-state declares a freeze of Sustenaut/auth in the namespace "{namespace}"'))
+def declared_namespace(world: World, namespace: str) -> None:
+    world.declare(namespace=namespace)
+
+
+@given("release-state has no freezes.json")
+def no_file(world: World) -> None:
+    (world.tmp / STATE / "freezes.json").unlink()
+
+
+@then("the freezer declares nothing, with no problem")
+def declares_nothing(world: World) -> None:
+    assert world.declared == {} and world.freezes.problem == ""
+
+
+@then(parsers.parse('the freeze is still refused, saying "{text}"'))
+def still_refused(world: World, text: str) -> None:
+    assert text in world.refused, world.refused
+
+
+@then(parsers.parse('the unfreeze is refused, saying "{text}"'))
+def unfreeze_refused(world: World, text: str) -> None:
+    assert text in world.refused, world.refused
+    world.refused = ""
+
+
+@given(parsers.parse("GitHub ignores {verb}ing auth.yml"))
+def ignores(world: World, verb: str) -> None:
+    world.github.ignore.add(verb + "e")
+
+
+@given(parsers.parse("GitHub refuses {verb}ing auth.yml"))
+@when(parsers.parse("GitHub refuses {verb}ing auth.yml"))
+def refuses(world: World, verb: str) -> None:
+    world.github.refuse.add(verb + "e")
+
+
+@given("GitHub does not answer")
+def github_down(world: World) -> None:
+    world.github.down = True
+
+
+@then(parsers.parse('the last freeze says "{text}"'))
+def last_says(world: World, text: str) -> None:
+    assert text in world.freezes.ended[-1].get("why", ""), world.freezes.ended[-1]
+
+
+@then(parsers.parse('the current freeze says "{text}"'))
+def current_says(world: World, text: str) -> None:
+    assert text in world.freezes.current.get("why", ""), world.freezes.current
+
+
+@then(parsers.parse('the last freeze\'s step "{step}" is "{state}"'))
+def last_step(world: World, step: str, state: str) -> None:
+    assert world.freezes.ended[-1]["steps"][step]["state"] == state, world.freezes.ended[-1]["steps"]
+
+
+@then("no Job was made")
+def no_job(world: World) -> None:
+    assert world.kube.made == []
+
+
+@when(parsers.parse('the Job "{name}" is deleted'))
+def deleted(world: World, name: str) -> None:
+    world.kube.made = [m for m in world.kube.made if m["metadata"]["name"] != name]
+    world.freezes.wait()
+
+
+@when(parsers.parse("{n:d} minutes pass while its Job runs"))
+def minutes_pass(world: World, n: int) -> None:
+    world.now += n * 60
+    world.freezes.wait()
+
+
+@given("the cluster refuses the Jobs' logs")
+def logs_refused(world: World) -> None:
+    world.kube.refuse_logs = True
+
+
+@given("the cluster answers the Jobs' logs")
+def logs_answered(world: World) -> None:
+    world.kube.refuse_logs = False
+
+
+@given("storage refuses every write")
+def refuse_writes(world: World) -> None:
+    world.storage.refuse_writes = True
+
+
+@then(parsers.parse('the freezer logged "{text}"'))
+def logged(world: World, text: str) -> None:
+    assert any(text in line for line in world.lines), world.lines
+
+
+@when("the engine starts again")
+def starts_again(world: World) -> None:
+    world.lock = Lock()
+    world.freezes = world.made()
+    world.freezes.start()
+
+
+@when(parsers.parse('{by} unfreezes "{freeze_id}", and the engine stops while its Job runs'))
+def unfreeze_then_stop(world: World, by: str, freeze_id: str) -> None:
+    world.kube.stop_after_create = True
+    world.freezes.use_threads = False
+    with pytest.raises(Stopped):
+        world.freezes.unfreeze(freeze_id, by)
+
+
+@then("the freezer found no workflow left disabled")
+def no_stray(world: World) -> None:
+    assert world.freezes.stray == {}
+
+
+@given("the freeze has ended")
+def freeze_ended(world: World) -> None:
+    world.freezes.current = None
+
+
+@when(parsers.parse('the engine is asked whether Sustenaut/auth\'s unit "{unit}" can be fulfilled'))
+def asked_fulfil(world: World, unit: str) -> None:
+    class Rounds:
+        can_fulfil, frozen = Engine.can_fulfil, Engine.frozen
+
+    rounds = Rounds()
+    walk = Walk(AUTH, "2026-12-21T12:00:00Z", 1.0, [journal(AUTH, unit)])
+    rounds.status = SimpleNamespace(services={AUTH: Service(AUTH, walk)})
+    rounds.fulfil_token, rounds.freezes = (lambda: "t"), world.freezes
+    world.fulfil = rounds.can_fulfil(AUTH, unit)
+
+
+@then(parsers.parse('the engine says it cannot: "{reason}"'))
+def cannot_fulfil(world: World, reason: str) -> None:
+    assert world.fulfil == reason
+
+
+@when("the freeze's GitHub turns auth.yml off, reads it, reads main, turns it on and dispatches it")
+def github_calls(world: World) -> None:
+    from convergence.freezes import GitHub as FreezeGitHub
+
+    class Caller:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str, str]] = []
+
+        def call(self, token: str, method: str, path: str, operation: str = "read", body: Any = None) -> Any:
+            self.calls.append((f"{method} {path}", token, operation))
+            return {"state": "active", "sha": "abc"}
+
+    world.caller = Caller()
+    github = FreezeGitHub(world.caller, lambda: "read", lambda name: f"dispatch:{name}")
+    github.switch(AUTH, "auth.yml", on=False)
+    assert github.state(AUTH, "auth.yml") == "active" and github.main(AUTH) == "abc"
+    github.switch(AUTH, "auth.yml", on=True)
+    github.dispatch(AUTH, "auth.yml")
+
+
+@then(parsers.parse('GitHub was called "{call}" with "{token}" as "{operation}"'))
+def called(world: World, call: str, token: str, operation: str) -> None:
+    assert (call, token, operation) in world.caller.calls, world.caller.calls
+
+
+# --- The freezes page
+
+SITE = "https://convergence.example"
+KEY = b"freezes-test-key"
+
+
+def _client(world: World, freezes: Any) -> Any:
+    from fastapi.testclient import TestClient
+
+    from convergence.approvals import Approvals
+    from convergence.clones import Clones
+    from convergence.config import settings
+    from convergence.journals import Journals
+    from convergence.page import create_app
+    engine = Engine(settings({"CONVERGENCE_WORK": str(world.tmp)}), Clones(world.tmp), lambda: "t", None,
+                    base_env={})
+    return TestClient(create_app(engine, Journals(world.storage), Approvals(engine, Ledger(world.storage),
+                                 log=lambda line: None), site=SITE, key=KEY, freezes=freezes), follow_redirects=False)
+
+
+def _token(*parts: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(KEY, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
+
+
+def _headers(world: World) -> dict[str, str]:
+    return {"x-forwarded-email": "owner@example.eu", "x-forwarded-groups": "convergence", "origin": SITE} \
+        if getattr(world, "signed_in", False) else {}
+
+
+@given("I am signed in with the role convergence")
+def signed_in(world: World) -> None:
+    world.signed_in = True
+
+
+@given("an engine without freezes, and I am signed in with the role convergence")
+def no_freezes(world: World) -> None:
+    world.signed_in, world.no_freezes = True, True
+
+
+def _client_of(world: World) -> Any:
+    if not hasattr(world, "client"):
+        world.client = _client(world, None if getattr(world, "no_freezes", False) else world.freezes)
+    return world.client
+
+
+@when("I open /freezes")
+def open_page(world: World) -> None:
+    world.answer = _client_of(world).get("/freezes", headers=_headers(world))
+
+
+@when("I open /freezes as JSON")
+def open_json(world: World) -> None:
+    world.answer = _client_of(world).get("/freezes", headers={**_headers(world), "accept": "application/json"})
+
+
+@then(parsers.parse('the page offers "{label}"'))
+def offers(world: World, label: str) -> None:
+    assert f"<button>{label}</button>" in world.answer.text, world.answer.text
+
+
+@then(parsers.parse('the page says "{text}"'))
+def page_says(world: World, text: str) -> None:
+    assert text in world.answer.text, world.answer.text
+
+
+@when(parsers.parse('I press Freeze with {minutes:d} minutes because "{reason}"'))
+def press_freeze(world: World, minutes: int, reason: str) -> None:
+    world.answer = _client_of(world).post("/freezes", headers=_headers(world), data={
+        "repository": AUTH, "minutes": str(minutes), "reason": reason,
+        "token": _token("freeze", "owner@example.eu", AUTH)})
+
+
+@when(parsers.parse('I press Unfreeze of "{freeze_id}"'))
+def press_unfreeze(world: World, freeze_id: str) -> None:
+    world.answer = _client_of(world).post(f"/freezes/{freeze_id}/unfreeze", headers=_headers(world),
+                                          data={"token": _token("unfreeze", "owner@example.eu", freeze_id)})
+
+
+@when(parsers.parse("I post {form} to {path}"))
+def post_form(world: World, form: str, path: str) -> None:
+    from urllib.parse import parse_qsl
+    data = dict(parse_qsl(form, keep_blank_values=True))
+    if data.get("token") == "good":
+        data["token"] = _token("freeze", "owner@example.eu", data["repository"]) if path == "/freezes" else \
+            _token("unfreeze", "owner@example.eu", path.split("/")[2])
+    world.answer = _client_of(world).post(path, headers=_headers(world), data=data)
+
+
+@then(parsers.parse("the answer is {status:d}"))
+def answer_is(world: World, status: int) -> None:
+    assert world.answer.status_code == status, (world.answer.status_code, world.answer.text)
+
+
+@then(parsers.parse('the answer says "{text}"'))
+def answer_says(world: World, text: str) -> None:
+    assert text in world.answer.text, world.answer.text
+
+
+@then(parsers.parse('the JSON\'s current freeze is none, and the ended one is "{state}"'))
+def json_view(world: World, state: str) -> None:
+    view = world.answer.json()
+    assert view["current"] is None and view["ended"][0]["state"] == state, view
+    assert view["declared"][AUTH]["max_minutes"] == 30

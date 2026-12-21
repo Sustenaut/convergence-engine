@@ -71,7 +71,8 @@ CHANGED = "plan changed since approval"
 AUTOMATIC = frozenset({"upgrade-check"})
 REASONS = {"not-walked": "that service has not been walked yet",
            "no-such-unit": "that service has no such unit",
-           "fulfils-nothing": "this engine fulfils nothing: it has no installation token that may write"}
+           "fulfils-nothing": "this engine fulfils nothing: it has no installation token that may write",
+           "frozen": "that unit is frozen while it is being updated: see /freezes"}
 
 
 class Storage(Protocol):

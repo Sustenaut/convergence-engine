@@ -85,7 +85,6 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     callers = Callers(GitHubOIDC(jwks_from(caller), s.site, s.request_owners), cluster,
                       team=TeamRealm(team_jwks_from(caller), s.site))
     stop = threading.Event()
-    threading.Thread(target=engine.loop, args=(stop,), daemon=True, name="rounds").start()
     threading.Thread(target=approvals.loop, args=(stop,), daemon=True, name="expiry").start()
     from .proposals import GitHub, Proposals
     # The access page's proposals: read with the rounds' token, proposed with one minted for each.
@@ -95,6 +94,16 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     changes = Changes(approvals, runs, proposals, engine, Ledger(plane, head=CHANGES, name="access-change.json"))
     changes.start_up()
     threading.Thread(target=changes.loop, args=(stop,), daemon=True, name="access changes").start()
+    from .freezes import HEAD as FREEZES, Freezes, GitHub as FreezeGitHub
+    # The admin freeze: a unit closed to changes while it is updated, where a state repository declares one.
+    # Loaded before the first round, so a restarted engine never reads a frozen unit's skipped needs as drift.
+    freezes = Freezes(engine, changes, Kubectl(base), FreezeGitHub(GitHub(caller, tokens.read, tokens.propose),
+                                                                   tokens.read, tokens.dispatch),
+                      Ledger(plane, head=FREEZES, name="freeze.json"), site=s.site)
+    engine.freezes = freezes
+    freezes.start()
+    threading.Thread(target=freezes.loop, args=(stop,), daemon=True, name="freezes").start()
+    threading.Thread(target=engine.loop, args=(stop,), daemon=True, name="rounds").start()
     from .removals import Removals
     # Remove person: a live run switches the account off, then an access change takes it out of config.
     removals = Removals(approvals, runs, proposals, engine, site=s.site, changes=changes)
@@ -153,7 +162,8 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
     return create_app(engine, walks, approvals, callers, site=s.site, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
-                      releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs)
+                      releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
+                      freezes=freezes)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

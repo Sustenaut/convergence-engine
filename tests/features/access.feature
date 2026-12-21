@@ -125,6 +125,17 @@ Feature: Confirming access changes
     And the answer includes "owner@example.eu's change is in flight since"
     And the answer includes "pull/12"
 
+  Scenario: A change while auth is frozen is refused, saying until when
+    Given I am a controller
+    And a freeze holds the change lock until "2026-12-10T21:30:00Z"
+    When I confirm:
+      """
+      {"kind": "set", "subject": "docs", "asked": [{"change": "describe", "set": "docs", "description": "Sign off"}]}
+      """
+    Then the answer is 409
+    And the answer includes "auth is being updated: access changes are paused until 21:30 UTC"
+    And the answer includes "\"frozen\""
+
   Scenario: The journal refusing a change closes its pull request again
     Given I am a controller
     And storage refuses the next write

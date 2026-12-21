@@ -104,27 +104,48 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
              for var in (() if stripped else ("GITHUB_TOKEN", "GH_TOKEN"))),
            *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": f"walk.{var}"}}}
              for var in walk_secrets)]
+    return _job(name, namespace, labels, labels, str(run.operation["account"]) if stripped else ACCOUNT, stripped,
+                deadline_seconds, {
+                    "name": "executor", "image": run.image, "workingDir": "/work",
+                    "command": ["sh", "-c", SCRIPT], "env": env,
+                    **({} if stripped else {"envFrom": [{"secretRef": {"name": ACCOUNT, "optional": True}}]})})
+
+
+def _job(name: str, namespace: str, labels: dict[str, str], pod_labels: dict[str, str], account: str,
+         stripped: bool, deadline_seconds: int, container: dict[str, Any]) -> dict[str, Any]:
+    """The one Job shape: no retry, the deadline and the grace, kept a day, non-root, every
+    capability dropped. Stripped: the account's own token mounted (the account is the declared one)."""
     return {
         "apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": name, "namespace": namespace, "labels": labels},
         "spec": {
             "backoffLimit": 0, "activeDeadlineSeconds": deadline_seconds + GRACE, "ttlSecondsAfterFinished": TTL,
             "template": {
-                "metadata": {"labels": labels},
+                "metadata": {"labels": pod_labels},
                 "spec": {
-                    "serviceAccountName": str(run.operation["account"]) if stripped else ACCOUNT,
+                    "serviceAccountName": account,
                     **({"automountServiceAccountToken": True} if stripped else {}),
                     "restartPolicy": "Never",
                     "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
                                         "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{
-                        "name": "executor", "image": run.image, "workingDir": "/work",
-                        "command": ["sh", "-c", SCRIPT], "env": env,
-                        **({} if stripped else {"envFrom": [{"secretRef": {"name": ACCOUNT, "optional": True}}]}),
+                        **container,
                         "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                         "resources": {"requests": {"cpu": "100m", "memory": "256Mi"}, "limits": {"memory": "1Gi"}},
                         "volumeMounts": [{"name": "work", "mountPath": "/work"}]}],
                     "volumes": [{"name": "work", "emptyDir": {}}]}}}}
+
+
+def command_manifest(name: str, namespace: str, account: str, image: str, command: list[str],
+                     env: list[dict[str, Any]], deadline_seconds: int, pod_labels: dict[str, str]) -> dict[str, Any]:
+    """A stripped Job that runs one command of an image (freezes.py's freeze and unfreeze): the
+    declared account with its own token, the env given (a declared secretKeyRef, never a whole
+    Secret), no GitHub token, no namespace credentials; its pods carry `pod_labels` too."""
+    labels = {"app.kubernetes.io/name": name.split("-", 1)[0], "app.kubernetes.io/managed-by": "convergence-engine",
+              LABEL: name}
+    return _job(name, namespace, labels, {**labels, **pod_labels}, account, True, deadline_seconds,
+                {"name": "command", "image": image, "workingDir": "/work", "command": command,
+                 "env": [{"name": "HOME", "value": "/work"}, *env]})
 
 
 def token_manifest(run: Run, namespace: str, job_uid: str, github_token: str = "",
@@ -200,6 +221,9 @@ class Kube(Protocol):
     def events(self, namespace: str, job: str) -> list[dict[str, Any]]:
         """The events about the Job itself, oldest first."""
 
+    def logs(self, namespace: str, job: str) -> str:
+        """The Job's output, its last lines."""
+
 
 class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceAccount; the suite's is a fake
     def __init__(self, env: dict[str, str], timeout: float = 30.0):
@@ -233,6 +257,13 @@ class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceA
         if done.returncode != 0:
             raise RuntimeError(f"kubectl get events: {done.stderr.strip()[-300:]}")
         return json.loads(done.stdout).get("items") or []
+
+    def logs(self, namespace: str, job: str) -> str:
+        """The Job's output, its last 200 lines (freezes.py reads its step and verdict lines)."""
+        done = self._kubectl(["logs", f"job/{job}", "-n", namespace, "--tail=200"])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl logs: {done.stderr.strip()[-300:]}")
+        return done.stdout
 
 
 class JobExecutor:
@@ -359,6 +390,10 @@ class Chooser:
         self.by: dict[str, Any] = {}  # run id -> the executor it was given
 
     def start(self, run: Run) -> None:
+        frozen = self.runs.engine.frozen(run.repository, run.unit)
+        if frozen:  # freezes.py: nothing of a frozen unit runs, however it was asked or approved
+            self.runs._finish(run, "failed", f"not started: {frozen}")  # noqa: SLF001
+            return
         if automatic(run):  # the engine's own: always the stripped Job, never the engine's process
             self.by[run.id] = self.job
             self.job.start(run)
