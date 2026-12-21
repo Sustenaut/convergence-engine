@@ -126,7 +126,8 @@ class World:
     def declare(self, **changed: Any) -> None:
         entry = {"unit": "auth", "namespace": "auth", "account": "freeze", "image": IMAGE,
                  "secret": {"name": "auth-secrets", "key": "config-client-secret", "env": "ADMIN_SECRET"},
-                 "workflow": "auth.yml", "what": "auth", "skip_needs": ["auth.access:team"], "max_minutes": 30,
+                 "workflow": "auth.yml", "what": "auth", "max_minutes": 30,
+                 "skip_needs": ["auth.access:team", "Sustenaut/release-state auth.access:team"],
                  **changed}
         clone = self.tmp / STATE
         clone.mkdir(parents=True, exist_ok=True)
@@ -233,16 +234,16 @@ def looks(world: World) -> None:
     world.freezes.tick()
 
 
-@when(parsers.parse('a round walks Sustenaut/auth with "{a}" {sa} and "{b}" {sb}'))
-def round_walks(world: World, a: str, sa: str, b: str, sb: str) -> None:
+@when(parsers.parse('a round walks {repository} with "{a}" {sa} and "{b}" {sb}'))
+def round_walks(world: World, repository: str, a: str, sa: str, b: str, sb: str) -> None:
     class Rounds:
         _record = Engine._record
 
     rounds = Rounds()
     rounds.freezes, rounds.log, rounds.published = world.freezes, world.lines.append, []
     rounds._publish = rounds.published.append
-    document = journal(AUTH, "auth", {a: sa, b: sb})
-    rounds._record(Service(AUTH), Walk(AUTH, "2026-12-21T12:00:00Z", 1.0, [document]))
+    document = journal(repository, "auth" if repository == AUTH else "access", {a: sa, b: sb})
+    rounds._record(Service(repository), Walk(repository, "2026-12-21T12:00:00Z", 1.0, [document]))
     world.document = rounds.published[-1]
 
 

@@ -10,7 +10,8 @@ reviewed pull request:
         "image": "ghcr.io/sustenaut/sustenaut-auth-recorder@sha256:...",
         "secret": {"name": "auth-secrets", "key": "config-client-secret", "env": "ADMIN_SECRET"},
         "workflow": "auth.yml", "what": "auth",
-        "skip_needs": ["auth.access:team", "k8s.manifests:k8s/admin/keycloak-cluster.yaml"],
+        "skip_needs": ["k8s.manifests:k8s/admin/keycloak-cluster.yaml",
+                       "Sustenaut/release-state auth.access:team"],
         "max_minutes": 30}}}
 
 A person with the role convergence freezes it for some minutes (at most max_minutes). In order,
@@ -36,8 +37,10 @@ the lock. A failed unfreeze leaves the freeze current with Unfreeze again; each 
 run again. The engine never unfreezes by itself.
 
 While frozen: no run of the declared unit starts (Chooser.start) and none is fulfilled
-(Engine.can_fulfil "frozen"); a round's walk of the unit shows each of skip_needs as
-"skipped", neither drift nor unknown, so the freeze pages no one. Past its end, and whenever
+(Engine.can_fulfil "frozen"); a round's walk shows each of skip_needs as "skipped", neither
+drift nor unknown, so the freeze pages no one. A plain need id is the declared unit's; "REPO
+NEED" names another repository's need (the access converger's auth.access lives in the state
+repository's walk, and reads Keycloak's admin API, which the freeze closes). Past its end, and whenever
 the workflow is found disabled with no freeze current, the unit gets a drift need
 `freeze:workflow`, so it goes red and the alert goes out the usual way.
 
@@ -223,10 +226,12 @@ class Freezes:
             stray = self.stray.get(repository, "")
         needs = document.setdefault("needs", [])
         red = ""
-        if c is not None and c["repository"] == repository and c["unit"] == unit:
+        if c is not None:
+            own = c["repository"] == repository and c["unit"] == unit
             for need in needs:
-                if need.get("id") in c["skip_needs"]:
+                if (own and need.get("id") in c["skip_needs"]) or f"{repository} {need.get('id')}" in c["skip_needs"]:
                     need.update(state="skipped", summary=f"skipped: {frozen_said(c)}", details=[], fix="")
+        if c is not None and c["repository"] == repository and c["unit"] == unit:
             if c["state"] == "frozen" and self.clock() > c["until_at"]:
                 red = f"the freeze {c['id']} passed its end at {c['until']}: unfreeze it at {self.site}/freezes"
         elif stray and stray == unit:

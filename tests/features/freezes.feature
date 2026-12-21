@@ -98,6 +98,12 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     Then the need "auth.access:team" is "skipped"
     And the round's summary is "1 ready, 1 skipped"
 
+  Scenario: A need of another repository named in skip_needs is skipped in that repository's round
+    Given Sustenaut/auth is frozen
+    When a round walks Sustenaut/release-state with "auth.access:team" unknown and "k8s.secret:a" ready
+    Then the need "auth.access:team" is "skipped"
+    And the round's summary is "1 ready, 1 skipped"
+
   Scenario: Past its end, the frozen unit goes red, so the alert goes out
     Given Sustenaut/auth is frozen
     And it is 2026-12-21T12:16:00Z
