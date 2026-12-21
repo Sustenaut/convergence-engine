@@ -92,7 +92,9 @@ spec:
             # Release cuts (cuts.py) start only once CONVERGENCE_RELEASE_IMAGE names the release
             # image (release/Dockerfile, which release-image.yml pushes as
             # ghcr.io/sustenaut/convergence-release:<commit>), by its digest, from the ConfigMap
-            # settings (deploy.yml): until then a verified release stays `verified`.
+            # settings (deploy.yml): until then a verified release stays `verified`. With
+            # CONVERGENCE_CUT "runner" (the same ConfigMap), the approve job's runner cuts it
+            # instead (runner_cuts.py), and no release image is needed.
             # Requests (approvals.py): the ServiceAccounts that may ask for a gate, checked
             # with the cluster's TokenReview (admin/token-review.yaml). GitHub runs of
             # CONVERGENCE_REQUEST_OWNERS' repositories (Sustenaut) need no setting.

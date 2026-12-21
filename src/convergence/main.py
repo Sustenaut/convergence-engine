@@ -134,7 +134,15 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         with open(os.environ["CONVERGENCE_RELEASE_CREDENTIAL_FILE"], encoding="utf-8") as f:
             signing = Signing(ReleaseSigner(caller, json.load(f)), releases.note)
     cuts = None
-    if signing is not None and os.environ.get("CONVERGENCE_RELEASE_IMAGE"):
+    if signing is not None and os.environ.get("CONVERGENCE_CUT") == "runner":
+        from .runner_cuts import RunnerCuts
+        # Verified releases cut on their approve job's runner; the engine signs, checks, pushes and merges.
+        cuts = RunnerCuts(releases, None, reads, tokens.propose, tokens.corpus, tokens.read,
+                          app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"), image="",
+                          engine_url=s.site, work=s.work / "cuts", base_env=base)
+        releases.on_verified = cuts.start
+        threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
+    elif signing is not None and os.environ.get("CONVERGENCE_RELEASE_IMAGE"):
         from .cuts import Cuts
         # Verified releases cut by a Job in namespace `releases`, their pull requests merged by the App.
         cuts = Cuts(releases, Kubectl(base), reads, tokens.propose, tokens.corpus, tokens.read,
