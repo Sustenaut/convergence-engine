@@ -215,6 +215,11 @@ def unfreeze(world: World, by: str, freeze_id: str) -> None:
         world.refused = str(e)
 
 
+@given(parsers.parse('the Job "{name}" will end "{condition}" saying "{said}"'))
+def job_will_end(world: World, name: str, condition: str, said: str) -> None:
+    world.kube.ends[name] = (condition, said)
+
+
 @given(parsers.parse('the Job "{name}" ends "{condition}" saying "{said}"'))
 @when(parsers.parse('the Job "{name}" ends "{condition}" saying "{said}"'))
 @then(parsers.parse('the Job "{name}" ends "{condition}" saying "{said}"'))
@@ -243,6 +248,7 @@ def round_walks(world: World, a: str, sa: str, b: str, sb: str) -> None:
 
 @then(parsers.parse('the freeze is "{state}" until "{until}"'))
 def freeze_is(world: World, state: str, until: str) -> None:
+    world.freezes.wait()
     current = world.freezes.current
     assert current is not None and (current["state"], current["until"]) == (state, until), (current, world.lines)
 
@@ -430,6 +436,7 @@ def last_says(world: World, text: str) -> None:
 
 @then(parsers.parse('the current freeze says "{text}"'))
 def current_says(world: World, text: str) -> None:
+    world.freezes.wait()
     assert text in world.freezes.current.get("why", ""), world.freezes.current
 
 

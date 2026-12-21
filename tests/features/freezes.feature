@@ -20,10 +20,12 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     And the Job "freeze-f1" runs the declared image by digest, with only the declared secret, and its pods are freezers
     And the freeze journal's current steps read "job done, lock done, workflow done"
 
-  Scenario: A freeze Job that fails turns the workflow back on and releases the lock
+  Scenario: A freeze Job that fails is unfrozen, then the workflow goes back on and the lock is released
+    Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
     When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
     And the Job "freeze-f1" ends "Failed" saying "verdict: nothing done: keycloak said 401"
     Then no freeze is current, the last ended "failed"
+    And the Job "unfreeze-f1-1" runs "python /recorder/freeze.py unfreeze" as "freeze" in "auth"
     And GitHub was asked "disable auth.yml, enable auth.yml"
     And the change lock is free
 
@@ -152,6 +154,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And no Job was made
 
     Scenario: A failed freeze whose workflow cannot be turned back on says so
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
       And GitHub refuses enabling auth.yml
       And the Job "freeze-f1" ends "Failed" saying "verdict: nothing done"
@@ -167,24 +170,34 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the freeze is "unfreeze-failed" until "2026-12-21T12:15:00Z"
       And the current freeze says "auth.yml reads disabled_manually after enable"
 
-    Scenario: A Job that is gone fails the freeze
+    Scenario: A Job that is gone fails the freeze, after its unfreeze
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
       And the Job "freeze-f1" is deleted
       Then no freeze is current, the last ended "failed"
       And the last freeze says "Job freeze-f1 is gone"
 
-    Scenario: A Job that never ends fails the freeze past its deadline
+    Scenario: A Job that never ends fails the freeze past its deadline, after its unfreeze
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
       And 13 minutes pass while its Job runs
       Then no freeze is current, the last ended "failed"
       And the last freeze says "Job freeze-f1 did not end in time"
 
-    Scenario: A Job whose output cannot be read is judged without a verdict
+    Scenario: A Job whose output cannot be read may have frozen: the freeze stays, lock held, workflow off, until an unfreeze passes
       Given the cluster refuses the Jobs' logs
+      And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
       And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
-      Then no freeze is current, the last ended "failed"
-      And the last freeze says "no verdict"
+      Then the freeze is "unfreeze-failed" until "2026-12-21T12:15:00Z"
+      And the current freeze says "no verdict"
+      And the change lock is held by freeze "f1"
+      And GitHub was asked "disable auth.yml"
+      Given the cluster answers the Jobs' logs
+      When owner@example.eu unfreezes "f1"
+      And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
+      Then no freeze is current, the last ended "ended"
+      And GitHub was asked "disable auth.yml, enable auth.yml"
 
     Scenario: A journal that refuses a step is logged; the freeze goes on
       Given storage refuses every write
@@ -251,21 +264,24 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Given Sustenaut/auth is frozen
       When I open /freezes
       Then the page says "Sign in with the role convergence to unfreeze"
+      Given it is 2026-12-21T12:16:00Z
+      When I open /freezes
+      Then the page says "Past its end at 2026-12-21T12:15:00Z: unfreeze it."
 
-    Scenario: A failed unfreeze shows why, Unfreeze again, and the ended list shows why a freeze failed
+    Scenario: A failed unfreeze shows why and Unfreeze again; the ended list keeps why
       Given the cluster refuses the Jobs' logs
+      And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       And I am signed in with the role convergence
       When I press Freeze with 15 minutes because "switch"
       And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
-      Given the cluster answers the Jobs' logs
-      And Sustenaut/auth is frozen
-      And GitHub ignores enabling auth.yml
-      When owner@example.eu unfreezes "f1"
-      And the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
       And I open /freezes
       Then the page offers "Unfreeze again"
-      And the page says "reads disabled_manually after enable"
       And the page says "no verdict"
+      Given the cluster answers the Jobs' logs
+      When owner@example.eu unfreezes "f1"
+      And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
+      And I open /freezes
+      Then the page says "then the unfreeze Job: no verdict"
 
     Scenario Outline: The page's forms refuse what they cannot take
       Given I am signed in with the role convergence

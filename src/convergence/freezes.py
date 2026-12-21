@@ -25,8 +25,10 @@ each step journaled (head `convergence.freezes`) before the next starts:
               secretKeyRef: jobs.command_manifest, stripped. Its pods carry sustenaut/role=freezer.
               It passes when the Job completes and its last `verdict:` line says "frozen".
 
-If the Job fails, freeze.py has undone its own steps: the workflow is enabled again, the lock
-released, and the freeze ends "failed".
+If the freeze fails once its Job was made (freeze.py's own failure, a deadline, a Job gone,
+output never read), the unfreeze Job runs from the same digest, since freeze.py may have
+stopped part way; once it passes, the workflow is enabled again, the lock released, and the
+freeze ends "failed". If it does not, the freeze stays current as "unfreeze-failed".
 
 Unfreeze (a person's button) runs Job `unfreeze-<id>-<n>` from the same image digest, enables the
 workflow again (read back), dispatches it on main if main moved while it was off, and releases
@@ -336,18 +338,39 @@ class Freezes:
                 if state != "disabled_manually":
                     raise RuntimeError(f"{c['workflow']} reads {state} after disable")
                 self._step("workflow", "done", f"disabled at main {c['main_at_freeze'][:12]}")
+            if "job" not in c["steps"]:
+                self._step("job", "started")
             ok, said = self._job(f"freeze-{c['id']}", ["freeze", "--until", c["until"]], "frozen")
             self._step("job", "done" if ok else "failed", said)
             if not ok:
                 raise RuntimeError(f"the freeze Job: {said}")
         except Exception as e:  # noqa: BLE001 - said on the freeze, and undone
-            self.log(f"convergence: freeze {c['id']}: {type(e).__name__}: {e}")
-            self._back(c, f"{type(e).__name__}: {e}")
+            why = f"{type(e).__name__}: {e}"
+            self.log(f"convergence: freeze {c['id']}: {why}")
+            if "job" in c["steps"] and not self._undo(c, why):
+                return
+            self._back(c, why)
             return
         with self.lock:
             c["state"] = "frozen"
             self._write()
         self.log(f"convergence: freeze {c['id']}: frozen until {c['until']}")
+
+    def _undo(self, c: dict[str, Any], why: str) -> bool:
+        """A freeze that failed once its Job was made: freeze.py may have stopped part way (a
+        deadline, a Job gone, output never read), so its unfreeze runs from the same digest, which
+        is safe after a freeze that did nothing. False when it did not pass: the freeze stays
+        current as "unfreeze-failed", the lock held and the workflow off, with Unfreeze again."""
+        c["unfreezes"] += 1
+        ok, said = self._job(f"unfreeze-{c['id']}-{c['unfreezes']}", ["unfreeze"], "unfrozen")
+        self._step("unjob", "done" if ok else "failed", said)
+        if ok:
+            return True
+        with self.lock:
+            c.update(state="unfreeze-failed", why=f"{why}; then the unfreeze Job: {said}")
+            self._write()
+        self.log(f"convergence: freeze {c['id']}: not undone: the unfreeze Job: {said}")
+        return False
 
     def _back(self, c: dict[str, Any], why: str) -> None:
         """A freeze that failed: freeze.py undid its own steps; the workflow back on, the lock released."""
@@ -463,7 +486,8 @@ class Freezes:
     def view_one(self, c: dict[str, Any]) -> dict[str, Any]:
         return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "state",
                                    "steps", "image") if k in c} | {
-            "lines": c.get("lines", {}), **({"why": c["why"]} if c.get("why") else {})}
+            "lines": c.get("lines", {}), **({"why": c["why"]} if c.get("why") else {}),
+            "past": c.get("state") == "frozen" and self.clock() > c.get("until_at", 0)}
 
     def view(self) -> dict[str, Any]:
         declared = self.declared()

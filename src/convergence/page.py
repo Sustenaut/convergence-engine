@@ -948,6 +948,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                      f"{escape(current['reason'])}</p>" + _freeze_steps(current))
             if current.get("why"):
                 body += f"<p class=missing>{escape(current['why'])}</p>"
+            if current.get("past"):
+                body += f"<p class=missing>Past its end at {escape(current['until'])}: unfreeze it.</p>"
             if current["state"] in ("frozen", "unfreeze-failed"):
                 label = "Unfreeze again" if current["state"] == "unfreeze-failed" else f"Unfreeze {current['what']}"
                 body += (_unusable(label, "Sign in with the role convergence to unfreeze", "unfreeze") if not actor else
