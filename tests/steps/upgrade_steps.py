@@ -170,6 +170,13 @@ def without_runs(live: Any) -> None:
     live.world.approvals.runs = None
 
 
+@given("the unit notifier is frozen")
+def unit_frozen(live: Any) -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+    said = "notifier is being updated: access changes are paused until 12:15 UTC"
+    live.world.engine.freezes = SimpleNamespace(frozen=lambda repository, unit: said if unit == "notifier" else "")
+
+
 @when("the upgrade checker looks")
 def looks(live: Any) -> None:
     live.said = live.upgrades.tick()

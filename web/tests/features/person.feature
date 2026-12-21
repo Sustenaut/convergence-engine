@@ -69,6 +69,16 @@ Feature: A person's access page
     When the person's page is drawn
     Then the tab "Danger zone" is disabled, saying "Removing, putting back and inviting again is a controller's."
 
+  Scenario: While auth is frozen, Save waits and the Danger zone offers nothing
+    Given I am a controller
+    And auth is frozen until "2026-12-21T13:45:00Z"
+    When the person's page is drawn
+    Then the page shows "auth is being updated: access changes are paused until 13:45 (your time)."
+    And the button "Save" is disabled, saying "auth is being updated: access changes are paused until 13:45 (your time)."
+    When I open the tab "Danger zone"
+    Then there is no button "Send the invitation again"
+    And there is no button "Remove bob@example.org"
+
   Scenario: A controller removes the person, typing their address
     Given I am a controller
     When the person's page is drawn

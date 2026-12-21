@@ -1417,6 +1417,7 @@ class Proposed:
         self.pulls: list[dict] = []
         self.problem = ""
         self.forgotten = 0
+        self.hold: dict | None = None
 
     def queue(self, kind, subject, asked, by, note=""):
         if self.fails == "is refused":
@@ -1426,6 +1427,10 @@ class Proposed:
         (change,) = asked
         self.asked.append({"kind": kind, "subject": subject, "change": change, "actor": by, "note": note})
         return ""
+
+    def frozen(self):
+        """A freeze's hold on the lock, as /access shows it (changes.Changes.frozen)."""
+        return self.hold
 
     def holder(self):
         """The change in flight: one for the address of the pending pull, if any."""
@@ -1442,7 +1447,8 @@ def _removal_bind(live: Live) -> None:
     live.removals = Removals(w.approvals, live.runs, None, w.engine, site=SITE, log=w.lines.append,
                              clock=lambda: w.now, changes=live.proposed)
     w.client = TestClient(create_app(w.engine, Journals(w.storage), w.approvals, w.callers, site=SITE,
-                                     key=b"k" * 32, clock=lambda: w.now, runs=live.runs, removals=live.removals))
+                                     key=b"k" * 32, clock=lambda: w.now, runs=live.runs, removals=live.removals,
+                                     changes=live.proposed))
 
 
 def _state(live: Live, block: dict) -> None:
@@ -1465,6 +1471,12 @@ def access_config(live: Live, controller: str, a: str, b: str, held: str) -> Non
     live.block = {"version": 1, "controllers": [controller], "sets": {},
                   "people": {a: {"sets": [held]}, b: {"sets": [held]}}}
     _state(live, live.block)
+
+
+@given("a freeze holds the change lock")
+def freeze_holds_lock(live: Live) -> None:
+    said = "auth is being updated: access changes are paused until 12:15 UTC"
+    live.proposed.hold = {"what": "auth", "until": "2026-12-21T12:15:00Z", "said": said}
 
 
 @given("nothing more")

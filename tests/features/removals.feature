@@ -80,6 +80,7 @@ Feature: Remove person, as a live run
     Examples:
       | given                                       | who                        | address           | typed             | status | said                                         |
       | nothing more                                | the controller             | anna@example.org  | anna@example.com  | 400    | type the address, anna@example.org           |
+      | a freeze holds the change lock              | the controller             | anna@example.org  | anna@example.org  | 409    | auth is being updated: access changes are paused until 12:15 UTC |
       | nothing more                                | the controller             | owner@example.eu  | owner@example.eu  | 409    | you cannot remove yourself                   |
       | a second controller "boss@example.eu"       | the controller             | boss@example.eu   | boss@example.eu   | 409    | controllers are changed by hand              |
       | nothing more                                | the controller             | dora@example.org  | dora@example.org  | 409    | dora@example.org is not in the access config |

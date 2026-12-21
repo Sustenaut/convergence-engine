@@ -62,7 +62,11 @@ export type AccessView = {
   removals?: Record<string, Removal>;
   check?: Check;
   holder?: ChangeView | null;
+  frozen?: Frozen | null;
 };
+
+/** A freeze's hold on the change lock (the engine's freezes.py): auth is being updated. */
+export type Frozen = { what: string; until: string; said: string };
 
 /** GET /access/people: one page of the Team tab. */
 export type PeoplePage = {
@@ -92,6 +96,7 @@ export type PersonView = {
   blob: string;
   repository: string;
   holder?: ChangeView | null;
+  frozen?: Frozen | null;
 };
 
 /** One line of a person's Log. */
