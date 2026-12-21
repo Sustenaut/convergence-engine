@@ -148,6 +148,14 @@ Feature: The Team access page
     Then the page shows "a change is in flight"
     And the page shows "owner@example.eu's, since 20:59"
 
+  Scenario: While auth is frozen, the page says until when and the Danger zone waits
+    Given I am a controller
+    And auth is frozen until "2026-12-21T13:45:00Z"
+    When the Team access page is drawn
+    Then the page shows "auth is being updated: access changes are paused until 13:45 (your time)."
+    When I open the tab "Danger zone"
+    Then the button "Invite" is disabled
+
   Scenario: While a change is in flight, the Danger zone waits and State offers Request cancel
     Given I am a controller
     And a change by "anna@example.org" is in flight

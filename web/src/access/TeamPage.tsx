@@ -22,7 +22,7 @@ import {
   type Tone,
 } from "@sustenaut/ui";
 import { access } from "../api";
-import { browserPlace, ChangeLine, said, SaidCallout, useQuery, type Place, type Said } from "./shared";
+import { browserPlace, ChangeLine, FrozenBanner, frozenSaid, said, SaidCallout, useQuery, type Place, type Said } from "./shared";
 import type { AccessClient, AccessView, Asked, ChangeView, PeoplePage } from "./types";
 
 const TONES: Record<string, Tone> = { ready: "success", missing: "danger", drift: "danger", blocked: "danger" };
@@ -63,6 +63,7 @@ export function TeamPage({
   return (
     <div className="flex flex-col gap-6">
       <Breadcrumbs items={crumbs} />
+      <FrozenBanner frozen={view.frozen} />
       <Tabs
         label="Team access"
         value={tab === "danger" && !mayEdit ? "team" : tab}
@@ -344,7 +345,11 @@ function DangerZone({
   const [edited, setEdited] = useState(sets[0] ?? "");
   const [description, setDescription] = useState("");
   const [granted, setGranted] = useState("");
-  const inFlight = holder && !holder.ended ? `A change is in flight (${holder.by}'s): wait for it to end.` : "";
+  const inFlight = view.frozen
+    ? frozenSaid(view.frozen)
+    : holder && !holder.ended
+      ? `A change is in flight (${holder.by}'s): wait for it to end.`
+      : "";
 
   const ask = (p: Pending) => (e: FormEvent) => {
     e.preventDefault();

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Callout, Tag, type Tone } from "@sustenaut/ui";
 import { Refused } from "../api";
-import type { AccessClient, ChangeView } from "./types";
+import type { AccessClient, ChangeView, Frozen } from "./types";
 
 /** Where the page reads and writes its query: the browser's, unless a test gives its own. */
 export type Place = { search: () => string; replace: (url: string) => void };
@@ -190,4 +190,20 @@ export function Why({ why, children }: { why?: string; children: React.ReactNode
   ) : (
     <>{children}</>
   );
+}
+
+/** The sentence a freeze puts on every access action: "auth is being updated: access changes are
+ *  paused until 13:45 (your time)", the end in the reader's own time zone. */
+export function frozenSaid(frozen: Frozen): string {
+  const end = new Date(frozen.until);
+  const clock = Number.isNaN(end.getTime())
+    ? "it ends"
+    : `${end.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} (your time)`;
+  return `${frozen.what} is being updated: access changes are paused until ${clock}.`;
+}
+
+/** The banner while a freeze holds the lock: Save and Remove person wait, and say why. */
+export function FrozenBanner({ frozen }: { frozen?: Frozen | null }) {
+  if (!frozen) return null;
+  return <Callout tone="warning">{frozenSaid(frozen)}</Callout>;
 }

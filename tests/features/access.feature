@@ -203,6 +203,14 @@ Feature: Confirming access changes
     Then the answer is 409
     And the answer includes "GitHub shows no Sustenaut/data"
 
+  Scenario: While a freeze holds the lock, the team and person pages say until when
+    Given I am a controller
+    And a freeze holds the change lock until "2026-12-10T21:30:00Z"
+    When I GET "/access"
+    Then the answer includes "\"frozen\": {\"what\": \"auth\", \"until\": \"2026-12-10T21:30:00Z\""
+    When I GET "/access/anna[at]example[dot]org"
+    Then the answer includes "auth is being updated: access changes are paused until 21:30 UTC"
+
   Scenario: A repository's pubrules.json that GitHub will not give is said
     Given I am a controller
     And GitHub fails to give Sustenaut/data's pubrules.json

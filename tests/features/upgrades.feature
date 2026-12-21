@@ -37,6 +37,13 @@ Feature: The nightly upgrade check, started by the engine itself
     Then "abc123" got the status "failure", saying "failed", linked to the run page
     And the upgrade journal's last row is "failure", with the fact "live" "ghcr.io/x/notifier:1" and "live" "ghcr.io/x/notifier:1"
 
+  Scenario: A check of a frozen unit is not started: an error row, tried again the next night
+    Given the pull request 7 at "abc123" made its candidate and passed its proofs
+    And the unit notifier is frozen
+    When the upgrade checker looks
+    Then the upgrade journal's last row is "error", saying "frozen"
+    And no status was set
+
   Scenario: A check that could not run is an error, tried again the next night and not before
     Given the pull request 7 at "abc123" made its candidate and passed its proofs
     When the upgrade checker looks

@@ -15,7 +15,7 @@ import {
   inputClass,
 } from "@sustenaut/ui";
 import { access } from "../api";
-import { browserPlace, ChangeLine, said, SaidCallout, useQuery, Why, type Place, type Said } from "./shared";
+import { browserPlace, ChangeLine, FrozenBanner, frozenSaid, said, SaidCallout, useQuery, Why, type Place, type Said } from "./shared";
 import type { AccessClient, Asked, ChangeView, LogEntry, PersonView, Removal } from "./types";
 
 const ENDED_BADLY = new Set(["failed", "stopped", "lost", "refused"]);
@@ -48,6 +48,7 @@ export function PersonPage({
   return (
     <div className="flex flex-col gap-6">
       <Breadcrumbs items={crumbs} />
+      <FrozenBanner frozen={person.frozen} />
       <p className="m-0 flex flex-wrap gap-2">
         {person.controller && <Tag tone="success">controller</Tag>}
         {person.switched_off && <Tag tone="danger">switched off</Tag>}
@@ -142,7 +143,9 @@ function AccessTab({
     ? "Controllers are changed by hand, not from this page."
     : !viewer.may_propose
       ? `${viewer.why || "Changing access is a controller's, or an access-proposer's"}.`
-      : holder
+      : person.frozen
+        ? frozenSaid(person.frozen)
+        : holder
         ? `A change is in flight (${holder.by}'s): wait for it to end.`
         : !whole
           ? "Add or take away a set first, and choose a set in each new row."
@@ -414,6 +417,14 @@ function DangerZone({ person, client, now }: { person: PersonView; client: Acces
   const removed = removal && removal.kind !== "restore";
   const mayPutBack =
     removed && removal.ended && removal.state === "done" && Boolean(removal.deleted_on) && (removal.deleted_on ?? "") > today;
+  if (person.frozen)
+    // A run of auth would be refused while it is frozen: none of these is offered until it ends.
+    return (
+      <div className="flex flex-col gap-6">
+        <Callout tone="warning">{frozenSaid(person.frozen)}</Callout>
+        {removal && <RemovalLine address={person.address} removal={removal} />}
+      </div>
+    );
   return (
     <div className="flex flex-col gap-6">
       <SaidCallout said={told} />

@@ -484,6 +484,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         seen = access.view(engine.status.services, engine.clones.path, head_of, proposals, access_viewer(request),
                            removals)
         seen["holder"] = changes.holder() if changes is not None else None
+        seen["frozen"] = changes.frozen() if changes is not None else None
         if "application/json" in request.headers.get("accept", ""):
             return JSONResponse(seen, headers=HEADERS)
         return _run_page("Team access", _access_body(seen), {"kind": "access", "access": seen})
@@ -582,6 +583,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if found is None:
             raise HTTPException(404, "config names nobody by that address")
         found["holder"] = changes.holder() if changes is not None else None
+        found["frozen"] = changes.frozen() if changes is not None else None
         if "application/json" in request.headers.get("accept", ""):
             return JSONResponse(found, headers=HEADERS)
         body = _table(["Set", "Holds"], [[escape(name), escape(", ".join(found["holds"].get(name, [])) or "—")]
@@ -597,6 +599,9 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                                 else "This engine acts on nobody")
         if request.headers.get("origin", "") != site:
             raise HTTPException(403, "a button's form comes from this site's own page")
+        frozen = changes.frozen() if changes is not None else None
+        if frozen:  # its live run would be refused at the start (freezes.py): say why here instead
+            return JSONResponse({"refused": frozen["said"], "frozen": frozen}, status_code=409, headers=HEADERS)
         body = await json_of(request)
         try:
             taken = act(body, viewer["address"])

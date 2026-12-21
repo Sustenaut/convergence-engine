@@ -523,6 +523,16 @@ class Changes:
 
     # --- What the page shows
 
+    def frozen(self) -> dict[str, str] | None:
+        """A freeze's hold as /access shows it (freezes.py): what is updated, until when, and the
+        sentence every refusal says; None when no freeze holds the lock."""
+        with self.lock:
+            hold = self.hold
+        if hold is None:
+            return None
+        return {"what": str(hold.get("what") or "auth"), "until": str(hold.get("until") or ""),
+                "said": frozen_said(hold)}
+
     def holder(self) -> dict[str, Any] | None:
         with self.lock:
             return self.current.shown() if self.current else None

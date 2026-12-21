@@ -3,6 +3,9 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect } from "vitest";
+
+// The freeze's end is shown in the reader's own time zone: these scenarios read it in UTC.
+process.env.TZ = "UTC";
 import { After, Given, Then, When } from "quickpickle";
 import { Refused } from "../src/api";
 import { PersonPage } from "../src/access/PersonPage";
@@ -183,6 +186,12 @@ Given("a change by {string} is in flight", (world: World, by: string) => {
 
 Given("the engine then reports the change {string}, then {string}", (world: World, a: string, b: string) => {
   world.states = [change(a, false), change(b, true, { said: b === "applied" ? "Applied by its Fulfil." : "" })];
+});
+
+Given("auth is frozen until {string}", (world: World, until: string) => {
+  const frozen = { what: "auth", until, said: `auth is being updated: access changes are paused until ${until.slice(11, 16)} UTC` };
+  world.access.frozen = frozen;
+  world.person.frozen = frozen;
 });
 
 Given("the person is a controller", (world: World) => {
