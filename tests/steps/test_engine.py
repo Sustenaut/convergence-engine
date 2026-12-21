@@ -13,6 +13,7 @@ from convergence import facts
 from convergence.clones import Clones, Ran
 from convergence.config import settings
 from convergence.engine import Engine, Service, prepare
+from convergence.journals import Journals, head
 
 from .fakes import Runner, Storage, journal
 
@@ -46,7 +47,8 @@ class World:
 
             self._engine = Engine(settings(self.env), Clones(self.tmp, self.runner, {"PATH": "/bin"}), self.token,
                                   self.buffer, base_env={"PATH": "/bin", "HOME": "/work", "SECRET": "engine-only"},
-                                  walker=walker, log=print, clock=lambda: self.now)
+                                  walker=walker, log=print, clock=lambda: self.now,
+                                  journals=Journals(self.storage))
         return self._engine
 
     def walk_of(self, repository: str) -> list[str]:
@@ -316,3 +318,25 @@ def had_no_secret(world: World, slug: str, name: str) -> None:
 @then(parsers.parse('no command line holds "{value}"'))
 def no_argv_holds(world: World, value: str) -> None:
     assert all(value not in a for argv, _, _ in world.runner.calls for a in argv)
+
+
+# --- The walks storage holds, shown until the first round ------------------------------------------
+
+
+@given(parsers.parse('storage holds a walk of {repository}\'s unit "{unit}" that found "{need}" {state}'))
+def stored_walk(world: World, repository: str, unit: str, need: str, state: str) -> None:
+    hash_ = world.storage.upload_file(json.dumps(journal(repository, unit, {need: state})).encode(),
+                                      name="journal.json")["id"]
+    world.storage.logs.setdefault(head("Sustenaut/notifier", unit), []).insert(
+        0, {"hash": hash_, "time": "2026-12-21T06:00:00Z", "principal": "k8s:convergence/app"})
+
+
+@then(parsers.parse('{slug}\'s last walk says "{need}" is {state}'))
+def last_walk_says(world: World, slug: str, need: str, state: str) -> None:
+    last = world.engine.status.services[slug].last
+    assert {n["id"]: n["state"] for d in last.documents for n in d["needs"]}[need] == state
+
+
+@then("nothing was walked by pubdeploy")
+def nothing_walked_by_pubdeploy(world: World) -> None:
+    assert not [c for c in world.runner.calls if c[0][0].startswith("./pubdeploy")]

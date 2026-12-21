@@ -63,8 +63,9 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     plane = Storage(caller, journals.TENANT, base_url=s.storage_url, token_file=s.storage_token,
                     user_agent="convergence-engine")
     base = base_env(os.environ)
+    walks = journals.Journals(plane)
     engine = Engine(s, Clones(s.work, base_env=base), tokens.read, plane.for_tenant(facts.TENANT), base_env=base,
-                    fulfil_token=tokens.write)
+                    fulfil_token=tokens.write, journals=walks)
     # Fail closed: a head storage will not read stops the start, so no request is lost.
     approvals = Approvals(engine, Ledger(plane), hours=s.request_hours)
     from .executor import Executor
@@ -150,7 +151,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                     image=os.environ["CONVERGENCE_RELEASE_IMAGE"], engine_url=s.site)
         releases.on_verified = cuts.start
         threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
-    return create_app(engine, journals.Journals(plane), approvals, callers, site=s.site, runs=runs,
+    return create_app(engine, walks, approvals, callers, site=s.site, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs)
 
