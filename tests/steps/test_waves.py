@@ -160,6 +160,7 @@ TOKEN = {
     "a ref off main": {"ref": "refs/heads/feature"},
     "attempt 2": {"run_attempt": "2"},
     "the environment release-wave": {"environment": "release-wave", "sub": f"{SUB}:environment:release-wave"},
+    "a sub in the default form": {"sub": f"repo:{CONTROLPLANE}:ref:refs/heads/main"},
 }
 
 

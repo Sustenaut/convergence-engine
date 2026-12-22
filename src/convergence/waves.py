@@ -35,7 +35,9 @@ approver for that commit and plan, in this run, and is cut on the run's runner
 
 **Failures.** A package that failed is planned again in the next wave, once: a repository
 with two failed releases from waves in the last day is dropped from every wave after
-("failed-twice"), so its dependents stay out too. "Moved" is not a failure.
+("failed-twice"), so its dependents stay out too. "Moved" is not a failure. The count is
+of the releases in memory: an engine redeployed during the night forgets it, so a repository
+failing on both sides of a deploy gets a third try.
 
 **Done (R6).** The run's done job waits, up to its own deadline, for each package's tag and
 its registry, and posts what it found; the engine journals it as the wave's end. A package
@@ -178,7 +180,8 @@ class Waves:
     def plan(self, requester: Requester, body: Any) -> Wave:
         """The wave the run's plan job found, journaled; a repository that failed twice is dropped."""
         self._run(requester)
-        if requester.environment:
+        if requester.environment or not requester.sub_is(f"ref:{MAIN}") \
+                or not requester.sub.startswith(f"repo:{requester.repository.split('/', 1)[0]}@"):
             raise Refused(403, "not-the-plan-job")
         rows = body.get("packages") if isinstance(body, dict) and set(body) == {"packages"} else None
         if not isinstance(rows, list) or not 0 < len(rows) <= MAX_ROWS:
@@ -250,6 +253,8 @@ class Waves:
         sha = body.get("sha256") if isinstance(body, dict) else None
         if not isinstance(sha, str) or sha != wave.sha256:
             raise Refused(403, "not-the-planned-wave")
+        # One wave approved at a time: the lock is held through GitHub's reads, so a plan or done
+        # of another run waits for them.
         with self._lock:
             if wave.state != "planned":
                 return wave

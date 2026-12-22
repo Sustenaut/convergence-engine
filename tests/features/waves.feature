@@ -40,6 +40,7 @@ Feature: The night's releases in waves, one approval per wave
       | a ref off main              | 403    | not-main              |
       | attempt 2                   | 409    | start-a-fresh-run     |
       | the environment release-wave | 403   | not-the-plan-job      |
+      | a sub in the default form   | 403    | not-the-plan-job      |
 
   Scenario Outline: A wave that is not one is refused
     When the plan job posts <body>
