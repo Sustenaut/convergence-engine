@@ -91,11 +91,11 @@ def job_manifest(release: Any, image: str, engine_url: str, cut: int) -> dict[st
     """The release's cut Job: no rights, no key, its tokens from the Secret it owns."""
     name = job_name(release.id, cut)
     labels = {"app.kubernetes.io/name": ACCOUNT, "app.kubernetes.io/managed-by": "convergence-engine", LABEL: name}
-    env = [{"name": "REPOSITORY", "value": release.requester.repository}, {"name": "CORPUS", "value": CORPUS},
+    env = [{"name": "REPOSITORY", "value": release.target}, {"name": "CORPUS", "value": CORPUS},
            {"name": "PACKAGE", "value": release.package}, {"name": "RELEASE", "value": release.id},
            {"name": "ENGINE", "value": engine_url}, {"name": "APPROVED_BY", "value": release.approver},
            {"name": "APPROVAL", "value": release.approval_url}, {"name": "APPROVED_PLAN", "value": release.plan_sha256},
-           {"name": "APPROVED_SHA", "value": release.requester.sha}, {"name": "HOME", "value": "/work/home"},
+           {"name": "APPROVED_SHA", "value": release.approved_sha}, {"name": "HOME", "value": "/work/home"},
            {"name": "PATH", "value": "/work/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"},
            {"name": "GIT_TERMINAL_PROMPT", "value": "0"},
            *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": key}}}
@@ -169,7 +169,7 @@ class Cuts:
     def _start(self, release: Any) -> None:
         again = release.state == "merging"
         try:
-            name = release.requester.repository.split("/", 1)[1]
+            name = release.target.split("/", 1)[1]
             tokens = {"github_token": self._mint(lambda: self.repo_token(name)),
                       "corpus_token": self._mint(self.corpus_token)}
             cut = release.cuts + 1
@@ -214,7 +214,7 @@ class Cuts:
         return self.github.get(path, self.read_token())
 
     def _check(self, release: Any, number: int, head_sha: str) -> None:
-        repository = release.requester.repository
+        repository = release.target
         pull = self._get(f"/repos/{repository}/pulls/{number}")
         if not isinstance(pull, dict):
             raise Refused(409, "no-such-pr")
@@ -247,7 +247,7 @@ class Cuts:
                 if rows:  # a security table that records no approval records none
                     recorded.append(rows)
         wanted = {"approved_by": release.approver, "approval": release.approval_url,
-                  "approved_plan": release.plan_sha256, "approved_sha": release.requester.sha,
+                  "approved_plan": release.plan_sha256, "approved_sha": release.approved_sha,
                   "cut_sha": release.cut_sha}
         if not recorded or not release.cut_sha:
             raise Refused(403, "pr-records-no-approval")
@@ -290,7 +290,7 @@ class Cuts:
                 return
 
     def _watch_pr(self, release: Any) -> None:
-        repository = release.requester.repository
+        repository = release.target
         pull = self._get(f"/repos/{repository}/pulls/{release.pr}")
         if not isinstance(pull, dict):
             self.releases.end(release, "failed", "GitHub shows no such pull request")
@@ -362,7 +362,7 @@ class Cuts:
                 return
             self._next[release.id] = self.clock() + WAITING
             return
-        repository = release.requester.repository
+        repository = release.target
         token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
         status, answer = self.github.call("POST", "/graphql", token, body={
             "query": ENQUEUE, "variables": {"id": str(pull.get("node_id") or "")}}, operation="open-pr")
@@ -384,7 +384,7 @@ class Cuts:
         self._next[release.id] = self.clock() + WAITING
 
     def _close(self, release: Any) -> None:
-        repository = release.requester.repository
+        repository = release.target
         token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
         pull = self._get(f"/repos/{repository}/pulls/{release.pr}") or {}
         self.github.call("PATCH", f"/repos/{repository}/pulls/{release.pr}", token, body={"state": "closed"},

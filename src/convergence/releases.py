@@ -94,6 +94,19 @@ class Release:
     job: str = ""
     pr: int = 0
     head_sha: str = ""
+    wave: str = ""  # the wave it was approved in (waves.py); its run is release-controlplane's, not the package's
+    repository: str = ""  # a wave's: the package's repository, which its run is not
+    approved: str = ""  # a wave's: the package's main commit, which its run's sha is not
+
+    @property
+    def target(self) -> str:
+        """The package's repository: the run's own, but for a release approved in a wave."""
+        return self.repository or self.requester.repository
+
+    @property
+    def approved_sha(self) -> str:
+        """The commit approved: the run's, but for a release approved in a wave."""
+        return self.approved or self.requester.sha
 
     @property
     def approval_url(self) -> str:
@@ -105,8 +118,9 @@ class Release:
         return key_name(self.package, self.approver) if self.approver else ""
 
     def record(self) -> dict[str, Any]:
-        return {"id": self.id, "requester": self.requester.record(), "repository": self.requester.repository,
-                "package": self.package, "plan_sha256": self.plan_sha256, "approved_sha": self.requester.sha,
+        return {"id": self.id, "requester": self.requester.record(), "repository": self.target,
+                "package": self.package, "plan_sha256": self.plan_sha256, "approved_sha": self.approved_sha,
+                **({"wave": self.wave} if self.wave else {}),
                 "run_id": self.requester.run_id, "run_attempt": self.requester.run_attempt, "state": self.state,
                 "approver": self.approver, "key_ring": KEY_RING, "key": self.key, "reason": self.reason,
                 "approval": self.approval_url, "signatures": self.signatures, "cut_sha": self.cut_sha,
@@ -115,8 +129,8 @@ class Release:
 
     def answer(self) -> dict[str, Any]:
         """What the run is told: the release, its approver's login, and why it ended."""
-        return {"id": self.id, "state": self.state, "repository": self.requester.repository,
-                "package": self.package, "plan_sha256": self.plan_sha256, "approved_sha": self.requester.sha,
+        return {"id": self.id, "state": self.state, "repository": self.target,
+                "package": self.package, "plan_sha256": self.plan_sha256, "approved_sha": self.approved_sha,
                 "approver": self.approver, "key": self.key,
                 **({"reason": self.reason} if self.reason else {}),
                 **({"pr": self.pr} if self.pr else {}),
@@ -163,9 +177,7 @@ class Releases:
             release = Release(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(self.clock()))}-{secrets.token_hex(4)}",
                               requester, package, plan, self.clock())
             self._move(release, "verifying")
-            self.releases[release.id] = release
-            while len(self.releases) > KEEP:
-                self.releases.pop(next(iter(self.releases)))
+            self._keep(release)
         try:
             release.approver = self._verify(release)
         except Refused as e:
@@ -181,6 +193,28 @@ class Releases:
         if self.on_verified is not None and release.state == "verified":
             self.on_verified(release)
         return release
+
+    def open_wave(self, requester: Requester, wave: str, repository: str, package: str, plan_sha256: str,
+                  approved: str, approver: str) -> Release:
+        """A release of `package` approved in a wave (waves.py), which checked the run, the
+        approval and the package itself: verified at once, then cut as any other. A journal that
+        refuses it is a 503 and nothing is cut."""
+        with self._lock:
+            release = Release(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(self.clock()))}-{secrets.token_hex(4)}",
+                              requester, package, plan_sha256, self.clock(), approver=approver, wave=wave,
+                              repository=repository, approved=approved)
+            self._move(release, "verified")
+            self._keep(release)
+        self.log(f"convergence: release {release.id} ({repository} {package}): verified in wave {wave}")
+        if self.on_verified is not None:
+            self.on_verified(release)
+        return release
+
+    def _keep(self, release: Release) -> None:
+        """`release` kept, and the oldest forgotten past KEEP."""
+        self.releases[release.id] = release
+        while len(self.releases) > KEEP:
+            self.releases.pop(next(iter(self.releases)))
 
     def get(self, id_: str) -> Release | None:
         return self.releases.get(id_)
@@ -277,7 +311,7 @@ class Releases:
         except Refused:  # the outcome stands; the log keeps it
             self.log(f"convergence: release {release.id}: its outcome ({state}) was not journaled")
             release.state = state
-        self.log(f"convergence: release {release.id} ({release.requester.repository} {release.package}): "
+        self.log(f"convergence: release {release.id} ({release.target} {release.package}): "
                  f"{state}{f' ({release.reason})' if release.reason else ''}")
 
     def _move(self, release: Release, state: str) -> None:

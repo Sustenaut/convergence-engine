@@ -143,7 +143,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # A cut Job's signatures, with the approver's KMS key: only this process holds the credential.
         with open(os.environ["CONVERGENCE_RELEASE_CREDENTIAL_FILE"], encoding="utf-8") as f:
             signing = Signing(ReleaseSigner(caller, json.load(f)), releases.note)
-    cuts = None
+    cuts = waves = None
     if signing is not None and os.environ.get("CONVERGENCE_CUT") == "runner":
         from .runner_cuts import RunnerCuts
         # Verified releases cut on their approve job's runner; the engine signs, checks, pushes and merges.
@@ -152,6 +152,11 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                           engine_url=s.site, work=s.work / "cuts", base_env=base)
         releases.on_verified = cuts.start
         threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
+        from .waves import HEAD as WAVES, Waves
+        # The night's releases in waves, one approval each (pubrules' release-wave workflow); runner cuts only.
+        waves = Waves(Workflows(reads), reads, releases, tokens.approvals, tokens.members, tokens.read,
+                      Ledger(plane, head=WAVES, name="wave.json"))
+        waves.start()
     elif signing is not None and os.environ.get("CONVERGENCE_RELEASE_IMAGE"):
         from .cuts import Cuts
         # Verified releases cut by a Job in namespace `releases`, their pull requests merged by the App.
@@ -163,7 +168,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     return create_app(engine, walks, approvals, callers, site=s.site, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
-                      freezes=freezes)
+                      freezes=freezes, waves=waves)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None
