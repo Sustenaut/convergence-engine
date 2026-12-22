@@ -281,6 +281,16 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       When I open /freezes
       Then the page says "Past its end at 2026-12-21T12:15:00Z: unfreeze it."
 
+    Scenario: While a freeze is current the page follows it, and counts down to its end
+      Given Sustenaut/auth is frozen
+      When I open /freezes
+      Then the page has a clock to "2026-12-21T12:15:00Z", runs /static/freezes.js, and refreshes every 20 s without script
+      And the page's policy lets it run its own script and read this site
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu unfreezes "f1"
+      And I open /freezes
+      Then the page has no clock and runs no script
+
     Scenario: A failed unfreeze shows why and Unfreeze again; the ended list keeps why
       Given the cluster refuses the Jobs' logs
       And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
