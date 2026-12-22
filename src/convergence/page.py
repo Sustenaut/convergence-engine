@@ -113,8 +113,11 @@ RUN_HEADERS = {**HEADERS, "Content-Security-Policy": HEADERS["Content-Security-P
 # @sustenaut/ui. A page without them still works: it shows the run as it is and refreshes.
 STATIC_DIR = Path(__file__).parent / "static"
 STATIC_TYPES = {"run.js": "text/javascript; charset=utf-8", "run.css": "text/css; charset=utf-8",
-                "page.css": "text/css; charset=utf-8"}
+                "page.css": "text/css; charset=utf-8", "freezes.js": "text/javascript; charset=utf-8"}
 REFRESH_S = 5
+# While a freeze is current, /freezes reads itself again this often (web/src/freezes.ts; a reader
+# without script gets a refresh) and counts down to the freeze's end each second.
+FREEZE_REFRESH_S = 20
 AUTO = ("The engine fulfils this once a person approves its plan (the unit's Fulfil button). From a laptop: "
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
@@ -123,13 +126,16 @@ OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz)$")
 BODY_BYTES = 16384
 
 
-def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+def _page(title: str, body: str, status: int = 200, script: str = "", refresh: int = 0) -> HTMLResponse:
+    """A page drawn here; `script` (a /static/ name) runs after it, `refresh` seconds reloads it without script."""
     return HTMLResponse(f'<!doctype html><html lang="en"><meta charset="utf-8">'
                         f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-                        f"<title>{escape(title)}</title>"
+                        + (f'<noscript><meta http-equiv="refresh" content="{refresh}"></noscript>' if refresh else "")
+                        + f"<title>{escape(title)}</title>"
                         + "".join(f'<link rel="stylesheet" href="/theme/{name}">' for name in THEME)
-                        + f"<style>{STYLE}</style><main><h1>{escape(title)}</h1>{body}</main></html>",
-                        status_code=status, headers=HEADERS)
+                        + f"<style>{STYLE}</style><main><h1>{escape(title)}</h1>{body}</main>"
+                        + (f'<script src="/static/{script}"></script>' if script else "") + "</html>",
+                        status_code=status, headers=RUN_HEADERS if script else HEADERS)
 
 
 def _data(value: Any) -> str:
@@ -951,7 +957,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if current:
             body += (f"<h2>{escape(current['what'])} is frozen: {escape(current['state'])}</h2>"
                      f"<p>By {escape(current['by'])} at {escape(current['at'])}, until {escape(current['until'])}: "
-                     f"{escape(current['reason'])}</p>" + _freeze_steps(current))
+                     f"{escape(current['reason'])}</p>"
+                     f'<p id="freeze-clock" data-until="{escape(current["until"])}"></p>' + _freeze_steps(current))
             if current.get("why"):
                 body += f"<p class=missing>{escape(current['why'])}</p>"
             if current.get("past"):
@@ -981,6 +988,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         rows = [[escape(c["id"]), escape(c["what"]), escape(c["by"]), escape(c["at"]), escape(c["state"])
                  + (f" <span class=why>{escape(c['why'])}</span>" if c.get("why") else "")] for c in view["ended"]]
         body += "<h2>Ended</h2>" + _table(["Freeze", "Of", "By", "At", "State"], rows, "None yet.")
+        if current:  # it moves on its own: the page follows it (web/src/freezes.ts)
+            return _page("Freezes", body, script="freezes.js", refresh=FREEZE_REFRESH_S)
         return _page("Freezes", body or "<p>No state repository declares a freeze.</p>")
 
     @app.post("/freezes")

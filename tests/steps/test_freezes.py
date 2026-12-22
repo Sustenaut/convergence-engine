@@ -655,3 +655,25 @@ def json_view(world: World, state: str) -> None:
     view = world.answer.json()
     assert view["current"] is None and view["ended"][0]["state"] == state, view
     assert view["declared"][AUTH]["max_minutes"] == 30
+
+
+@then(parsers.parse('the page has a clock to "{until}", runs /static/freezes.js, and refreshes every {seconds:d} s '
+                    'without script'))
+def page_follows(world: World, until: str, seconds: int) -> None:
+    text = world.answer.text
+    assert f'<p id="freeze-clock" data-until="{until}"></p>' in text, text
+    assert text.endswith('<script src="/static/freezes.js"></script></html>'), text
+    assert f'<noscript><meta http-equiv="refresh" content="{seconds}"></noscript>' in text, text
+
+
+@then("the page's policy lets it run its own script and read this site")
+def page_policy(world: World) -> None:
+    policy = world.answer.headers["content-security-policy"]
+    assert "script-src 'self'" in policy and "connect-src 'self'" in policy, policy
+
+
+@then("the page has no clock and runs no script")
+def page_still(world: World) -> None:
+    text = world.answer.text
+    assert "freeze-clock" not in text and "<script" not in text and "refresh" not in text, text
+    assert "script-src" not in world.answer.headers["content-security-policy"]

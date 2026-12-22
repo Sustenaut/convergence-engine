@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["tests/features/*.feature"],
-    setupFiles: ["tests/steps.tsx", "tests/bundle.steps.ts", "tests/access.steps.tsx"],
+    setupFiles: ["tests/steps.tsx", "tests/bundle.steps.ts", "tests/access.steps.tsx", "tests/freezes.steps.ts"],
     server: { deps: { inline: ["quickpickle", "@sustenaut/ui"] } },
   },
 });
