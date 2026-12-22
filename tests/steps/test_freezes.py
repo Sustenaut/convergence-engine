@@ -165,7 +165,7 @@ def change_in_flight(world: World) -> None:
 
 @given("Sustenaut/auth is frozen")
 def frozen(world: World) -> None:
-    world.kube.ends["freeze-f1"] = ("Complete", "verdict: frozen")
+    world.kube.ends["freeze-f1"] = ("Complete", "verdict: frozen until 2026-12-21T12:15:00Z")
     world.freezes.use_threads = False
     world.freezes.freeze(AUTH, 15, "switch", "owner@example.eu")
     world.freezes.use_threads = True

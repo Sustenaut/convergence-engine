@@ -12,7 +12,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
 
   Scenario: A freeze holds the lock, turns the workflow off, and runs the stripped Job
     When owner@example.eu freezes Sustenaut/auth for 15 minutes because "Keycloak 26.9 switch"
-    And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+    And the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
     Then the freeze is "frozen" until "2026-12-21T12:15:00Z"
     And the change lock is held by freeze "f1"
     And GitHub was asked "disable auth.yml"
@@ -27,6 +27,13 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     Then no freeze is current, the last ended "failed"
     And the Job "unfreeze-f1-1" runs "python /recorder/freeze.py unfreeze" as "freeze" in "auth"
     And GitHub was asked "disable auth.yml, enable auth.yml"
+    And the change lock is free
+
+  Scenario: A freeze Job that completes without saying frozen is unfrozen
+    Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+    When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+    And the Job "freeze-f1" ends "Complete" saying "verdict: not frozen"
+    Then no freeze is current, the last ended "failed"
     And the change lock is free
 
   Scenario: A freeze waits for no change in flight
@@ -81,7 +88,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
 
   Scenario: A restarted engine holds the lock again and follows the Job it made, never a second
     When owner@example.eu freezes Sustenaut/auth for 15 minutes, and the engine stops while its Job runs
-    And the engine starts again, and the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+    And the engine starts again, and the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
     Then the freeze is "frozen" until "2026-12-21T12:15:00Z"
     And the change lock is held by freeze "f1"
     And the Job "freeze-f1" was made once
@@ -150,7 +157,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
       And owner@example.eu unfreezes "f1"
       Then the unfreeze is refused, saying "it is freezing: wait for it"
-      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
 
     Scenario: A workflow that does not read disabled fails the freeze before any Job
       Given GitHub ignores disabling auth.yml
@@ -194,7 +201,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Given the cluster refuses the Jobs' logs
       And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
-      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
       Then the freeze is "unfreeze-failed" until "2026-12-21T12:15:00Z"
       And the current freeze says "no verdict"
       And the change lock is held by freeze "f1"
@@ -208,7 +215,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     Scenario: A journal that refuses a step is logged; the freeze goes on
       Given storage refuses every write
       When owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
-      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
       Then the freeze is "frozen" until "2026-12-21T12:15:00Z"
       And the freezer logged "the journal refused a row"
 
@@ -254,7 +261,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the page says "A laptop deploy walk of the unit reopens the admin tunnel"
       When I press Freeze with 15 minutes because "switch"
       Then the answer is 303
-      Given the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      Given the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
       When I open /freezes
       Then the page offers "Unfreeze auth"
       And the page says "step: realms done"
@@ -289,7 +296,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       And I am signed in with the role convergence
       When I press Freeze with 15 minutes because "switch"
-      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen"
+      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
       And I open /freezes
       Then the page offers "Unfreeze again"
       And the page says "no verdict"
