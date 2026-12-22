@@ -7,7 +7,7 @@ confirmation is the approval (David, 2026-12-10). The engine then:
 1. opens one pull request on release-state for it (proposals.py: checked as the converger
    would, state.json's blob as the page read it), branch `access/<kind>-<id>`;
 2. waits for release-state's required checks, bringing the branch up to date when main has
-   moved, and merges it (squash) as the engine's app, once it has read back that the pull
+   moved, and merges it (as a merge commit) as the engine's app, once it has read back that the pull
    request changes state.json's `access` block and nothing else. release-state's ruleset asks
    for no approving review, so no bypass is needed;
 3. walks the auth.access unit read-only on the merge, and runs the Fulfil, approved by the
@@ -414,7 +414,7 @@ class Changes:
             self._step(change, "failed", f"not merged: {problem}; the pull request was closed")
             return
         merged = github.call(self._write(repository), "PUT", f"/repos/{repository}/pulls/{change.pull['number']}/merge",
-                             operation="open-pr", body={"merge_method": "squash", "sha": head})
+                             operation="open-pr", body={"merge_method": "merge", "sha": head})
         if merged and merged.get("merged"):
             self._step(change, "merged", "merged", merged=str(merged.get("sha") or ""))
 

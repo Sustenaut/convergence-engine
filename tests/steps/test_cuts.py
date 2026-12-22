@@ -245,7 +245,7 @@ def merge_queue(cw: CutWorld, state: str) -> None:
     cw.pull["node_id"] = "PR_kwDO17"
     cw.checks("success", state)
     rules = cw.rel.github.routes[("GET", f"/repos/{REPO}/rules/branches/main")][1]
-    rules.append({"type": "merge_queue", "parameters": {"merge_method": "SQUASH"}})
+    rules.append({"type": "merge_queue", "parameters": {"merge_method": "MERGE"}})
     cw.rel.github.answer("POST", "/graphql", 200, {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}})
 
 
@@ -439,10 +439,10 @@ def secret_holds(cw: CutWorld, repo: str, corpus: str) -> None:
     assert cw.minted == [repo, corpus]
 
 
-@then(parsers.parse('pull request {number:d} was merged, squash, at {head}, with a token for "{repo}"'))
+@then(parsers.parse('pull request {number:d} was merged, by merge commit, at {head}, with a token for "{repo}"'))
 def merged(cw: CutWorld, number: int, head: str, repo: str) -> None:
     (put,) = [c for c in cw.rel.github.writes() if c["method"] == "PUT"]
-    assert put["path"] == f"{PULLS}/{number}/merge" and put["body"] == {"merge_method": "squash", "sha": _sha(head)}
+    assert put["path"] == f"{PULLS}/{number}/merge" and put["body"] == {"merge_method": "merge", "sha": _sha(head)}
     assert put["authorization"] == f"Bearer ghs_write_{repo}"
 
 

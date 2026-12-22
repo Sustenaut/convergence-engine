@@ -777,9 +777,9 @@ def merged_nothing(world: World) -> None:
     assert not [w for w in world.github.writes if w[1].endswith("/merge")]
 
 
-@then(parsers.parse('GitHub merged #{number:d} by squash at "{sha}"'))
-def merged_by_squash(world: World, number: int, sha: str) -> None:
-    assert ("PUT", f"/repos/{STATE}/pulls/{number}/merge", {"merge_method": "squash", "sha": sha}) in world.github.writes
+@then(parsers.parse('GitHub merged #{number:d} by merge commit at "{sha}"'))
+def merged_by_commit(world: World, number: int, sha: str) -> None:
+    assert ("PUT", f"/repos/{STATE}/pulls/{number}/merge", {"merge_method": "merge", "sha": sha}) in world.github.writes
 
 
 @then(parsers.parse('GitHub was asked to update #{number:d}\'s branch from "{sha}"'))
