@@ -116,7 +116,8 @@ class RunnerCuts(Cuts):
 
     def _start(self, release: Any) -> None:
         if release.state == "merging":  # main moved (its pull request is closed): the run that cut it is gone
-            self.releases.end(release, "failed", "main moved after the cut; label a new pull request to ask again")
+            self.releases.end(release, "failed", "main moved after the cut; the next wave plans it again"
+                              if release.wave else "main moved after the cut; label a new pull request to ask again")
             return
         try:
             token = self.releases.begin_cut(release)
@@ -134,10 +135,15 @@ class RunnerCuts(Cuts):
         with self._lock:
             if release.state != "cutting" or release.id not in self._tokens:
                 return None
-            environment = f"release-{release.package}"
-            if requester.run_attempt != release.requester.run_attempt or requester.environment != environment \
-                    or not requester.sub_is(f"environment:{environment}"):
-                return None
+            if release.wave:  # a wave's cut leg: a job of the run whose approve job approved it (waves.py R1)
+                from .waves import is_leg
+                if not is_leg(release.requester, requester):
+                    return None
+            else:
+                environment = f"release-{release.package}"
+                if requester.run_attempt != release.requester.run_attempt or requester.environment != environment \
+                        or not requester.sub_is(f"environment:{environment}"):
+                    return None
             corpus = self._mint(self.corpus_token)
             try:
                 head = self._get(f"/repos/{CORPUS}/commits/main")
@@ -153,7 +159,8 @@ class RunnerCuts(Cuts):
             self._corpus[release.id] = corpus
             self._since.pop(release.id, None)
             return {"release_token": self._tokens.pop(release.id), "corpus_token": corpus, "corpus_commit": commit,
-                    "approved_sha": release.requester.sha}
+                    "corpus_repository": CORPUS, "approved_sha": release.approved_sha,
+                    **({"repository": release.target, "package": release.package} if release.wave else {})}
 
     # --- watching: a run that never takes its cut, or ends without a bundle -------------------
 
@@ -223,7 +230,7 @@ class RunnerCuts(Cuts):
 
     def _on_main(self, release: Any) -> None:
         """The commit the signed approval was cut from is main's, at or after the approved one."""
-        cut, approved, repository = release.cut_sha, release.requester.sha, release.requester.repository
+        cut, approved, repository = release.cut_sha, release.approved_sha, release.target
         if not SHA.fullmatch(cut):
             raise Refused(403, "not-cut-from-main")
         if cut == approved:
@@ -246,7 +253,7 @@ class RunnerCuts(Cuts):
     def _verify(self, release: Any, data: bytes, branch: str) -> tuple[str, str, str]:
         """The bundle's branch, its commit and that commit's subject, once it holds one commit
         on the cut one (main's, _on_main) changing only a release's files."""
-        approved, repository = release.cut_sha, release.requester.repository
+        approved, repository = release.cut_sha, release.target
         self.work.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
             root = Path(tmp)
@@ -291,7 +298,7 @@ class RunnerCuts(Cuts):
         return self._mint(self.read_token)
 
     def _open(self, release: Any, branch: str, head: str, subject: str) -> int:
-        repository = release.requester.repository
+        repository = release.target
         token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
         status, pull = self.github.call("POST", f"/repos/{repository}/pulls", token, body={
             "title": subject, "head": branch, "base": "main",

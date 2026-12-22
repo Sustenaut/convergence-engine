@@ -329,7 +329,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                site: str = "https://convergence.sustenaut.eu", key: bytes | None = None,
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
-               signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None) -> FastAPI:
+               signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
+               waves: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -1199,6 +1200,61 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         except Refused as e:
             return refusal(e)
         return JSONResponse({**found.answer(), **({"cut": cut} if cut else {})}, headers=HEADERS)
+
+    async def wave_body(request: Request) -> Any:
+        raw = await request.body()
+        if len(raw) > BODY_BYTES:
+            raise Refused(413, "too-large")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise Refused(400, "not-json") from None
+
+    @app.post("/waves")
+    async def wave_plan(request: Request) -> JSONResponse:
+        """The next wave, from pubrules' release-wave workflow's plan job (waves.py)."""
+        try:
+            if waves is None:
+                raise Refused(503, "no-waves")
+            taken = waves.plan(requester_of(request), await wave_body(request))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(waves.answer(taken), status_code=201, headers={**HEADERS, "Location": f"/waves/{taken.id}"})
+
+    @app.get("/waves/{id_}")
+    def wave_poll(id_: str, request: Request) -> JSONResponse:
+        """The wave, for its run and no one else."""
+        try:
+            if waves is None:
+                raise Refused(503, "no-waves")
+            found = waves.get(id_, requester_of(request))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(waves.answer(found), headers=HEADERS)
+
+    @app.post("/waves/{id_}/approve")
+    async def wave_approve(id_: str, request: Request) -> JSONResponse:
+        """The wave's approve job, once a squad member approved it (waves.py R1, R2)."""
+        try:
+            if waves is None:
+                raise Refused(503, "no-waves")
+            requester = requester_of(request)
+            found = waves.approve(id_, requester, await wave_body(request))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(waves.answer(found), headers=HEADERS)
+
+    @app.post("/waves/{id_}/done")
+    async def wave_done(id_: str, request: Request) -> JSONResponse:
+        """What the wave's done job found of each tag and registry (waves.py R6)."""
+        try:
+            if waves is None:
+                raise Refused(503, "no-waves")
+            requester = requester_of(request)
+            found = waves.done(id_, requester, await wave_body(request))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(waves.answer(found), headers=HEADERS)
 
     @app.get("/requests/{id_}")
     def poll(id_: str, request: Request) -> JSONResponse:

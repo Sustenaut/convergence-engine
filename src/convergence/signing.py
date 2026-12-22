@@ -195,7 +195,7 @@ class Signing:
             if not all(name in rows for name in APPROVAL_ROWS):
                 raise Refused(403, "approval-missing")
             wanted = {"approved_by": release.approver, "approval": release.approval_url,
-                      "approved_plan": release.plan_sha256, "approved_sha": release.requester.sha}
+                      "approved_plan": release.plan_sha256, "approved_sha": release.approved_sha}
             if any(rows.get(name) != wanted[name] for name in APPROVAL_ROWS):
                 raise Refused(403, "approval-differs")
         if len(release.signatures) >= MAX_SIGNATURES:
