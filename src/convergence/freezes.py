@@ -458,7 +458,8 @@ class Freezes:
             output = f"(no output: {type(e).__name__})"
         said = verdict(output)
         c.setdefault("lines", {})[name] = steps(output) + ([f"verdict: {said}"] if said else [])
-        if failed or said != wanted:
+        # freeze.py says "frozen until <end>" and "unfrozen": the verdict's first word decides.
+        if failed or said.split(" ", 1)[0] != wanted:
             return False, said or failed or "no verdict"
         return True, said
 
