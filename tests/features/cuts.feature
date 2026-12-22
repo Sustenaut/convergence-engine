@@ -114,11 +114,11 @@ Feature: A verified release is cut by a Job of its own, and its pull request mer
     When the Job posts pull request 17 at "a" * 40
     Then the answer is 503
 
-  Scenario: Once main's required checks pass, the engine merges the release pull request, squash, as the App
+  Scenario: Once main's required checks pass, the engine merges the release pull request, by merge commit, as the App
     Given the release is merging pull request 17 at "a" * 40
     And main requires "ci / passed", which passed, and GitHub says the pull request is "clean"
     When the engine looks at its releases
-    Then pull request 17 was merged, squash, at "a" * 40, with a token for "pubrel"
+    Then pull request 17 was merged, by merge commit, at "a" * 40, with a token for "pubrel"
     And the release ends "released"
 
   Scenario Outline: A release pull request that cannot merge ends the release failed, closed and its branch deleted

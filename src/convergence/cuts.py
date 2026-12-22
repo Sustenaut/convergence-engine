@@ -32,7 +32,7 @@ a release image, CONVERGENCE_RELEASE_IMAGE, and signing), it then cuts it
    approved_by the approver, approval the run's page, approved_plan the plan,
    approved_sha the commit approved, and cut_sha the commit the Job signed from. Then the
    release is `merging`.
-4. **Merging.** The engine merges it, squash, as the App, once the checks main's rules
+4. **Merging.** The engine merges it, as a merge commit and as the App, once the checks main's rules
    require pass, looking every WAITING seconds while they run and closing it (`failed`)
    if they have not passed when the release token ends (David's decision of 2026-12-09: release pull requests merge without a
    person). A required check that fails, a conflict, or a pull request closed on GitHub
@@ -342,7 +342,7 @@ class Cuts:
             return
         token = self._mint(lambda: self.repo_token(repository.split("/", 1)[1]))
         status, merged = self.github.call("PUT", f"/repos/{repository}/pulls/{release.pr}/merge", token,
-                                          body={"merge_method": "squash", "sha": head}, operation="open-pr")
+                                          body={"merge_method": "merge", "sha": head}, operation="open-pr")
         if status < 300 and isinstance(merged, dict) and merged.get("merged"):
             self.releases.note(release, {"merged": str(merged.get("sha") or "")})
             self.releases.end(release, "released", "")

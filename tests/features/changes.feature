@@ -21,7 +21,7 @@ Feature: A confirmed access change, from pull request to Fulfil
     Scenario: Clean, it merges, walks, and applies, approved by the confirmation
       Given GitHub shows the pull request clean
       When the engine takes a step
-      Then GitHub merged #12 by squash at "head1"
+      Then GitHub merged #12 by merge commit at "head1"
       And the change is "merged"
       Given the walk after the merge plans "put anna@example.org in the set docs (added in config)"
       When the engine takes a step
@@ -37,7 +37,7 @@ Feature: A confirmed access change, from pull request to Fulfil
       Given the check "SonarCloud Code Analysis" ended "failure"
       And GitHub shows the pull request unstable
       When the engine takes a step
-      Then GitHub merged #12 by squash at "head1"
+      Then GitHub merged #12 by merge commit at "head1"
       And the change is "merged"
 
     Scenario: When GitHub will not give main's rules, no check fails the change; GitHub holds the merge
