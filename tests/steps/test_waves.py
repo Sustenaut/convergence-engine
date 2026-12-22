@@ -262,6 +262,11 @@ def posts_body(ww: WaveWorld, body: str) -> None:
     ww.plan(BODIES[body])
 
 
+@when("the wave run looks at the wave")
+def run_looks(ww: WaveWorld) -> None:
+    ww.call("GET", f"/waves/{ww.wave_id}")
+
+
 @when("run 6666 looks at the wave")
 def other_run_looks(ww: WaveWorld) -> None:
     ww.call("GET", f"/waves/{ww.wave_id}", run_id="6666")

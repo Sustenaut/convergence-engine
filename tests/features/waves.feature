@@ -55,6 +55,13 @@ Feature: The night's releases in waves, one approval per wave
       | two packages of one repository         | one-package-per-repository |
       | a list                                 | not-a-wave                 |
 
+  Scenario: The wave's own run reads it
+    Given the plan job posted the wave of pubrel and pubfleet
+    When the wave run looks at the wave
+    Then the answer is 200
+    And the wave holds pubrel and pubfleet
+    And the wave is "planned"
+
   Scenario: Another run may not read the wave
     Given the plan job posted the wave of pubrel and pubfleet
     When run 6666 looks at the wave
