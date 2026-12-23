@@ -16,18 +16,31 @@ LINE = re.compile(r"--skip-auth-route=(GET|POST)=(\S+)")
 UNSIGNED = {("GET", "/healthz")}  # no token at all
 
 
+def _path(node: ast.expr, names: dict[str, str]) -> str:
+    """A route's path: a string, or an f-string of page.py's own string constants."""
+    if isinstance(node, ast.Constant):
+        return str(node.value)
+    assert isinstance(node, ast.JoinedStr), ast.unparse(node)
+    return "".join(str(v.value) if isinstance(v, ast.Constant) else names[v.value.id]  # type: ignore[attr-defined]
+                   for v in node.values)
+
+
 def _routes() -> list[tuple[str, str, bool]]:
-    """Each route of page.py: its method, its path with an id in each parameter, and whether it reads a bearer."""
+    """Each route of page.py: its method, its path with an id in each parameter, and whether it
+    reads a bearer: by a reader of its own, or under the console's prefix, whose gate reads it."""
+    tree = ast.parse((ROOT / "src/convergence/page.py").read_text(encoding="utf-8"))
+    names = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+             and isinstance(n.value.value, str) for t in n.targets if isinstance(t, ast.Name)}
     found = []
-    for node in ast.walk(ast.parse((ROOT / "src/convergence/page.py").read_text(encoding="utf-8"))):
+    for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for d in node.decorator_list:
             if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) \
                     and isinstance(d.func.value, ast.Name) and d.func.value.id == "app":
                 calls = {c.func.id for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-                path = re.sub(r"\{[^}]+\}", "20261223T150000Z-0a1b2c3d", d.args[0].value)
-                found.append((d.func.attr.upper(), path, bool(calls & BEARER)))
+                path = re.sub(r"\{[^}]+\}", "20261223T150000Z-0a1b2c3d", _path(d.args[0], names))
+                found.append((d.func.attr.upper(), path, bool(calls & BEARER) or path.startswith(names["CONSOLE"])))
     return found
 
 
