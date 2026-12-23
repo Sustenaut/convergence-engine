@@ -44,6 +44,20 @@ repository's walk, and reads Keycloak's admin API, which the freeze closes). Pas
 the workflow is found disabled with no freeze current, the unit gets a drift need
 `freeze:workflow`, so it goes red and the alert goes out the usual way.
 
+Admin closed by default (admin-closed-by-default-design.md): a declaration with "admin": true
+names the namespace whose admin API admits only pods labelled sustenaut/role=admin; the engine's
+Fulfil Jobs there carry that label (jobs.Chooser). With "tunnel": "<Service>", the admin tunnel
+is closed by default, and a person opens it for an admin window of at most max_minutes:
+
+  1. job      Job `window-<id>` runs `freeze.py window open` (same image, account, secret).
+  2. open     until its end; then the engine closes it itself (closing is the safe direction),
+              or a person presses Close first: Job `close-<id>-<n>` runs `freeze.py window close`.
+
+A window and a freeze are never current together. A window holds no change lock and freezes
+nothing: access changes and runs go on. A window that cannot be closed stays current as
+"close-failed" with Close again, and turns the unit red; so does the tunnel found open with no
+window current. A failed open is closed again before it ends "failed".
+
 At start, the journal's current freeze holds the lock again and resumes at its first step not
 done (a Job already made is followed, never made twice).
 """
@@ -67,6 +81,8 @@ FILE = "freezes.json"
 HEAD = "convergence.freezes"
 KEEP = 200  # ended freezes kept in the head document
 EVERY = 60.0  # how often the loop looks, in seconds
+ADMIN = {"sustenaut/role": "admin"}  # the pods the closed admin API admits
+CLOSED_KEY = "sustenaut/admin-tunnel"  # a tunnel Service whose selector carries it selects no pod (freeze.py)
 FOLLOW = 5.0  # how often a Job is looked at
 JOB_SECONDS = 600  # a freeze or unfreeze Job's deadline
 SCRIPT = "/recorder/freeze.py"
@@ -94,6 +110,8 @@ class Declaration:
     what: str
     skip_needs: tuple[str, ...]
     max_minutes: int
+    admin: bool = False  # the namespace's admin API admits only pods labelled ADMIN
+    tunnel: str = ""  # the admin tunnel's Service, closed by default; windows open it
 
 
 def declarations(text: str, where: str = FILE) -> list[Declaration]:
@@ -116,6 +134,9 @@ def declarations(text: str, where: str = FILE) -> list[Declaration]:
                 or not all(isinstance(n, str) for n in e.get("skip_needs", []))):
             raise ValueError(f"{where}: {repository} needs {', '.join(fields)}, secret {{name, key, env}}, "
                              "max_minutes (1 to 30) and skip_needs (a list of need ids)")
+        if not isinstance(e.get("admin", False), bool) or not (e.get("tunnel", "") == ""
+                                                                or NAME.fullmatch(str(e.get("tunnel")))):
+            raise ValueError(f"{where}: {repository}'s admin is not true or false, or its tunnel not a Service name")
         if "@sha256:" not in e["image"]:
             raise ValueError(f"{where}: {repository}'s image is not pinned by digest (name@sha256:...)")
         if not (NAME.fullmatch(e["namespace"]) and NAME.fullmatch(e["account"]) and ENV.fullmatch(secret["env"])
@@ -123,7 +144,8 @@ def declarations(text: str, where: str = FILE) -> list[Declaration]:
             raise ValueError(f"{where}: {repository}'s namespace, account, secret env or workflow is not a name")
         found.append(Declaration(repository, e["unit"], e["namespace"], e["account"], e["image"],
                                  (secret["name"], secret["key"], secret["env"]), e["workflow"],
-                                 str(e.get("what") or e["unit"]), tuple(e.get("skip_needs", [])), e["max_minutes"]))
+                                 str(e.get("what") or e["unit"]), tuple(e.get("skip_needs", [])), e["max_minutes"],
+                                 e.get("admin", False), str(e.get("tunnel", ""))))
     return found
 
 
@@ -185,6 +207,7 @@ class Freezes:
         self.current: dict[str, Any] | None = None
         self.ended: list[dict[str, Any]] = []
         self.stray: dict[str, str] = {}  # repository -> the workflow found disabled with no freeze current
+        self.tunnels: dict[str, str] = {}  # repository -> the unit whose tunnel is open with no window current
         self.lock = threading.RLock()
         self.threads: list[threading.Thread] = []
         self.problem = ""
@@ -212,9 +235,13 @@ class Freezes:
         """Why nothing of that unit may run now, or "": a current freeze of it, in any state."""
         with self.lock:
             c = self.current
-            if c is None or c["repository"] != repository or c["unit"] != unit:
+            if c is None or c.get("kind") == "window" or c["repository"] != repository or c["unit"] != unit:
                 return ""
             return f"{frozen_said(c)} (freeze {c['id']}, {self.site}/freezes)"
+
+    def admin_namespaces(self) -> set[str]:
+        """The namespaces whose admin API admits only pods labelled ADMIN: Fulfil Jobs there carry it."""
+        return {d.namespace for d in self.declared().values() if d.admin}
 
     def overlay(self, repository: str, document: dict[str, Any]) -> None:
         """A round's walk of a frozen unit, before it is published: each of skip_needs is
@@ -224,8 +251,14 @@ class Freezes:
         with self.lock:
             c = dict(self.current) if self.current else None
             stray = self.stray.get(repository, "")
+            tunnel = self.tunnels.get(repository, "")
         needs = document.setdefault("needs", [])
         red = ""
+        window = c is not None and c.get("kind") == "window"
+        if window:
+            if c["repository"] == repository and c["unit"] == unit and c["state"] == "close-failed":
+                red = f"the admin window {c['id']} could not be closed: close it at {self.site}/freezes"
+            c = None
         if c is not None:
             own = c["repository"] == repository and c["unit"] == unit
             for need in needs:
@@ -236,6 +269,8 @@ class Freezes:
                 red = f"the freeze {c['id']} passed its end at {c['until']}: unfreeze it at {self.site}/freezes"
         elif stray and stray == unit:
             red = f"the deploy workflow is disabled and no freeze holds it: enable it, or freeze at {self.site}/freezes"
+        elif tunnel and tunnel == unit and not red:
+            red = f"the admin tunnel is open and no admin window holds it: open one at {self.site}/freezes, or close it"
         if red:
             needs.append({"id": NEED, "type": "freeze", "name": "workflow", "implied_by": None, "after": [],
                           "grade": "person", "state": "drift", "fulfilled": False, "summary": red, "fix": "",
@@ -263,6 +298,13 @@ class Freezes:
         document = self.ledger.load() or {}
         self.current, self.ended = document.get("current"), list(document.get("ended") or [])
         if self.current is None:
+            return
+        if self.current.get("kind") == "window":
+            self.log(f"convergence: admin window {self.current['id']}: {self.current['state']}, resumed")
+            if self.current["state"] == "opening":
+                self._spawn(self._open)
+            elif self.current["state"] == "closing":
+                self._spawn(self._close)
             return
         self.changes.hold = {k: self.current[k] for k in ("id", "what", "until", "by")}
         self.log(f"convergence: freeze {self.current['id']}: {self.current['state']}, resumed")
@@ -298,7 +340,7 @@ class Freezes:
         now = self.clock()
         with self.lock:
             if self.current is not None:
-                raise Refused(f"freeze {self.current['id']} is current: unfreeze it first")
+                raise Refused(self._busy(self.current))
             until_at = now + minutes * 60
             row = {"id": self.new_id(), "repository": repository, "unit": declaration.unit, "what": declaration.what,
                    "namespace": declaration.namespace, "account": declaration.account, "image": declaration.image,
@@ -319,7 +361,7 @@ class Freezes:
     def unfreeze(self, freeze_id: str, by: str) -> dict[str, Any]:
         with self.lock:
             c = self.current
-            if c is None or c["id"] != freeze_id:
+            if c is None or c["id"] != freeze_id or c.get("kind") == "window":
                 raise Refused("that freeze is not current")
             if c["state"] not in ("frozen", "unfreeze-failed"):
                 raise Refused(f"it is {c['state']}: wait for it")
@@ -329,6 +371,97 @@ class Freezes:
             self._write()
         self._spawn(self._unfreeze)
         return self.view_one(c)
+
+    def open_window(self, repository: str, minutes: int, reason: str, by: str) -> dict[str, Any]:
+        """A person's admin window: the declared tunnel open for some minutes, then closed by the engine."""
+        declaration = self.declared().get(repository)
+        if declaration is None or not declaration.tunnel:
+            raise Refused(f"no state repository declares an admin tunnel of {repository}")
+        if not 1 <= minutes <= declaration.max_minutes:
+            raise Refused(f"an admin window of {repository} lasts 1 to {declaration.max_minutes} minutes")
+        reason = " ".join(reason.split())[:200]
+        if not reason:
+            raise Refused("say why: an admin window needs a reason")
+        now = self.clock()
+        with self.lock:
+            if self.current is not None:
+                raise Refused(self._busy(self.current))
+            until_at = now + minutes * 60
+            self.current = row = {
+                "kind": "window", "id": self.new_id(), "repository": repository, "unit": declaration.unit,
+                "what": declaration.what, "namespace": declaration.namespace, "account": declaration.account,
+                "image": declaration.image, "secret": list(declaration.secret), "by": by, "reason": reason,
+                "at": _iso(now), "until": _iso(until_at), "until_at": until_at, "state": "opening",
+                "steps": {}, "closes": 0}
+            self._write()
+        self.log(f"convergence: admin window {row['id']} of {repository} by {by} until {row['until']}")
+        self._spawn(self._open)
+        return self.view_one(row)
+
+    def close_window(self, window_id: str, by: str) -> dict[str, Any]:
+        with self.lock:
+            c = self.current
+            if c is None or c["id"] != window_id or c.get("kind") != "window":
+                raise Refused("that admin window is not current")
+            if c["state"] not in ("open", "close-failed"):
+                raise Refused(f"it is {c['state']}: wait for it")
+            self._closing(c, by)
+        self._spawn(self._close)
+        return self.view_one(c)
+
+    def _closing(self, c: dict[str, Any], by: str) -> None:
+        c.update(state="closing", closed_by=by, closes=c["closes"] + 1)
+        c["steps"].pop("close", None)
+        self._write()
+
+    def _open(self) -> None:
+        c = self.current
+        assert c is not None
+        if "job" not in c["steps"]:
+            self._step("job", "started")
+        try:
+            ok, said = self._job(f"window-{c['id']}", ["window", "open"], "open")
+        except Exception as e:  # noqa: BLE001 - closed again, below
+            ok, said = False, f"{type(e).__name__}: {e}"
+        self._step("job", "done" if ok else "failed", said)
+        if ok:
+            with self.lock:
+                c["state"] = "open"
+                self._write()
+            self.log(f"convergence: admin window {c['id']}: open until {c['until']}")
+            return
+        # The tunnel may be open part way: closed again before the window ends.
+        with self.lock:
+            c["why"] = f"not opened: {said}"
+            self._closing(c, "engine")
+        self._close(end="failed")
+
+    def _close(self, end: str = "ended") -> None:
+        c = self.current
+        assert c is not None
+        try:
+            ok, said = self._job(f"close-{c['id']}-{c['closes']}", ["window", "close"], "closed")
+        except Exception as e:  # noqa: BLE001 - the window stays current, with Close again
+            ok, said = False, f"{type(e).__name__}: {e}"
+        self._step("close", "done" if ok else "failed", said)
+        if not ok:
+            with self.lock:
+                c.update(state="close-failed", why=f"{c.get('why', '') + '; ' if c.get('why') else ''}not closed: {said}")
+                self._write()
+            self.log(f"convergence: admin window {c['id']}: not closed: {said}")
+            return
+        with self.lock:
+            c.update(state=end, ended_at=_iso(self.clock()))
+            self.ended.append(c)
+            self.current = None
+            self._write()
+        self.log(f"convergence: admin window {c['id']}: {end}")
+
+    @staticmethod
+    def _busy(c: dict[str, Any]) -> str:
+        if c.get("kind") == "window":
+            return f"admin window {c['id']} is current: close it first"
+        return f"freeze {c['id']} is current: unfreeze it first"
 
     # --- The steps
 
@@ -466,11 +599,24 @@ class Freezes:
     # --- Each round
 
     def tick(self) -> None:
-        """The workflows of declarations with no freeze current: one found disabled is a drift need."""
+        """An open admin window past its end is closed; the workflows of declarations with no freeze
+        current: one found disabled is a drift need; so is a declared tunnel found open with no window."""
+        with self.lock:
+            c = self.current
+            due = (c is not None and c.get("kind") == "window" and c["state"] == "open"
+                   and self.clock() > c["until_at"])
+            if due:
+                assert c is not None
+                self._closing(c, "engine")
+        if due:
+            self._spawn(self._close)
+        declared = self.declared()
+        self._tunnels(declared)
         stray = {}
-        for repository, d in self.declared().items():
+        for repository, d in declared.items():
             with self.lock:
-                if self.current is not None and self.current["repository"] == repository:
+                if (self.current is not None and self.current.get("kind") != "window"
+                        and self.current["repository"] == repository):
                     continue
             try:
                 if self.github.state(repository, d.workflow) == "disabled_manually":
@@ -479,6 +625,26 @@ class Freezes:
                 self.log(f"convergence: freeze: {repository}: {d.workflow} not read ({type(e).__name__})")
         with self.lock:
             self.stray = stray
+
+    def _tunnels(self, declared: dict[str, Declaration]) -> None:
+        """Each declared tunnel, read: open with no window or freeze of it current is drift."""
+        found = {}
+        for repository, d in declared.items():
+            if not d.tunnel:
+                continue
+            with self.lock:
+                if self.current is not None and self.current["repository"] == repository:
+                    continue
+            try:
+                service = self.kube.service(d.namespace, d.tunnel)
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: admin window: {repository}: Service {d.tunnel} not read ({type(e).__name__})")
+                continue
+            selector = ((service or {}).get("spec") or {}).get("selector") or {}
+            if service is not None and CLOSED_KEY not in selector:
+                found[repository] = d.unit
+        with self.lock:
+            self.tunnels = found
 
     def loop(self, stop: threading.Event, every: float = EVERY) -> None:  # pragma: no cover - the pod's thread
         while not stop.wait(every):
@@ -491,7 +657,7 @@ class Freezes:
 
     def view_one(self, c: dict[str, Any]) -> dict[str, Any]:
         return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "state",
-                                   "steps", "image") if k in c} | {
+                                   "steps", "image") if k in c} | {"kind": c.get("kind", "freeze"),
             "lines": c.get("lines", {}), **({"why": c["why"]} if c.get("why") else {}),
             "past": c.get("state") == "frozen" and self.clock() > c.get("until_at", 0)}
 
@@ -499,7 +665,8 @@ class Freezes:
         declared = self.declared()
         with self.lock:
             return {"declared": {r: {"unit": d.unit, "what": d.what, "max_minutes": d.max_minutes,
-                                     "workflow": d.workflow, "skip_needs": list(d.skip_needs)}
+                                     "workflow": d.workflow, "skip_needs": list(d.skip_needs),
+                                     "admin": d.admin, "tunnel": d.tunnel}
                                  for r, d in declared.items()},
                     "current": self.view_one(self.current) if self.current else None,
                     "ended": [self.view_one(c) for c in reversed(self.ended[-20:])],

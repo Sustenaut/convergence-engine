@@ -45,8 +45,13 @@ class Kube:
         self.ends: dict[str, tuple[str, str]] = {}  # name -> (condition, output)
         self.stop_after_create = False
         self.refuse_logs = False
+        self.refuse_create = False
+        self.refuse_services = False
+        self.services: dict[tuple[str, str], dict[str, Any]] = {}
 
     def create(self, manifest: dict[str, Any]) -> dict[str, Any]:
+        if self.refuse_create:
+            raise RuntimeError(f"kubectl create {manifest['kind']}: forbidden")
         self.made.append(manifest)
         return manifest
 
@@ -63,6 +68,11 @@ class Kube:
         if self.refuse_logs:
             raise RuntimeError("kubectl logs: forbidden")
         return "step: realms done\n" + self.ends[job][1] + "\n"
+
+    def service(self, namespace: str, name: str) -> dict[str, Any] | None:
+        if self.refuse_services:
+            raise RuntimeError("kubectl get service: forbidden")
+        return self.services.get((namespace, name))
 
 
 class GitHub:
@@ -635,8 +645,8 @@ def post_form(world: World, form: str, path: str) -> None:
     from urllib.parse import parse_qsl
     data = dict(parse_qsl(form, keep_blank_values=True))
     if data.get("token") == "good":
-        data["token"] = _token("freeze", "owner@example.eu", data["repository"]) if path == "/freezes" else \
-            _token("unfreeze", "owner@example.eu", path.split("/")[2])
+        kind = {"/freezes": "freeze", "/freezes/windows": "window"}.get(path) or path.rsplit("/", 1)[1]
+        data["token"] = _token(kind, "owner@example.eu", data.get("repository") or path.split("/")[2])
     world.answer = _client_of(world).post(path, headers=_headers(world), data=data)
 
 
@@ -677,3 +687,137 @@ def page_still(world: World) -> None:
     text = world.answer.text
     assert "freeze-clock" not in text and "<script" not in text and "refresh" not in text, text
     assert "script-src" not in world.answer.headers["content-security-policy"]
+
+
+# --- Admin windows
+
+@given(parsers.parse('release-state declares an admin tunnel "{tunnel}" of Sustenaut/auth'))
+def declared_tunnel(world: World, tunnel: str) -> None:
+    world.declare(admin=True, tunnel=tunnel)
+
+
+@given(parsers.parse('release-state declares an admin tunnel "{tunnel}" of Sustenaut/auth, with admin "{admin}"'))
+def declared_bad_admin(world: World, tunnel: str, admin: str) -> None:
+    world.declare(admin=admin, tunnel=tunnel)
+
+
+@when(parsers.parse('{by} opens an admin window of {repository} for {minutes:d} minutes because "{reason}"'))
+def open_window(world: World, by: str, repository: str, minutes: int, reason: str) -> None:
+    try:
+        world.freezes.open_window(repository, minutes, reason, by)
+    except Refused as e:
+        world.refused = str(e)
+
+
+@when(parsers.parse("{by} opens an admin window of Sustenaut/auth for {minutes:d} minutes, and the engine stops "
+                    "while its Job runs"))
+def open_then_stop(world: World, by: str, minutes: int) -> None:
+    world.kube.stop_after_create = True
+    world.freezes.use_threads = False
+    with pytest.raises(Stopped):
+        world.freezes.open_window(AUTH, minutes, "fix a client", by)
+
+
+@when(parsers.parse('{by} closes the admin window "{window_id}", and the engine stops while its Job runs'))
+def close_then_stop(world: World, by: str, window_id: str) -> None:
+    world.kube.stop_after_create = True
+    world.freezes.use_threads = False
+    with pytest.raises(Stopped):
+        world.freezes.close_window(window_id, by)
+
+
+@when(parsers.parse('{by} closes the admin window "{window_id}"'))
+def close_window(world: World, by: str, window_id: str) -> None:
+    try:
+        world.freezes.close_window(window_id, by)
+    except Refused as e:
+        world.refused = str(e)
+    world.freezes.wait()
+
+
+@given("the cluster refuses to make Jobs")
+def refuse_create(world: World) -> None:
+    world.kube.refuse_create = True
+
+
+@given("the cluster refuses to read Services")
+def refuse_services(world: World) -> None:
+    world.kube.refuse_services = True
+
+
+@given(parsers.parse('the Service "{name}" in "{namespace}" selects {selector}'))
+def service_selects(world: World, name: str, namespace: str, selector: str) -> None:
+    world.kube.services[(namespace, name)] = {"spec": {"selector": json.loads(selector)}}
+
+
+@given(parsers.parse('the Service "{name}" in "{namespace}" is missing'))
+def service_missing(world: World, name: str, namespace: str) -> None:
+    world.kube.services.pop((namespace, name), None)
+
+
+def _fulfil_job(world: World, namespace: str, automatic: bool) -> dict[str, Any]:
+    from convergence.jobs import JobExecutor
+
+    class Made(Exception):
+        pass
+
+    class Kube:
+        def create(self, manifest: dict[str, Any]) -> dict[str, Any]:
+            raise Made(manifest)
+
+    engine = SimpleNamespace(freezes=world.freezes, walking=lambda repository: None,
+                             job_place=lambda repository, unit: (namespace, "abc"), fulfil_token=None,
+                             walk_secrets=lambda repository: {})
+    runs = SimpleNamespace(engine=engine, approvals=SimpleNamespace(lock_seconds=1.0))
+    run = SimpleNamespace(id="r1", repository=AUTH, unit="auth", operation={"automatic": automatic,
+                                                                            "account": "auth-check"},
+                          approver="" if automatic else "owner@example.eu", commit="",
+                          image="ghcr.io/sustenaut/convergence-executor:1")
+    executor = JobExecutor(runs, Kube(), engine_url=SITE, deadline_seconds=600)
+    with pytest.raises(Made) as made:
+        executor._make(run)
+    return made.value.args[0]
+
+
+@when("the executor makes the Jobs of a person's Fulfil and an automatic run in \"auth\", and a person's Fulfil "
+      "in \"notifier\"")
+def executor_makes(world: World) -> None:
+    world.fulfils = {("person", "auth"): _fulfil_job(world, "auth", False),
+                     ("automatic", "auth"): _fulfil_job(world, "auth", True),
+                     ("person", "notifier"): _fulfil_job(world, "notifier", False)}
+
+
+def _pod_labels(world: World, who: str, namespace: str) -> dict[str, str]:
+    return world.fulfils[(who, namespace)]["spec"]["template"]["metadata"]["labels"]
+
+
+@then(parsers.parse('the person\'s Fulfil Job in "{namespace}" carries the admin label'))
+def fulfil_admitted(world: World, namespace: str) -> None:
+    labels = _pod_labels(world, "person", namespace)
+    assert labels.get("sustenaut/role") == "admin", labels
+    assert "sustenaut/role" not in world.fulfils[("person", namespace)]["metadata"]["labels"]
+
+
+@then(parsers.parse('the automatic run\'s Job in "{namespace}" does not'))
+def automatic_not_admitted(world: World, namespace: str) -> None:
+    assert "sustenaut/role" not in _pod_labels(world, "automatic", namespace)
+
+
+@then(parsers.parse('the person\'s Fulfil Job in "{namespace}" does not'))
+def other_not_admitted(world: World, namespace: str) -> None:
+    assert "sustenaut/role" not in _pod_labels(world, "person", namespace)
+
+
+@when(parsers.parse('I press Open an admin window with {minutes:d} minutes because "{reason}"'))
+def press_open(world: World, minutes: int, reason: str) -> None:
+    world.answer = _client_of(world).post("/freezes/windows", headers=_headers(world), data={
+        "repository": AUTH, "minutes": str(minutes), "reason": reason,
+        "token": _token("window", "owner@example.eu", AUTH)})
+    world.freezes.wait()
+
+
+@when(parsers.parse('I press Close of "{window_id}"'))
+def press_close(world: World, window_id: str) -> None:
+    world.answer = _client_of(world).post(f"/freezes/{window_id}/close", headers=_headers(world),
+                                          data={"token": _token("close", "owner@example.eu", window_id)})
+    world.freezes.wait()
