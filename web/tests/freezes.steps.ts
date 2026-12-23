@@ -29,6 +29,13 @@ Given("the engine's page now says {string} with a clock", (world: World, heading
   answering(world, async () => new Response(page(heading, clockOf("2026-12-22T11:05:39Z"))));
 });
 
+Given("the engine's page now says {string} and asks to be read every {int} s", (world: World, heading: string, s: number) => {
+  answering(world, async () => {
+    const clock = clockOf("2026-12-22T11:05:39Z").replace("></p>", ` data-every="${s}"></p>`);
+    return new Response(page(heading, clock));
+  });
+});
+
 Given("the engine's page now says {string} without a clock", (world: World, heading: string) => {
   answering(world, async () => new Response(page(heading, "")));
 });
@@ -60,8 +67,9 @@ When("the script starts at {string} and {int} seconds pass", async (world: World
   expect(seconds * 1000).toBe(EVERY_MS);
 });
 
-When("{int} more seconds pass", async (_world: World, seconds: number) => {
+When("{int} more seconds pass", async (world: World, seconds: number) => {
   await vi.advanceTimersByTimeAsync(seconds * 1000);
+  world.stop?.();
   vi.useRealTimers();
 });
 

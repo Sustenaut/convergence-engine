@@ -58,6 +58,11 @@ nothing: access changes and runs go on. A window that cannot be closed stays cur
 "close-failed" with Close again, and turns the unit red; so does the tunnel found open with no
 window current. A failed open is closed again before it ends "failed".
 
+Each Job is followed closely enough to watch: its stages (STAGES) are kept on the freeze under
+`jobs`, with what its pod says while it waits and freeze.py's newest step line while it runs.
+They are written to the journal with the next step, not one row each: a restarted engine reads
+the Job again. operations.py and the freezes page show them.
+
 At start, the journal's current freeze holds the lock again and resumes at its first step not
 done (a Job already made is followed, never made twice).
 """
@@ -75,7 +80,7 @@ from urllib.parse import quote
 
 from .approvals import JournalRefused
 from .changes import Busy, frozen_said
-from .jobs import command_manifest
+from .jobs import command_manifest, pod_line, stuck
 
 FILE = "freezes.json"
 HEAD = "convergence.freezes"
@@ -83,7 +88,8 @@ KEEP = 200  # ended freezes kept in the head document
 EVERY = 60.0  # how often the loop looks, in seconds
 ADMIN = {"sustenaut/role": "admin"}  # the pods the closed admin API admits
 CLOSED_KEY = "sustenaut/admin-tunnel"  # a tunnel Service whose selector carries it selects no pod (freeze.py)
-FOLLOW = 5.0  # how often a Job is looked at
+FOLLOW = 2.0  # how often a Job is looked at: a person watches it
+STAGES = ("Job made", "Container started", "Script run", "Verdict read")  # a Job's, in order
 JOB_SECONDS = 600  # a freeze or unfreeze Job's deadline
 SCRIPT = "/recorder/freeze.py"
 LABELS = {"sustenaut/role": "freezer"}
@@ -564,17 +570,74 @@ class Freezes:
         verdict is the one wanted, and what it said."""
         c = self.current
         assert c is not None
+        self._stage(c, name, 0, "running")
+        try:
+            ok, said = self._followed(c, name, args, wanted)
+        except Exception as e:
+            self._stopped(c, name, f"{type(e).__name__}: {e}")
+            raise
+        if ok:
+            self._stage(c, name, 3, "done", said)
+        else:
+            self._stopped(c, name, said)
+        return ok, said
+
+    def _stage(self, c: dict[str, Any], name: str, number: int, state: str, said: str = "") -> None:
+        """One stage of a Job, as it is now, with every stage before it done; its time is when it
+        came to that state."""
+        now = _iso(self.clock())
+        with self.lock:
+            stages = c.setdefault("jobs", {}).setdefault(name, [{"name": s, "state": "waiting"} for s in STAGES])
+            if any(later["state"] != "waiting" for later in stages[number + 1:]):
+                return  # a pod read late: a Job goes one way
+            for before in stages[:number]:
+                if before["state"] != "done":
+                    before.pop("said", None)
+                    before.update(state="done", at=before.get("at", now))
+            stage = stages[number]
+            if stage["state"] != state:
+                stage.update(state=state, at=now)
+            stage.pop("said", None)
+            if said:
+                stage["said"] = said
+
+    def _stopped(self, c: dict[str, Any], name: str, said: str) -> None:
+        """The Job ended without the verdict wanted: its first stage not done is where."""
+        with self.lock:
+            number = next(i for i, s in enumerate(c["jobs"][name]) if s["state"] != "done")
+        self._stage(c, name, number, "failed", said)
+
+    def _look(self, c: dict[str, Any], name: str, made: float) -> None:
+        """How far the Job's pod is. What cannot be read changes nothing: the Job itself decides."""
+        try:
+            pods = self.kube.pods(c["namespace"], name)
+            containers = [x.get("state") or {} for p in pods[-1:]
+                          for x in (p.get("status") or {}).get("containerStatuses") or []]
+            if not any("running" in x or "terminated" in x for x in containers):
+                events = [] if pods else self.kube.events(c["namespace"], name)
+                self._stage(c, name, 1, "running", stuck(pods, events, self.clock() - made) or pod_line(pods))
+                return
+            self._stage(c, name, 2, "running")
+            lines = steps(self.kube.logs(c["namespace"], name))
+            self._stage(c, name, 2, "running", lines[-1] if lines else "")
+        except Exception as e:  # noqa: BLE001 - looked at again in a moment
+            self.log(f"convergence: freeze: Job {name}'s pod not read ({type(e).__name__})")
+
+    def _followed(self, c: dict[str, Any], name: str, args: list[str], wanted: str) -> tuple[bool, str]:
         if self.kube.job(c["namespace"], name) is None:
             secret_name, key, env = c["secret"]
             self.kube.create(command_manifest(
                 name, c["namespace"], c["account"], c["image"], ["python", SCRIPT, *args],
                 [{"name": env, "valueFrom": {"secretKeyRef": {"name": secret_name, "key": key}}}],
                 JOB_SECONDS, LABELS))
-        deadline = self.clock() + JOB_SECONDS + 120
+        made = self.clock()
+        self._stage(c, name, 1, "running")
+        deadline = made + JOB_SECONDS + 120
         while True:
             job = self.kube.job(c["namespace"], name)
             if job is None:
                 return False, f"Job {name} is gone"
+            self._look(c, name, made)
             conditions = {x.get("type"): x for x in (job.get("status") or {}).get("conditions") or []
                           if x.get("status") == "True"}
             done = "Complete" in conditions
@@ -590,6 +653,8 @@ class Freezes:
         except Exception as e:  # noqa: BLE001 - judged without its lines
             output = f"(no output: {type(e).__name__})"
         said = verdict(output)
+        if done or said:
+            self._stage(c, name, 3, "running")
         c.setdefault("lines", {})[name] = steps(output) + ([f"verdict: {said}"] if said else [])
         # freeze.py says "frozen until <end>" and "unfrozen": the verdict's first word decides.
         if failed or said.split(" ", 1)[0] != wanted:
@@ -656,9 +721,10 @@ class Freezes:
     # --- What the page shows
 
     def view_one(self, c: dict[str, Any]) -> dict[str, Any]:
-        return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "state",
+        return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "ended_at", "state",
                                    "steps", "image") if k in c} | {"kind": c.get("kind", "freeze"),
-            "lines": c.get("lines", {}), **({"why": c["why"]} if c.get("why") else {}),
+            "lines": dict(c.get("lines", {})), "jobs": {j: [dict(s) for s in stages] for j, stages in c.get("jobs", {}).items()},
+            "working": c.get("state") in ("freezing", "unfreezing", "opening", "closing"), **({"why": c["why"]} if c.get("why") else {}),
             "past": c.get("state") == "frozen" and self.clock() > c.get("until_at", 0)}
 
     def view(self) -> dict[str, Any]:

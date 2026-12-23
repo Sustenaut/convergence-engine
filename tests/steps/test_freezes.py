@@ -48,6 +48,10 @@ class Kube:
         self.refuse_create = False
         self.refuse_services = False
         self.services: dict[tuple[str, str], dict[str, Any]] = {}
+        self.pod: dict[str, Any] | None = None  # the running Job's pod, by its status
+        self.refuse_pods = False
+        self.said: list[dict[str, Any]] = []  # events about the Job
+        self.printing = ""  # what a Job not ended has printed
 
     def create(self, manifest: dict[str, Any]) -> dict[str, Any]:
         if self.refuse_create:
@@ -67,7 +71,15 @@ class Kube:
     def logs(self, namespace: str, job: str) -> str:
         if self.refuse_logs:
             raise RuntimeError("kubectl logs: forbidden")
-        return "step: realms done\n" + self.ends[job][1] + "\n"
+        return "step: realms done\n" + self.ends[job][1] + "\n" if job in self.ends else self.printing
+
+    def pods(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        if self.refuse_pods:
+            raise RuntimeError("kubectl get pods: forbidden")
+        return [{"status": self.pod}] if self.pod else []
+
+    def events(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        return self.said
 
     def service(self, namespace: str, name: str) -> dict[str, Any] | None:
         if self.refuse_services:
@@ -671,7 +683,7 @@ def json_view(world: World, state: str) -> None:
                     'without script'))
 def page_follows(world: World, until: str, seconds: int) -> None:
     text = world.answer.text
-    assert f'<p id="freeze-clock" data-until="{until}"></p>' in text, text
+    assert f'<p id="freeze-clock" data-until="{until}" data-every="{seconds}"></p>' in text, text
     assert text.endswith('<script src="/static/freezes.js"></script></html>'), text
     assert f'<noscript><meta http-equiv="refresh" content="{seconds}"></noscript>' in text, text
 
@@ -821,3 +833,91 @@ def press_close(world: World, window_id: str) -> None:
     world.answer = _client_of(world).post(f"/freezes/{window_id}/close", headers=_headers(world),
                                           data={"token": _token("close", "owner@example.eu", window_id)})
     world.freezes.wait()
+
+
+# --- A Job watched as it goes, and /operations
+
+PODS = {"is waiting for its image": {"phase": "Pending", "containerStatuses": [
+            {"state": {"waiting": {"reason": "ContainerCreating"}}}]},
+        "cannot pull its image": {"phase": "Pending", "containerStatuses": [
+            {"state": {"waiting": {"reason": "ImagePullBackOff", "message": "not found"}}}]},
+        "runs": {"phase": "Running", "containerStatuses": [{"state": {"running": {}}}]}}
+
+
+@given(parsers.parse("the Job's pod {how}"))
+@when(parsers.parse("the Job's pod {how}"))
+def pod_is(world: World, how: str) -> None:
+    world.kube.pod = PODS[how]
+
+
+@when(parsers.parse('the Job has printed "{line}"'))
+def printed(world: World, line: str) -> None:
+    world.kube.printing = line + "\n"
+
+
+@given("the cluster refuses to read pods")
+def refuse_pods(world: World) -> None:
+    world.kube.refuse_pods = True
+
+
+@given(parsers.parse('the Job\'s controller says "{message}"'))
+def controller_says(world: World, message: str) -> None:
+    world.kube.said = [{"reason": "FailedCreate", "message": message}]
+
+
+def _operations(world: World) -> list[dict[str, Any]]:
+    return _client_of(world).get("/operations", headers=_headers(world)).json()["operations"]
+
+
+def _soon(read: Any, wanted: Any) -> None:
+    """The Job is followed in the engine's own thread: what it saw shows within a moment."""
+    end = time.monotonic() + 5
+    while (found := read()) != wanted:
+        assert time.monotonic() < end, found
+        time.sleep(0.005)
+
+
+@then(parsers.parse('the operation is "{state}" at "{step}"'))
+def operation_at(world: World, state: str, step: str) -> None:
+    _soon(lambda: [_operations(world)[0][k] for k in ("state", "step")], [state, step])
+
+
+@then(parsers.parse('the operation\'s steps are "{said}"'))
+def operation_steps(world: World, said: str) -> None:
+    world.freezes.wait(0.05)
+    assert ", ".join(f"{s['name']} {s['state']}" for s in _operations(world)[0]["steps"]) == said
+
+
+@then(parsers.parse('the operation\'s "{field}" is {value}'))
+def operation_field(world: World, field: str, value: str) -> None:
+    assert _operations(world)[0][field] == json.loads(value), _operations(world)[0]
+
+
+@then(parsers.parse('the operation\'s step "{name}" says "{said}"'))
+def operation_step_says(world: World, name: str, said: str) -> None:
+    found = {s["name"]: s.get("said", "") for s in _operations(world)[0]["steps"]}
+    assert said in found[name], found
+
+
+@when("I read /operations")
+def read_operations(world: World) -> None:
+    world.answer = _client_of(world).get("/operations", headers=_headers(world))
+
+
+@then("it lists no operation")
+def no_operation(world: World) -> None:
+    assert world.answer.json() == {"format": "operations/1", "operations": []}
+
+
+@then("asked again with its ETag, the engine says nothing changed; once it did, it answers whole")
+def etag(world: World) -> None:
+    client, headers = _client_of(world), _headers(world)
+    first = client.get("/operations", headers=headers)
+    assert first.json()["format"] == "operations/1"
+    again = client.get("/operations", headers={**headers, "if-none-match": first.headers["etag"]})
+    assert (again.status_code, again.content) == (304, b"")
+    world.kube.ends["close-f1-1"] = ("Complete", "verdict: closed")
+    world.freezes.close_window("f1", "owner@example.eu")
+    world.freezes.wait()
+    changed = client.get("/operations", headers={**headers, "if-none-match": first.headers["etag"]})
+    assert changed.status_code == 200 and changed.json()["operations"][0]["state"] == "done"

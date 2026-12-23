@@ -1,5 +1,5 @@
 // The freezes page (/freezes) while a freeze is current: the page as the engine has it now, read
-// every 20 s, and the time left to the freeze's expected end, each second. The page itself is
+// every 20 s (every 2 s while one of its Jobs runs: the page's clock says so in data-every), and the time left to the freeze's expected end, each second. The page itself is
 // drawn by the engine (page.py); this only swaps in its newer <main> and fills #freeze-clock.
 // It stops reading once a read shows no current freeze, which leaves the outcome in view.
 
@@ -21,6 +21,11 @@ export function tick(doc: Document, now: number): boolean {
   return true;
 }
 
+/** How long until the next read, as the page now shown asks. */
+export function every(doc: Document): number {
+  return Number(doc.getElementById("freeze-clock")?.dataset.every) * 1000 || EVERY_MS;
+}
+
 /** One read of the page: its <main> in place of this one. Whether to go on reading: a read that
  * fails, or lands elsewhere (a sign-in page), keeps the page as it is and tries again later. */
 export async function reload(doc: Document, fetcher: typeof fetch, now: number): Promise<boolean> {
@@ -39,18 +44,19 @@ export async function reload(doc: Document, fetcher: typeof fetch, now: number):
   return tick(doc, now);
 }
 
-/** Started by the page's script: the clock each second, the page every EVERY_MS until no freeze is current. */
+/** Started by the page's script: the clock each second, the page as often as it asks until no freeze is current. */
 export function start(doc: Document, fetcher: typeof fetch, clock: () => number = Date.now): () => void {
   tick(doc, clock());
-  const second = setInterval(() => tick(doc, clock()), 1000);
-  const read = setInterval(async () => {
-    if (!(await reload(doc, fetcher, clock()))) {
-      clearInterval(read);
-      clearInterval(second);
-    }
-  }, EVERY_MS);
-  return () => {
-    clearInterval(read);
-    clearInterval(second);
-  };
+  let waited = 0;
+  let reading = false;
+  const second = setInterval(async () => {
+    tick(doc, clock());
+    waited += 1000;
+    if (reading || waited < every(doc)) return;
+    waited = 0;
+    reading = true;
+    if (!(await reload(doc, fetcher, clock()))) clearInterval(second);
+    reading = false;
+  }, 1000);
+  return () => clearInterval(second);
 }
