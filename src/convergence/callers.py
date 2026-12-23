@@ -25,6 +25,7 @@ a log, an answer or the journal.
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import threading
 import time
@@ -151,17 +152,16 @@ def jwks_from(caller: Any) -> Callable[[], dict]:
     return fetch
 
 
-class GitHubOIDC:
-    """Checks a GitHub Actions OIDC token against GitHub's published keys."""
+class PublishedKeys:
+    """An issuer's keys, fetched when first asked for, once they are old, and for a new key."""
 
-    def __init__(self, fetch: Callable[[], dict], audience: str, owners: tuple[str, ...],
-                 clock: Callable[[], float] = time.time):
-        self.fetch, self.audience, self.owners, self.clock = fetch, audience, owners, clock
+    def __init__(self, fetch: Callable[[], dict], clock: Callable[[], float]):
+        self.fetch, self.clock = fetch, clock
         self._keys: dict[str, rsa.RSAPublicKey] = {}
         self._fetched = -1e18
         self._lock = threading.Lock()
 
-    def _key(self, kid: str) -> rsa.RSAPublicKey:
+    def key(self, kid: str) -> rsa.RSAPublicKey:
         with self._lock:
             now = self.clock()
             stale = now - self._fetched > KEYS_SECONDS
@@ -179,6 +179,15 @@ class GitHubOIDC:
                 raise Refused(401, "unknown-key")
             return self._keys[kid]
 
+
+class GitHubOIDC:
+    """Checks a GitHub Actions OIDC token against GitHub's published keys."""
+
+    def __init__(self, fetch: Callable[[], dict], audience: str, owners: tuple[str, ...],
+                 clock: Callable[[], float] = time.time):
+        self.audience, self.owners, self.clock = audience, owners, clock
+        self.keys = PublishedKeys(fetch, clock)
+
     def verify(self, token: str) -> Requester:
         try:
             head64, body64, sig64 = token.split(".")
@@ -188,8 +197,8 @@ class GitHubOIDC:
         if not isinstance(head, dict) or not isinstance(claims, dict) or head.get("alg") != "RS256":
             raise Refused(401, "not-a-token")
         try:
-            self._key(str(head.get("kid", ""))).verify(signature, f"{head64}.{body64}".encode(),
-                                                       padding.PKCS1v15(), hashes.SHA256())
+            key = self.keys.key(str(head.get("kid", "")))
+            key.verify(signature, f"{head64}.{body64}".encode(), padding.PKCS1v15(), hashes.SHA256())
         except Refused:
             raise
         except Exception:  # noqa: BLE001 - cryptography's InvalidSignature, or a malformed key
@@ -251,6 +260,12 @@ class TeamRealm(GitHubOIDC):
                  clock: Callable[[], float] = time.time, client: str = TEAM_CLIENT):
         super().__init__(fetch, audience, (), clock)
         self.issuer, self.client = issuer, client
+
+    def of(self, client: str) -> TeamRealm:
+        """The same check for another client's tokens. The realm's keys are fetched once for both."""
+        found = copy.copy(self)
+        found.client = client
+        return found
 
     def _claims(self, claims: dict) -> Requester:
         now = self.clock()

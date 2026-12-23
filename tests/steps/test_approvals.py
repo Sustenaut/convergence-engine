@@ -199,7 +199,7 @@ def keys_fetched(world: World, count: int) -> None:
 def keys_down(world: World) -> None:
     def down():
         raise OSError("no route")
-    world.callers.github.fetch = down
+    world.callers.github.keys.fetch = down
 
 
 class KeysCaller:

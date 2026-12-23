@@ -47,10 +47,18 @@ def _steps(c: dict[str, Any], names: dict[str, str]) -> list[dict[str, Any]]:
             for key, name in names.items() if key in c["steps"]]
 
 
+def _job(job: str) -> str:
+    """What a Job does, as a person says it. A close or an unfreeze can be tried again
+    (`close-<id>-<n>`), and each try's steps need names of their own."""
+    kind, _, rest = job.partition("-")
+    attempt = rest.rpartition("-")[2] if kind in ("close", "unfreeze") else "1"
+    return JOBS[kind] if attempt == "1" else f"{JOBS[kind]} ({attempt})"
+
+
 def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
     """A freeze or an admin window, from Freezes.view_one."""
     window = c["kind"] == "window"
-    stages = [{**stage, "name": f"{JOBS[job.split('-', 1)[0]]}: {stage['name']}"}
+    stages = [{**stage, "name": f"{_job(job)}: {stage['name']}"}
               for job, found in c["jobs"].items() for stage in found]
     state, step = FREEZE_STATES[c["state"]]
     step = step.format(until=c["until"])

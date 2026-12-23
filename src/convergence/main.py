@@ -83,9 +83,9 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     cluster = TokenReview(review_post(os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"],
                                       f"{account}/token", f"{account}/ca.crt"), s.site, s.requesters) \
         if s.requesters and "KUBERNETES_SERVICE_HOST" in os.environ else None
+    team = TeamRealm(team_jwks_from(caller), s.site)
     callers = Callers(GitHubOIDC(jwks_from(caller), s.site, s.request_owners), cluster,
-                      team=TeamRealm(team_jwks_from(caller), s.site),
-                      console=TeamRealm(team_jwks_from(caller), s.site, client=CONSOLE_CLIENT))
+                      team=team, console=team.of(CONSOLE_CLIENT))
     stop = threading.Event()
     threading.Thread(target=approvals.loop, args=(stop,), daemon=True, name="expiry").start()
     from .proposals import GitHub, Proposals

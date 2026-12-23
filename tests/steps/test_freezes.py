@@ -890,6 +890,12 @@ def operation_at(world: World, state: str, step: str) -> None:
     _soon(lambda: [_operations(world)[0][k] for k in ("state", "step")], [state, step])
 
 
+@then("no two of the operation's steps have the same name")
+def operation_step_names(world: World) -> None:
+    names = [s["name"] for s in _operations(world)[0]["steps"]]
+    assert len(names) == len(set(names)), names
+
+
 @then(parsers.parse('the operation\'s steps are "{said}"'))
 def operation_steps(world: World, said: str) -> None:
     world.freezes.wait(0.05)
