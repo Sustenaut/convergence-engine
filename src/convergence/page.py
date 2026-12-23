@@ -402,6 +402,11 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         """The person whose token the console passed on (the gate checked it); None on every other path."""
         return getattr(request.state, "asker", None)
 
+    def address_of(request: Request) -> str:
+        """Who is asking, by address: the console's asker, else oauth2-proxy's X-Forwarded-Email."""
+        who = asker(request)
+        return who.name if who else request.headers.get("x-forwarded-email", "").strip()
+
     def groups_of(request: Request) -> set[str]:
         """What the person holds: at the console, their token's roles, and `controller` for one the
         access config names. Elsewhere oauth2-proxy's X-Forwarded-Groups, one line per group, each
@@ -429,9 +434,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return sub if isinstance(sub, str) and len(sub) <= 128 else ""
 
     def person(request: Request) -> str:
-        """The signed-in person holding the role, or "". oauth2-proxy adds one
-        X-Forwarded-Groups line per group, so every line counts, each maybe a list."""
-        actor = request.headers.get("x-forwarded-email", "").strip()
+        """The signed-in person holding the role, or ""."""
+        actor = address_of(request)
         return actor if actor and ROLE in groups_of(request) else ""
 
     def why_not_fulfil(actor: str, repository: str, document: dict[str, Any]) -> str:
@@ -532,8 +536,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def access_viewer(request: Request) -> dict[str, Any]:
         """Who is looking at /access, and whether they may propose: a controller or access-proposer."""
         from .proposals import may_propose  # noqa: PLC0415
-        who = asker(request)
-        address = who.name if who else request.headers.get("x-forwarded-email", "").strip()
+        address = address_of(request)
         may = bool(address) and proposals is not None and may_propose(groups_of(request))
         why = "" if may else ("Sign in to propose changes" if not address else
                               "This engine opens no pull requests" if proposals is None else
