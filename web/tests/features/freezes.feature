@@ -2,7 +2,8 @@ Feature: The freezes page keeps itself current while a freeze is
   /freezes is drawn by the engine. While a freeze is current it carries a
   clock (#freeze-clock, with the freeze's expected end) and /static/freezes.js,
   which counts the clock down each second and reads the page again every
-  20 seconds, swapping in its newer content, until a read shows no freeze.
+  20 seconds, or as often as the page asks (data-every: 2 s while one of the
+  freeze's Jobs runs), swapping in its newer content, until a read shows no freeze.
 
   Scenario: The clock counts down to the end, then past it
     Given a freezes page whose freeze ends at "2026-12-22T11:05:39Z"
@@ -48,3 +49,11 @@ Feature: The freezes page keeps itself current while a freeze is
     And the page says "None yet."
     When 40 more seconds pass
     Then the page was read 1 time
+
+  Scenario: While a Job runs the page asks to be read every 2 seconds, and is
+    Given a freezes page whose freeze ends at "2026-12-22T11:05:39Z"
+    And the engine's page now says "auth admin window: opening" and asks to be read every 2 s
+    When the script starts at "2026-12-22T11:01:07Z" and 20 seconds pass
+    Then the page was read 1 time
+    When 10 more seconds pass
+    Then the page was read 6 times

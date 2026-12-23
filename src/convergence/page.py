@@ -71,6 +71,7 @@ from urllib.parse import parse_qs, quote
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from . import operations
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused
 from .engine import Engine, Service
@@ -118,6 +119,8 @@ REFRESH_S = 5
 # While a freeze is current, /freezes reads itself again this often (web/src/freezes.ts; a reader
 # without script gets a refresh) and counts down to the freeze's end each second.
 FREEZE_REFRESH_S = 20
+# While one of its Jobs runs, a person is watching it: the page keeps up with the Job's stages.
+FREEZE_WORKING_S = 2
 AUTO = ("The engine fulfils this once a person approves its plan (the unit's Fulfil button). From a laptop: "
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
@@ -264,9 +267,23 @@ def _freeze_steps(freeze: dict[str, Any]) -> str:
     """A freeze's steps, and the step and verdict lines its Jobs printed."""
     rows = [[escape(name), escape(step["state"]), escape(step["at"]), escape(step.get("said", ""))]
             for name, step in freeze["steps"].items()]
-    lines = "".join(f"<h3>Job {escape(job)}</h3><pre>{escape(chr(10).join(said))}</pre>"
-                    for job, said in freeze.get("lines", {}).items())
-    return _table(["Step", "State", "At", "Said"], rows, "No step yet.") + lines
+    jobs, lines = freeze["jobs"], freeze["lines"]
+    said = "".join(f"<h3>Job {escape(job)}</h3>"
+                   + (_table(["Stage", "State", "At", "Said"],
+                             [[escape(s["name"]), escape(s["state"]), escape(s.get("at", "")), escape(s.get("said", ""))]
+                              for s in jobs[job]], "") if job in jobs else "")
+                   + (f"<pre>{escape(chr(10).join(lines[job]))}</pre>" if job in lines else "")
+                   for job in dict.fromkeys([*jobs, *lines]))
+    return _table(["Step", "State", "At", "Said"], rows, "No step yet.") + said
+
+
+def _freeze_every(freeze: dict[str, Any]) -> int:
+    """How often the page reads a current freeze again, in seconds."""
+    return FREEZE_WORKING_S if freeze["working"] else FREEZE_REFRESH_S
+
+
+def _freeze_clock(freeze: dict[str, Any]) -> str:
+    return f'<p id="freeze-clock" data-until="{escape(freeze["until"])}" data-every="{_freeze_every(freeze)}"></p>'
 
 
 def _unusable(label: str, why: str, slot: str) -> str:
@@ -959,7 +976,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             body += (f"<h2>{escape(current['what'])} admin window: {escape(current['state'])}</h2>"
                      f"<p>By {escape(current['by'])} at {escape(current['at'])}, until {escape(current['until'])}, "
                      f"when the engine closes it: {escape(current['reason'])}</p>"
-                     f'<p id="freeze-clock" data-until="{escape(current["until"])}"></p>' + _freeze_steps(current))
+                     + _freeze_clock(current) + _freeze_steps(current))
             if current.get("why"):
                 body += f"<p class=missing>{escape(current['why'])}</p>"
             if current["state"] in ("open", "close-failed"):
@@ -972,7 +989,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             body += (f"<h2>{escape(current['what'])} is frozen: {escape(current['state'])}</h2>"
                      f"<p>By {escape(current['by'])} at {escape(current['at'])}, until {escape(current['until'])}: "
                      f"{escape(current['reason'])}</p>"
-                     f'<p id="freeze-clock" data-until="{escape(current["until"])}"></p>' + _freeze_steps(current))
+                     + _freeze_clock(current) + _freeze_steps(current))
             if current.get("why"):
                 body += f"<p class=missing>{escape(current['why'])}</p>"
             if current.get("past"):
@@ -1018,8 +1035,18 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                  + (f" <span class=why>{escape(c['why'])}</span>" if c.get("why") else "")] for c in view["ended"]]
         body += "<h2>Ended</h2>" + _table(["Freeze", "Of", "By", "At", "State"], rows, "None yet.")
         if current:  # it moves on its own: the page follows it (web/src/freezes.ts)
-            return _page("Freezes", body, script="freezes.js", refresh=FREEZE_REFRESH_S)
+            return _page("Freezes", body, script="freezes.js", refresh=_freeze_every(current))
         return _page("Freezes", body or "<p>No state repository declares a freeze.</p>")
+
+    @app.get("/operations")
+    def running(request: Request) -> Response:
+        """What runs or lately ended (operations.py), for the console: JSON, and 304 with no body
+        while nothing changed since the ETag the caller has."""
+        body = json.dumps(operations.document(freezes), sort_keys=True).encode()
+        tag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
+        if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
+            return Response(status_code=304, headers={**HEADERS, "ETag": tag})
+        return Response(body, media_type="application/json", headers={**HEADERS, "ETag": tag})
 
     @app.post("/freezes")
     async def freeze_now(request: Request):

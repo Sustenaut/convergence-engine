@@ -538,3 +538,81 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the answer is 503
       When I post token=good to /freezes/f1/close
       Then the answer is 503
+
+  Rule: A Job is watched as it goes, on the page and in /operations
+
+    Scenario: Opening a window shows each stage of its Job, from the pod waiting to the verdict
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And I am signed in with the role convergence
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the operation is "running" at "Open: Container started (its Job has no pod yet)"
+      When the Job's pod is waiting for its image
+      Then the operation is "running" at "Open: Container started (its pod is Pending (ContainerCreating))"
+      When the Job's pod runs
+      Then the operation is "running" at "Open: Script run"
+      When the Job has printed "step: selector removed"
+      Then the operation is "running" at "Open: Script run (step: selector removed)"
+      When I open /freezes
+      Then the page has a clock to "2026-12-21T12:10:00Z", runs /static/freezes.js, and refreshes every 2 s without script
+      And the page says "step: selector removed"
+      When the Job "window-f1" ends "Complete" saying "verdict: open"
+      Then the operation is "running" at "Open until 2026-12-21T12:10:00Z"
+      And the operation's steps are "Open: Job made done, Open: Container started done, Open: Script run done, Open: Verdict read done"
+      And the operation's "id" is "window:f1"
+      And the operation's "by" is "owner@example.eu"
+      And the operation's "retry" is null
+      And asked again with its ETag, the engine says nothing changed; once it did, it answers whole
+
+    Scenario: A pod that cannot start says why while the Job waits
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And I am signed in with the role convergence
+      And the Job's pod cannot pull its image
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the operation is "running" at "Open: Container started (its pod cannot start: ImagePullBackOff (not found))"
+      Given the Job "close-f1-1" will end "Failed" saying "verdict: not closed: the API server said 403"
+      When the Job "window-f1" ends "Failed" saying "no such image"
+      Then the operation is "failed" at "Not closed"
+      And the operation's step "Open: Container started" says "its Job failed (BackoffLimitExceeded)"
+      And the operation's step "Close: Verdict read" says "not closed: the API server said 403"
+      And the operation's "retry" is {"action": "window.close", "href": "/freezes/f1/close"}
+
+    Scenario: Jobs that cannot be made say so at their first stage
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And I am signed in with the role convergence
+      And the cluster refuses to make Jobs
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the operation is "failed" at "Not closed"
+      And the operation's step "Open: Job made" says "kubectl create Job: forbidden"
+
+    Scenario: Pods the engine may not read hide the stages between, and stop nothing
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And I am signed in with the role convergence
+      And the cluster refuses to read pods
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the operation is "running" at "Open: Container started"
+      When the Job "window-f1" ends "Complete" saying "verdict: open"
+      Then the operation is "running" at "Open until 2026-12-21T12:10:00Z"
+
+    Scenario: A pod listed late takes no stage back
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And I am signed in with the role convergence
+      And the Job's pod runs
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the operation is "running" at "Open: Script run"
+      When the Job's pod is waiting for its image
+      And the Job "window-f1" ends "Complete" saying "verdict: open"
+      Then the operation is "running" at "Open until 2026-12-21T12:10:00Z"
+
+    Scenario: A freeze's own steps stand around its Jobs' stages
+      Given Sustenaut/auth is frozen
+      And I am signed in with the role convergence
+      Then the operation is "running" at "Frozen until 2026-12-21T12:15:00Z"
+      And the operation's steps are "Hold access changes done, Turn the deploy workflow off done, Freeze: Job made done, Freeze: Container started done, Freeze: Script run done, Freeze: Verdict read done"
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu unfreezes "f1"
+      Then the operation is "done" at "Ended"
+
+    Scenario: An engine that freezes nothing runs nothing
+      Given an engine without freezes, and I am signed in with the role convergence
+      When I read /operations
+      Then it lists no operation
