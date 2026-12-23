@@ -354,20 +354,17 @@ class Engine:
         """Where a live run's Job walks the unit, and what: the unit's namespace, as pubdeploy reads
         the repository's deploy block, and the commit of main the engine's clone is at now, which
         the Job checks out. A ValueError says why there is none."""
-        with self.clones.held(repository):  # the block and the commit are of one refresh
-            clone = self.clones.refresh(repository, self.github_token())
-            try:
-                text = (clone / walker.CONFIG).read_text(encoding="utf-8")
-            except OSError:
-                text = ""
-            ran = self.clones.runner(["git", "rev-parse", "HEAD"], clone, self.clones.base_env, 30)
         try:
+            with self.clones.held(repository):  # the block and the commit are of one refresh
+                clone = self.clones.refresh(repository, self.github_token())
+                ran = self.clones.runner(["git", "rev-parse", "HEAD"], clone, self.clones.base_env, 30)
+                text = (clone / walker.CONFIG).read_text(encoding="utf-8")
             block = json.loads(text)["deploy"]
             if "namespace" not in block:  # off the cluster: where its executor block says
                 namespace = block["executor"]["namespace"]
             else:
                 namespace = deploy_units.unit_block(block, unit)["namespace"]
-        except (ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError):
             raise ValueError(f"{walker.CONFIG} gives the unit {unit} no namespace") from None
         commit = ran.stdout.strip()
         if ran.code != 0 or len(commit) != 40:
