@@ -954,7 +954,21 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return JSONResponse(view, headers=HEADERS)
         body = f"<p class=missing>{escape(view['problem'])}</p>" if view["problem"] else ""
         current = view["current"]
-        if current:
+        window = bool(current) and current.get("kind") == "window"
+        if window:
+            body += (f"<h2>{escape(current['what'])} admin window: {escape(current['state'])}</h2>"
+                     f"<p>By {escape(current['by'])} at {escape(current['at'])}, until {escape(current['until'])}, "
+                     f"when the engine closes it: {escape(current['reason'])}</p>"
+                     f'<p id="freeze-clock" data-until="{escape(current["until"])}"></p>' + _freeze_steps(current))
+            if current.get("why"):
+                body += f"<p class=missing>{escape(current['why'])}</p>"
+            if current["state"] in ("open", "close-failed"):
+                label = "Close again" if current["state"] == "close-failed" else "Close the admin window"
+                body += (_unusable(label, "Sign in with the role convergence to close it", "close") if not actor else
+                         f'<form method="post" action="/freezes/{escape(current["id"])}/close">'
+                         f'<input type="hidden" name="token" value="{token("close", actor, current["id"])}">'
+                         f"<button>{escape(label)}</button></form>")
+        elif current:
             body += (f"<h2>{escape(current['what'])} is frozen: {escape(current['state'])}</h2>"
                      f"<p>By {escape(current['by'])} at {escape(current['at'])}, until {escape(current['until'])}: "
                      f"{escape(current['reason'])}</p>"
@@ -976,6 +990,18 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                      "A laptop deploy walk of the unit reopens the admin tunnel: walk nothing while frozen.</p>")
             if current:
                 continue
+            if d.get("tunnel"):
+                body += (f"<p>Its admin tunnel is closed by default. An admin window opens it for up to "
+                         f"{d['max_minutes']} minutes, for work from a laptop; the engine closes it at the end. "
+                         "Access changes go on meanwhile.</p>")
+                body += (_unusable("Open an admin window", "Sign in with the role convergence to open one",
+                                   f"window-{repository}") if not actor else
+                         f'<form method="post" action="/freezes/windows"><input type="hidden" name="repository" '
+                         f'value="{escape(repository)}"><input type="hidden" name="token" '
+                         f'value="{token("window", actor, repository)}"><label>Minutes <input name="minutes" '
+                         f'type="number" min="1" max="{d["max_minutes"]}" value="{min(15, d["max_minutes"])}" '
+                         'required></label> <label>Why <input name="reason" maxlength="200" required></label> '
+                         "<button>Open an admin window</button></form>")
             if not actor:
                 body += _unusable(f"Freeze {d['what']}", "Sign in with the role convergence to freeze", repository)
                 continue
@@ -985,7 +1011,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                      f'type="number" min="1" max="{d["max_minutes"]}" value="{min(15, d["max_minutes"])}" required>'
                      '</label> <label>Why <input name="reason" maxlength="200" required></label> '
                      f"<button>Freeze {escape(d['what'])}</button></form>")
-        rows = [[escape(c["id"]), escape(c["what"]), escape(c["by"]), escape(c["at"]), escape(c["state"])
+        rows = [[escape(c["id"]), escape(c["what"] + (" admin window" if c.get("kind") == "window" else "")),
+                 escape(c["by"]), escape(c["at"]), escape(c["state"])
                  + (f" <span class=why>{escape(c['why'])}</span>" if c.get("why") else "")] for c in view["ended"]]
         body += "<h2>Ended</h2>" + _table(["Freeze", "Of", "By", "At", "State"], rows, "None yet.")
         if current:  # it moves on its own: the page follows it (web/src/freezes.ts)
@@ -1010,6 +1037,41 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             freezes.freeze(repository, minutes, form.get("reason", ""), actor)
         except NotFrozen as e:
             return _page("Freezes", f"<p class=missing>Not frozen: {escape(str(e))}</p>", status=409)
+        return RedirectResponse("/freezes", status_code=303)
+
+    @app.post("/freezes/windows")
+    async def window_now(request: Request):
+        actor = actor_of(request)
+        if freezes is None:
+            raise HTTPException(503, "this engine freezes nothing")
+        form = await form_of(request)
+        repository = form.get("repository", "")
+        if not hmac.compare_digest(form.get("token", ""), token("window", actor, repository)):
+            raise HTTPException(403, "the form has expired, or is someone else's: open the page again")
+        try:
+            minutes = int(form.get("minutes", ""))
+        except ValueError:
+            minutes = 0
+        from .freezes import Refused as NotOpened  # noqa: PLC0415
+        try:
+            freezes.open_window(repository, minutes, form.get("reason", ""), actor)
+        except NotOpened as e:
+            return _page("Freezes", f"<p class=missing>Not opened: {escape(str(e))}</p>", status=409)
+        return RedirectResponse("/freezes", status_code=303)
+
+    @app.post("/freezes/{id_}/close")
+    async def close_now(id_: str, request: Request):
+        actor = actor_of(request)
+        if freezes is None:
+            raise HTTPException(503, "this engine freezes nothing")
+        form = await form_of(request)
+        if not hmac.compare_digest(form.get("token", ""), token("close", actor, id_)):
+            raise HTTPException(403, "the form has expired, or is someone else's: open the page again")
+        from .freezes import Refused as NotClosed  # noqa: PLC0415
+        try:
+            freezes.close_window(id_, actor)
+        except NotClosed as e:
+            return _page("Freezes", f"<p class=missing>Not closed: {escape(str(e))}</p>", status=409)
         return RedirectResponse("/freezes", status_code=303)
 
     @app.post("/freezes/{id_}/unfreeze")

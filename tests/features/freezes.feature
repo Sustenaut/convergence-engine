@@ -252,6 +252,160 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And GitHub was called "PUT /repos/Sustenaut/auth/actions/workflows/auth.yml/enable" with "dispatch:auth" as "dispatch"
       And GitHub was called "POST /repos/Sustenaut/auth/actions/workflows/auth.yml/dispatches" with "dispatch:auth" as "dispatch"
 
+  Rule: Admin closed by default, and admin windows
+
+    Scenario: A window opens the tunnel without the lock, and the engine closes it at its end
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      And the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the freeze is "open" until "2026-12-21T12:10:00Z"
+      And the change lock is free
+      And GitHub was asked nothing
+      And the Job "window-f1" runs "python /recorder/freeze.py window open" as "freeze" in "auth"
+      When runs of Sustenaut/auth's unit "auth" and Sustenaut/notifier's unit "notifier" start
+      Then the run of "auth" is not refused
+      When 9 minutes pass while its Job runs
+      And the freezer looks
+      Then the freeze is "open" until "2026-12-21T12:10:00Z"
+      When 2 minutes pass while its Job runs
+      And the freezer looks
+      Then no freeze is current, the last ended "ended"
+      And the Job "close-f1-1" runs "python /recorder/freeze.py window close" as "freeze" in "auth"
+
+    Scenario: Close ends a window early; one that cannot be closed turns the unit red until Close again
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      And the Job "close-f1-1" will end "Failed" saying "verdict: not closed: the API server said 403"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      And owner@example.eu closes the admin window "f1"
+      Then the freeze is "close-failed" until "2026-12-21T12:10:00Z"
+      And the current freeze says "not closed: not closed: the API server said 403"
+      When a round walks Sustenaut/auth with "k8s.manifests:k8s/keycloak.yaml" ready and "auth.access:team" ready
+      Then the need "freeze:workflow" is "drift"
+      And the round's summary is "2 ready, 1 drift"
+      Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
+      When owner@example.eu closes the admin window "f1"
+      Then no freeze is current, the last ended "ended"
+
+    Scenario: A window that does not open is closed again, and ends failed
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Failed" saying "verdict: not opened: the API server said 403"
+      And the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then no freeze is current, the last ended "failed"
+      And the last freeze says "not opened: not opened: the API server said 403"
+
+    Scenario: A window whose Jobs cannot be made stays current, saying why
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the cluster refuses to make Jobs
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the freeze is "close-failed" until "2026-12-21T12:10:00Z"
+      And the current freeze says "not opened: RuntimeError: kubectl create Job: forbidden; not closed: RuntimeError"
+
+    Scenario: A window and a freeze are never current together
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      And owner@example.eu freezes Sustenaut/auth for 15 minutes because "switch"
+      Then the freeze is still refused, saying "admin window f1 is current: close it first"
+      When owner@example.eu unfreezes "f1"
+      Then the unfreeze is refused, saying "that freeze is not current"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "again"
+      Then the unfreeze is refused, saying "admin window f1 is current: close it first"
+
+    Scenario: A frozen unit gets no window
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And Sustenaut/auth is frozen
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      Then the unfreeze is refused, saying "freeze f1 is current: unfreeze it first"
+      When owner@example.eu closes the admin window "f1"
+      Then the unfreeze is refused, saying "that admin window is not current"
+
+    Scenario Outline: A window outside its declaration is refused
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When owner@example.eu opens an admin window of <repository> for <minutes> minutes because "<reason>"
+      Then the freeze is refused, saying "<said>"
+
+      Examples:
+        | repository         | minutes | reason | said                                          |
+        | Sustenaut/auth     | 31      | fix    | lasts 1 to 30 minutes                         |
+        | Sustenaut/notifier | 5       | fix    | no state repository declares an admin tunnel  |
+
+    Scenario: A window with no reason is refused
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When owner@example.eu opens an admin window of Sustenaut/auth for 5 minutes because " "
+      Then the freeze is refused, saying "an admin window needs a reason"
+
+    Scenario: A declaration without a tunnel opens no window
+      When owner@example.eu opens an admin window of Sustenaut/auth for 5 minutes because "fix"
+      Then the freeze is refused, saying "no state repository declares an admin tunnel of Sustenaut/auth"
+
+    Scenario: A window is closed only once open
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes, and the engine stops while its Job runs
+      And owner@example.eu closes the admin window "f1"
+      Then the unfreeze is refused, saying "it is opening: wait for it"
+
+    Scenario: A restarted engine follows the window's Job it made, without making it again
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes, and the engine stops while its Job runs
+      And the engine starts again, and the Job "window-f1" ends "Complete" saying "verdict: open"
+      Then the freeze is "open" until "2026-12-21T12:10:00Z"
+      And the Job "window-f1" was made once
+      And the change lock is free
+
+    Scenario: A restarted engine resumes closing a window, and leaves an open one to its end
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      And the engine starts again
+      Then the freeze is "open" until "2026-12-21T12:10:00Z"
+      When owner@example.eu closes the admin window "f1", and the engine stops while its Job runs
+      And the engine starts again, and the Job "close-f1-1" ends "Complete" saying "verdict: closed"
+      Then no freeze is current, the last ended "ended"
+      And the Job "close-f1-1" was made once
+
+    Scenario Outline: A declared tunnel found open with no window turns the unit red
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Service "keycloak-admin" in "auth" <service>
+      When the freezer looks
+      And a round walks Sustenaut/auth with "k8s.manifests:k8s/keycloak.yaml" ready and "auth.access:team" ready
+      Then the round's summary is "<summary>"
+
+      Examples:
+        | service                                               | summary          |
+        | selects {"app": "keycloak"}                           | 2 ready, 1 drift |
+        | selects {"app": "keycloak", "sustenaut/admin-tunnel": "closed"} | 2 ready |
+        | is missing                                            | 2 ready          |
+
+    Scenario: A tunnel the freezer cannot read is looked at again next time
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the cluster refuses to read Services
+      When the freezer looks
+      Then the freezer logged "Service keycloak-admin not read (RuntimeError)"
+
+    Scenario: A window holds the tunnel open: the freezer does not read it
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      And the Service "keycloak-admin" in "auth" selects {"app": "keycloak"}
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      And the freezer looks
+      And a round walks Sustenaut/auth with "k8s.manifests:k8s/keycloak.yaml" ready and "auth.access:team" ready
+      Then the round's summary is "2 ready"
+
+    Scenario: A declaration whose admin is not true or false declares nothing
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth, with admin "yes"
+      When the freezer reads the declarations
+      Then the freezer's problem says "admin is not true or false, or its tunnel not a Service name"
+
+    Scenario: A person's Fulfil Job in an admin namespace is admitted; an automatic run's is not
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When the executor makes the Jobs of a person's Fulfil and an automatic run in "auth", and a person's Fulfil in "notifier"
+      Then the person's Fulfil Job in "auth" carries the admin label
+      And the automatic run's Job in "auth" does not
+      And the person's Fulfil Job in "notifier" does not
+
   Rule: The freezes page
 
     Scenario: Signed in, I freeze from the page, see its steps, and unfreeze
@@ -326,4 +480,59 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       When I post repository=Sustenaut/auth&minutes=5&reason=x&token=good to /freezes
       Then the answer is 503
       When I post token=good to /freezes/f1/unfreeze
+      Then the answer is 503
+
+    Scenario: Signed in, I open an admin window from the page, see it, and close it
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      And I am signed in with the role convergence
+      When I open /freezes
+      Then the page offers "Open an admin window"
+      And the page says "Its admin tunnel is closed by default"
+      When I press Open an admin window with 10 minutes because "fix a client"
+      Then the answer is 303
+      When I open /freezes
+      Then the page says "auth admin window: open"
+      And the page offers "Close the admin window"
+      And the page has a clock to "2026-12-21T12:10:00Z", runs /static/freezes.js, and refreshes every 20 s without script
+      Given the Job "close-f1-1" will end "Failed" saying "verdict: not closed: 403"
+      When I press Close of "f1"
+      Then the answer is 303
+      When I open /freezes
+      Then the page offers "Close again"
+      And the page says "not closed: not closed: 403"
+      Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
+      When I press Close of "f1"
+      And I open /freezes
+      Then the page says "auth admin window"
+      And the page offers "Open an admin window"
+
+    Scenario: Not signed in, the page shows Open and Close unusable
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When I open /freezes
+      Then the page says "Sign in with the role convergence to open one"
+      Given the Job "window-f1" will end "Complete" saying "verdict: open"
+      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
+      And I open /freezes
+      Then the page says "Sign in with the role convergence to close it"
+
+    Scenario Outline: The window forms refuse what they cannot take
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And I am signed in with the role convergence
+      When I post <form> to <path>
+      Then the answer is <status>
+      And the answer says "<said>"
+
+      Examples:
+        | form                                                     | path                  | status | said                              |
+        | repository=Sustenaut/auth&minutes=5&reason=x&token=bad  | /freezes/windows      | 403    | the form has expired              |
+        | repository=Sustenaut/auth&minutes=x&reason=x&token=good | /freezes/windows      | 409    | Not opened: an admin window of    |
+        | token=bad                                                | /freezes/f1/close     | 403    | the form has expired              |
+        | token=good                                               | /freezes/f1/close     | 409    | Not closed: that admin window     |
+
+    Scenario: An engine that freezes nothing opens and closes no window
+      Given an engine without freezes, and I am signed in with the role convergence
+      When I post repository=Sustenaut/auth&minutes=5&reason=x&token=good to /freezes/windows
+      Then the answer is 503
+      When I post token=good to /freezes/f1/close
       Then the answer is 503

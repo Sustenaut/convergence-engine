@@ -74,7 +74,7 @@ def automatic(run: Run) -> bool:
 
 
 def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: int,
-                 walk_secrets: tuple[str, ...] = ()) -> dict[str, Any]:
+                 walk_secrets: tuple[str, ...] = (), admin: bool = False) -> dict[str, Any]:
     """The run's Job. `walk_secrets`: the names of the secrets this repository's walks are given
     (CONVERGENCE_WALK_SECRETS), each read from the run's Secret under "walk.NAME".
 
@@ -104,7 +104,10 @@ def job_manifest(run: Run, namespace: str, engine_url: str, deadline_seconds: in
              for var in (() if stripped else ("GITHUB_TOKEN", "GH_TOKEN"))),
            *({"name": var, "valueFrom": {"secretKeyRef": {"name": name, "key": f"walk.{var}"}}}
              for var in walk_secrets)]
-    return _job(name, namespace, labels, labels, str(run.operation["account"]) if stripped else ACCOUNT, stripped,
+    # A person's approved Fulfil in a namespace whose admin API is closed by default: its pods are
+    # admitted (freezes.py ADMIN). An automatic run's never are.
+    pod_labels = {**labels, **({"sustenaut/role": "admin"} if admin and not stripped else {})}
+    return _job(name, namespace, labels, pod_labels, str(run.operation["account"]) if stripped else ACCOUNT, stripped,
                 deadline_seconds, {
                     "name": "executor", "image": run.image, "workingDir": "/work",
                     "command": ["sh", "-c", SCRIPT], "env": env,
@@ -224,6 +227,9 @@ class Kube(Protocol):
     def logs(self, namespace: str, job: str) -> str:
         """The Job's output, its last lines."""
 
+    def service(self, namespace: str, name: str) -> dict[str, Any] | None:
+        """The Service, or None if there is none (freezes.py reads the admin tunnel's selector)."""
+
 
 class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceAccount; the suite's is a fake
     def __init__(self, env: dict[str, str], timeout: float = 30.0):
@@ -264,6 +270,12 @@ class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceA
         if done.returncode != 0:
             raise RuntimeError(f"kubectl logs: {done.stderr.strip()[-300:]}")
         return done.stdout
+
+    def service(self, namespace: str, name: str) -> dict[str, Any] | None:
+        done = self._kubectl(["get", "service", name, "-n", namespace, "-o", "json", "--ignore-not-found"])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl get service: {done.stderr.strip()[-300:]}")
+        return json.loads(done.stdout) if done.stdout.strip() else None
 
 
 class JobExecutor:
@@ -320,7 +332,10 @@ class JobExecutor:
         # The secrets the engine gives this repository's walks (the view-only reader's, for the
         # check before a fulfil): only those, only this repository's, held as long as the run.
         given = {} if stripped else self.engine.walk_secrets(run.repository)
-        job = self.kube.create(job_manifest(run, namespace, self.engine_url, self.deadline_seconds, tuple(sorted(given))))
+        freezes = getattr(self.engine, "freezes", None)
+        admin = freezes is not None and namespace in freezes.admin_namespaces()
+        job = self.kube.create(job_manifest(run, namespace, self.engine_url, self.deadline_seconds,
+                                            tuple(sorted(given)), admin))
         self.kube.create(token_manifest(run, namespace, job["metadata"]["uid"], github_token, given))
         with self.runs.lock:
             self.runs._note(run, {"need": "", "from": run.state, "to": run.state, "by": "engine",  # noqa: SLF001
