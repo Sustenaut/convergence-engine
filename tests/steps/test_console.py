@@ -75,6 +75,11 @@ def console_token_elsewhere(world: World) -> None:
                                                          headers={"Authorization": f"Bearer {token}"}))
 
 
+@then("the team realm's keys were fetched 1 time")
+def realm_keys_fetched_once(world: World) -> None:
+    assert world.team_keys.fetched == 1
+
+
 # --- The shared tokens
 
 

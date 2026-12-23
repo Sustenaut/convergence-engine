@@ -120,11 +120,10 @@ class World:
                              fulfil_token=(lambda: "ghs_write") if fulfil else None)
         self.keys, self.cluster, self.team_keys = Keys(), Cluster(), Keys("team-key")
         self.approvals = self.new_approvals()
+        team = TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now)
         self.callers = Callers(GitHubOIDC(self.keys.fetch, SITE, ("Sustenaut",), clock=lambda: self.now),
                                TokenReview(self.cluster.post, SITE, ("integrations:app",)),
-                               team=TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now),
-                               console=TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now,
-                                                 client=CONSOLE_CLIENT))
+                               team=team, console=team.of(CONSOLE_CLIENT))
         self.client = TestClient(create_app(self.engine, Journals(self.storage), self.approvals, self.callers,
                                             site=SITE, key=b"k" * 32, clock=lambda: self.now))
         self.answer = None

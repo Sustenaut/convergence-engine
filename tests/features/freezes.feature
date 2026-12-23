@@ -576,6 +576,11 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the operation's step "Open: Container started" says "its Job failed (BackoffLimitExceeded)"
       And the operation's step "Close: Verdict read" says "not closed: the API server said 403"
       And the operation's "retry" is {"action": "window.close", "href": "/freezes/f1/close"}
+      Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
+      When I press Close of "f1"
+      Then the operation is "done" at "Ended"
+      And the operation's step "Close (2): Verdict read" says "closed"
+      And no two of the operation's steps have the same name
 
     Scenario: Jobs that cannot be made say so at their first stage
       Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth

@@ -53,6 +53,12 @@ Feature: The console asks for the person signed in to it
       | no callers                 |
       | callers but not the console |
 
+  Scenario: The realm's keys are fetched once for the console's tokens and the CLI's
+    When a person's token from the console asks for a gate
+    And the console asks for /console/operations as a person in the group "convergence"
+    Then the answer is 200
+    And the team realm's keys were fetched 1 time
+
   Scenario: Every shared token gets the answer its file says
     When the console's token check reads each token of tests/vectors/team-tokens.json
     Then each gets the answer written beside it
