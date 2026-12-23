@@ -78,6 +78,12 @@ spec:
             # The console's server, with the signed-in person's own access token (page.py's gate,
             # callers.py's at_console): one line for each of its paths.
             - --skip-auth-route=GET=^/console/operations$
+            - --skip-auth-route=GET=^/console/access$
+            - --skip-auth-route=GET=^/console/access/[^/]+$
+            - --skip-auth-route=GET=^/console/access/[^/]+/log$
+            - --skip-auth-route=GET=^/console/access/changes/[0-9A-Za-z-]+$
+            - --skip-auth-route=POST=^/console/access/(changes|removals|restorations|resends)$
+            - --skip-auth-route=POST=^/console/access/changes/[0-9A-Za-z-]+/cancel$
             # pubrules' audit workflow's run (audits.py): its OIDC bearer token alone.
             - --skip-auth-route=POST=^/audit-commits$
             # pubrules' release workflow's run (releases.py): its OIDC bearer token alone.

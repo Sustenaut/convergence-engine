@@ -19,6 +19,7 @@ from pubdeploy import machine as need_machine
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Ledger
+from convergence.callers import CONSOLE_CLIENT
 from convergence.clones import Ran
 from convergence.executor import Executor, Popen
 from convergence.jobs import chooser, job_name
@@ -1522,13 +1523,15 @@ def _controller(origin: str = SITE) -> dict[str, str]:
     return {"X-Forwarded-Email": CONTROLLER, "X-Forwarded-Groups": "controller,convergence,data", "Origin": origin}
 
 
-@when(parsers.re(r'(?P<who>the controller|the controller, from another site|a person with the role convergence) '
+@when(parsers.re(r'(?P<who>the controller|the controller, from another site|the controller, at the console|a person with the role convergence) '
                  r'removes "(?P<address>[^"]+)", typing "(?P<typed>[^"]+)"'))
 def removes(live: Live, who: str, address: str, typed: str) -> None:
-    headers = {"the controller": _controller(), "the controller, from another site": _controller("https://evil.example"),
+    token = live.world.person_token(["access-proposer", "convergence", "data"], email=CONTROLLER, azp=CONSOLE_CLIENT)
+    headers = {"the controller": _controller(), "the controller, at the console": {"Authorization": f"Bearer {token}"},
+               "the controller, from another site": _controller("https://evil.example"),
                "a person with the role convergence": person()}[who]
-    live.answer = live.world.client.post("/access/removals", json={"address": address, "confirm": typed},
-                                         headers=headers)
+    live.answer = live.world.client.post("/console/access/removals" if "console" in who else "/access/removals",
+                                         json={"address": address, "confirm": typed}, headers=headers)
     live.world.approvals.wait()
     if live.answer.status_code == 201:
         live.run = live.runs.runs[live.answer.json()["id"]]

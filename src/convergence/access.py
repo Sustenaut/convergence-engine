@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +111,13 @@ def converger(services: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, 
                 if need.get("type") == NEED_TYPE:
                     return repository, need, document.get("walk") or {}
     return None
+
+
+def controllers(services: dict[str, Any], clone: Callable[[str], Path]) -> set[str]:
+    """The controllers the access config names; nobody while no walk has shown it, or it can't be read."""
+    found = converger(services)
+    block = config(clone(found[0]))[0] if found else None
+    return {str(c).lower() for c in (block or {}).get("controllers") or []}
 
 
 def unit_of(services: dict[str, Any]) -> tuple[str, str, str] | None:
