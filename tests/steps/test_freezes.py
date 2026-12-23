@@ -50,6 +50,7 @@ class Kube:
         self.services: dict[tuple[str, str], dict[str, Any]] = {}
         self.pod: dict[str, Any] | None = None  # the running Job's pod, by its status
         self.refuse_pods = False
+        self.looked = 0  # how often the Job's pods were asked for
         self.said: list[dict[str, Any]] = []  # events about the Job
         self.printing = ""  # what a Job not ended has printed
 
@@ -74,6 +75,7 @@ class Kube:
         return "step: realms done\n" + self.ends[job][1] + "\n" if job in self.ends else self.printing
 
     def pods(self, namespace: str, job: str) -> list[dict[str, Any]]:
+        self.looked += 1
         if self.refuse_pods:
             raise RuntimeError("kubectl get pods: forbidden")
         return [{"status": self.pod}] if self.pod else []
@@ -858,6 +860,12 @@ def printed(world: World, line: str) -> None:
 @given("the cluster refuses to read pods")
 def refuse_pods(world: World) -> None:
     world.kube.refuse_pods = True
+
+
+@then(parsers.parse('the log says once, however often it looked, that the pod of "{job}" was not read'))
+def said_once(world: World, job: str) -> None:
+    _soon(lambda: world.kube.looked > 2, True)
+    assert len([line for line in world.lines if f"Job {job}'s pod not read" in line]) == 1, world.lines
 
 
 @given(parsers.parse('the Job\'s controller says "{message}"'))

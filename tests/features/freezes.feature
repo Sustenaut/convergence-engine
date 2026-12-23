@@ -559,6 +559,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the operation is "running" at "Open until 2026-12-21T12:10:00Z"
       And the operation's steps are "Open: Job made done, Open: Container started done, Open: Script run done, Open: Verdict read done"
       And the operation's "id" is "window:f1"
+      And the operation's "action" is "window.open"
       And the operation's "by" is "owner@example.eu"
       And the operation's "retry" is null
       And asked again with its ETag, the engine says nothing changed; once it did, it answers whole
@@ -590,6 +591,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the cluster refuses to read pods
       When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
       Then the operation is "running" at "Open: Container started"
+      And the log says once, however often it looked, that the pod of "window-f1" was not read
       When the Job "window-f1" ends "Complete" saying "verdict: open"
       Then the operation is "running" at "Open until 2026-12-21T12:10:00Z"
 
@@ -608,6 +610,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And I am signed in with the role convergence
       Then the operation is "running" at "Frozen until 2026-12-21T12:15:00Z"
       And the operation's steps are "Hold access changes done, Turn the deploy workflow off done, Freeze: Job made done, Freeze: Container started done, Freeze: Script run done, Freeze: Verdict read done"
+      And the operation's "action" is "freeze.start"
       Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
       When owner@example.eu unfreezes "f1"
       Then the operation is "done" at "Ended"

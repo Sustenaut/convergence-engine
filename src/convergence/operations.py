@@ -1,16 +1,19 @@
-"""What is running, or lately ended, in one shape whatever ran it (`GET /operations`), so the
-console can draw it beside the button that started it, on its landing page and behind its bell.
+"""What is running, or lately ended, in one shape whatever ran it, so the console can draw it
+beside the button that started it, on its landing page and behind its bell. `GET /operations` gives
+it to a signed-in person, and `GET /console/operations` to the console's server.
 
     {"format": "operations/1", "operations": [{
         "id": "window:20261223104500", "kind": "window", "area": "maintenance",
-        "title": "Admin window of auth", "permission": "maintenance-operate",
+        "action": "window.open", "title": "Admin window of auth", "permission": "maintenance-operate",
         "state": "running", "step": "Container started: its pod is Pending",
         "steps": [{"name": "Open: Job made", "state": "done", "at": "..."}, ...],
         "by": "...", "reason": "...", "since": "...", "expected_end": "...", "ended_at": null,
         "why": "", "journal": "/freezes", "retry": null}]}
 
 `id` stays the same from one read to the next. `state` is one of STATES, and so is each step's
-(a step not come to yet is "waiting"). `retry` names the action that tries a failed one again.
+(a step not come to yet is "waiting"). `action` names what started it, and `retry` what tries a
+failed one again. `ended_at` is null while it goes, and for one that ended before the engine
+kept that time.
 Freezes and admin windows (freezes.py) are the first two kinds; each later kind (runs, fleet
 runs, cuts) is one more function here, over the journal it already keeps.
 """
@@ -31,6 +34,7 @@ FREEZE_STATES = {"freezing": ("running", "Freezing"), "frozen": ("running", "Fro
                  "closing": ("running", "Closing"), "close-failed": ("failed", "Not closed"),
                  "ended": ("done", "Ended"), "failed": ("failed", "Failed")}
 RETRY = {"close-failed": ("window.close", "close"), "unfreeze-failed": ("freeze.end", "unfreeze")}
+ACTIONS = {"window": "window.open", "freeze": "freeze.start"}
 JOBS = {"window": "Open", "close": "Close", "freeze": "Freeze", "unfreeze": "Unfreeze"}
 # A freeze's own steps, before its Jobs and after them; its Jobs' steps are their stages.
 BEFORE = {"lock": "Hold access changes", "workflow": "Turn the deploy workflow off"}
@@ -55,7 +59,8 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
         step = now["name"] + (f" ({now['said']})" if now.get("said") else "")
     retry = RETRY.get(c["state"])
     return {"id": f"{c['kind']}:{c['id']}", "kind": c["kind"], "area": AREA, "permission": PERMISSION,
-            "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}", "state": state, "step": step,
+            "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",
+            "state": state, "step": step,
             "steps": _steps(c, BEFORE) + stages + _steps(c, AFTER), "by": c["by"], "reason": c["reason"],
             "since": c["at"], "expected_end": c["until"], "ended_at": c.get("ended_at"), "why": c.get("why", ""),
             "journal": "/freezes",

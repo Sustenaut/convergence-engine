@@ -6,13 +6,13 @@
 # (from the token's access claim, release-state's access block being the one list)
 # /access and nothing else (page.py's gate).
 # Open without sign-in: /healthz, the callers' /requests (POST /requests and
-# GET /requests/ID), POST /audit-commits, /releases (with a release's key, sign, cut and
+# GET /requests/ID), the console's /console/ paths, POST /audit-commits, /releases (with a release's key, sign, cut and
 # bundle) and /waves (with a wave's approve and done), which the engine lets in by their
 # bearer token alone (callers.py)
 # and where it reads no X-Forwarded-* header.
 # What the engine needs of this proxy: on signed-in routes, X-Forwarded-Email and
 # X-Forwarded-Groups (the role convergence, from the access claim), which the
-# Fulfil, Approve and Decline buttons require; on /requests, the caller's own
+# Fulfil, Approve and Decline buttons require; on /requests and /console/, the caller's own
 # Authorization header passed through unchanged (no --pass-authorization-header or
 # --skip-jwt-bearer-tokens, which would replace or consume it).
 apiVersion: v1
@@ -75,6 +75,9 @@ spec:
             - --skip-auth-route=GET=^/healthz$
             - --skip-auth-route=POST=^/requests$
             - --skip-auth-route=GET=^/requests/[0-9A-Za-z-]+$
+            # The console's server, with the signed-in person's own access token (page.py's gate,
+            # callers.py's at_console): one line for each of its paths.
+            - --skip-auth-route=GET=^/console/operations$
             # pubrules' audit workflow's run (audits.py): its OIDC bearer token alone.
             - --skip-auth-route=POST=^/audit-commits$
             # pubrules' release workflow's run (releases.py): its OIDC bearer token alone.
