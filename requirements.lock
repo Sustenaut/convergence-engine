@@ -237,26 +237,26 @@ opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
     --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
     # via fastapi
-pubbase==0.1.1 \
-    --hash=sha256:5f987832796b05bce5e9de3ec2b09c5e5cf39f4230e9d9a03bd7b62b2c3f3bb2
+pubbase==0.2.0 \
+    --hash=sha256:ff24d9961541a0111962d8d68215988c3b8658c3363a622982f5fd3f1de46593
     # via
     #   pubdeploy
     #   pubrules
-pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.19.0/pubdeploy-0.19.0-py3-none-any.whl \
-    --hash=sha256:880d5267a744840f41bf519b1792b4d7b5ea80423217329ea496bb02114cecac
+pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.2/pubdeploy-0.20.2-py3-none-any.whl \
+    --hash=sha256:fb01c6b519a15fd5d6b4c3c2847487fcb4fcc8dfc366c07fe0cf13c329a8eb85
     # via -r requirements.in
-pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.12.0/pubfleet-0.12.0-py3-none-any.whl \
-    --hash=sha256:c8f3795dff70cfa7af9ae5c00e6ffc378cc5996d3bd05b822d132525cefd4f6c
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.13.1/pubfleet-0.13.1-py3-none-any.whl \
+    --hash=sha256:cd0f20dbf128833d3efd9a4a6259379a0d8cd2703b5baf7d0f80079c59817584
     # via -r requirements.in
-pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.9/pubint-0.27.9-py3-none-any.whl \
-    --hash=sha256:888a995b2aad909247d4fb2529961e2bded17d89f7dd27e0deb8494cd7bf0d82
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.11/pubint-0.27.11-py3-none-any.whl \
+    --hash=sha256:9c2b2c92c6387651e898bce8ab393da939554fbeb064001303643a5c1e3cd530
     # via
     #   -r requirements.in
     #   pubdeploy
     #   pubfleet
     #   pubrules
-pubrules==0.64.1 \
-    --hash=sha256:6b4f16ee19e1a41b2b7a0953b2370755bb80961deb22f1cbbad65548433fcfb3
+pubrules==0.69.0 \
+    --hash=sha256:3636b29c96d66798b86170dfda8eb740ddd4238ce17b893f0cfcf69807f58fda
     # via pubfleet
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
