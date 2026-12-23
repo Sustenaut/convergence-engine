@@ -39,6 +39,14 @@ with two failed releases from waves in the last day is dropped from every wave a
 of the releases in memory: an engine redeployed during the night forgets it, so a repository
 failing on both sides of a deploy gets a third try.
 
+**Restarts.** Every journal event holds the whole wave. At start, the engine reads the
+journal's newest events back (RESTORE_EVENTS at most) and keeps each wave of the last day as
+its newest event left it, so a wave planned before a redeploy is approved after it, and an
+approved wave's done job is still taken (the event names the approve job, whose run's legs
+the done job must be). What a restart still loses is the releases themselves (releases.py
+keeps them in memory): a cut leg whose release was handed out before the restart, or not yet
+taken, is told nothing, and that package goes in the next wave.
+
 **Done (R6).** The run's done job waits, up to its own deadline, for each package's tag and
 its registry, and posts what it found; the engine journals it as the wave's end. A package
 not found by then is "not confirmed", not failed.
@@ -50,6 +58,7 @@ of several packages is released by hand.
 from __future__ import annotations
 
 import base64
+import calendar
 import hashlib
 import json
 import re
@@ -77,6 +86,7 @@ VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
 REGISTRIES = ("pypi", "crates", "none")
 MAX_ROWS = 32
 KEEP = 50  # the waves kept in memory, newest last
+RESTORE_EVENTS = 4 * KEEP  # the journal events read back at start: a wave writes three or four
 FAILED_WINDOW = 24 * 3600  # the "night" a repository may fail twice in
 ROW_KEYS = {"repository", "package", "version", "sha", "plan_sha256"}
 
@@ -118,10 +128,30 @@ class Wave:
 
     def record(self) -> dict[str, Any]:
         return {"id": self.id, "requester": self.requester.record(), "run": self.run_url, "sha256": self.sha256,
-                "state": self.state, "approver": self.approver, "reason": self.reason,
+                "at": self.at, "state": self.state, "approver": self.approver, "reason": self.reason,
+                **({"approve": self.approve.record()} if self.approve else {}),
                 "rows": [{**r.plan(), "state": r.state, "reason": r.reason, "release": r.release,
                           **({"found": r.found} if r.found else {})} for r in self.rows],
                 "changes": self.changes}
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> Wave | None:
+        """The wave as a journal event left it; None for an event that is not one."""
+        try:
+            at = record.get("at")
+            if not isinstance(at, (int, float)):  # an event from before `at` was journaled: the id's time
+                at = calendar.timegm(time.strptime(str(record["id"])[:16], "%Y%m%dT%H%M%SZ"))
+            rows = [Row(**{k: str(r[k]) for k in ROW_KEYS}, state=str(r.get("state", "planned")),
+                        reason=str(r.get("reason", "")), release=str(r.get("release", "")),
+                        found=dict(r.get("found") or {})) for r in record["rows"]]
+            approve = record.get("approve")
+            return cls(str(record["id"]), Requester.from_record(record["requester"]), rows, str(record["sha256"]),
+                       float(at), state=str(record["state"]), approver=str(record.get("approver", "")),
+                       reason=str(record.get("reason", "")),
+                       approve=Requester.from_record(approve) if isinstance(approve, dict) else None,
+                       changes=list(record.get("changes") or []))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return None
 
 
 def wave_sha256(rows: list[dict[str, str]]) -> str:
@@ -155,8 +185,27 @@ class Waves:
         self._lock = threading.Lock()
 
     def start(self) -> None:
-        """Where the journal ends, so the first event after a restart follows it."""
+        """Where the journal ends, so the first event after a restart follows it, and the waves
+        of the last day back from it, each as its newest event left it."""
         self.ledger.load()
+        try:
+            events = self.ledger.history(RESTORE_EVENTS)
+        except Exception as e:  # noqa: BLE001 - the engine starts all the same, with no earlier wave
+            self.log(f"convergence: waves: the journal could not be read back ({type(e).__name__}): "
+                     "earlier waves are forgotten")
+            return
+        since, seen, kept = self.clock() - FAILED_WINDOW, set(), []
+        for event in events:  # newest first: a wave's first event seen is its last state
+            if not isinstance(event, dict) or event.get("schema") != SCHEMA or event.get("id") in seen:
+                continue
+            seen.add(event.get("id"))
+            wave = Wave.from_record(event)
+            if wave is not None and wave.at >= since:
+                kept.append(wave)
+        for wave in sorted(kept, key=lambda w: w.at)[-KEEP:]:
+            self.waves[wave.id] = wave
+        if kept:
+            self.log(f"convergence: waves: {len(self.waves)} brought back from the journal")
 
     # --- the run -------------------------------------------------------------------------------
 

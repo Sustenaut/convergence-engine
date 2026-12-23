@@ -54,14 +54,8 @@ class WaveWorld:
                                lambda: "ghs_read", app="sustenaut-convergence", image="", engine_url=SITE,
                                clock=lambda: rel.base.now, log=rel.lines.append, work=tmp / "cuts")
         rel.releases.on_verified = self.cuts.start
-        self.waves = Waves(Workflows(reads), reads, rel.releases, lambda repository: f"ghs_actions_{repository}",
-                           lambda: "ghs_members", lambda: "ghs_read", Ledger(rel.base.storage, head=HEAD, name="wave.json"),
-                           clock=lambda: rel.base.now, log=rel.lines.append)
-        self.waves.start()
-        b = rel.base
-        self.client = TestClient(create_app(b.engine, Journals(b.storage), b.approvals, b.callers, site=SITE,
-                                            key=b"k" * 32, clock=lambda: b.now, releases=rel.releases,
-                                            cuts=self.cuts, waves=self.waves))
+        self.reads = reads
+        self.boot()
         self.claims = {"repository": CONTROLPLANE, "repository_id": "77", "repository_owner_id": OWNER_ID,
                        "ref": "refs/heads/main", "sub": f"{SUB}:ref:refs/heads/main", "event_name": "repository_dispatch",
                        "sha": "e" * 40, "workflow_ref": f"{CONTROLPLANE}/.github/workflows/release-wave.yml@refs/heads/main",
@@ -72,6 +66,17 @@ class WaveWorld:
         self.wave_id, self.answer = "", None
         self.gh.answer("GET", "/repos/Sustenaut/publet-corpus/commits/main", 200, {"sha": CORPUS_COMMIT})
         self.gh.answer("GET", RUN, 200, {"id": 5555, "status": "in_progress", "run_attempt": 1, "head_sha": "e" * 40})
+
+    def boot(self) -> None:
+        """The engine's waves, started from the wave journal, as a (re)started engine has them."""
+        rel, b = self.rel, self.rel.base
+        self.waves = Waves(Workflows(self.reads), self.reads, rel.releases, lambda repository: f"ghs_actions_{repository}",
+                           lambda: "ghs_members", lambda: "ghs_read", Ledger(b.storage, head=HEAD, name="wave.json"),
+                           clock=lambda: b.now, log=rel.lines.append)
+        self.waves.start()
+        self.client = TestClient(create_app(b.engine, Journals(b.storage), b.approvals, b.callers, site=SITE,
+                                            key=b"k" * 32, clock=lambda: b.now, releases=rel.releases,
+                                            cuts=self.cuts, waves=self.waves))
 
     def headers(self, **changed) -> dict:
         return {"Authorization": f"Bearer {self.rel.base.token(**{**self.claims, **changed})}",
@@ -88,14 +93,15 @@ class WaveWorld:
     def plan(self, body) -> None:
         response = self.call("POST", "/waves", body)
         if response.status_code == 201 and not self.wave_id:
-            self.wave_id = response.json()["id"]
+            self.wave_id, self.planned_sha = response.json()["id"], response.json()["sha256"]
 
     def approve(self, sha: str = "", **changed):
         return self.call("POST", f"/waves/{self.wave_id}/approve",
                          {"sha256": sha or self.sha256()}, **{**self.approve_claims, **changed})
 
     def sha256(self) -> str:
-        return self.waves.waves[self.wave_id].sha256
+        wave = self.waves.waves.get(self.wave_id)  # an engine that forgot the wave: the run's own copy
+        return wave.sha256 if wave else self.planned_sha
 
     def wave(self) -> dict:
         return self.answer.json()
@@ -536,3 +542,34 @@ def many_waves(ww: WaveWorld) -> None:
 def holds_fifty(ww: WaveWorld) -> None:
     runs = [w.requester.run_id for w in ww.waves.waves.values()]
     assert len(runs) == 50 and "10000" not in runs and "10050" in runs
+
+
+# --- restarts ------------------------------------------------------------------------------
+
+
+@given("the engine restarted")
+@when("the engine restarts")
+def restart(ww: WaveWorld) -> None:
+    ww.boot()
+
+
+@given(parsers.parse("{hours:d} hours passed"))
+def hours_passed(ww: WaveWorld, hours: int) -> None:
+    ww.rel.base.now += hours * 3600
+
+
+@given("the wave journal holds an event that is not a wave")
+def foreign_event(ww: WaveWorld) -> None:
+    ww.waves.ledger.append({"schema": SCHEMA, "id": "not-a-wave"})
+
+
+@given("the wave journal cannot be read back")
+def unreadable(ww: WaveWorld, monkeypatch) -> None:
+    def refuse(name: str) -> list[dict]:
+        raise RuntimeError("storage said 503")
+    monkeypatch.setattr(ww.rel.base.storage, "head_log", refuse)
+
+
+@then("the engine's log says earlier waves are forgotten")
+def log_forgotten(ww: WaveWorld) -> None:
+    assert any("earlier waves are forgotten" in line for line in ww.rel.lines)

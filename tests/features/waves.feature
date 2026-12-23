@@ -253,3 +253,37 @@ Feature: The night's releases in waves, one approval per wave
   Scenario: The engine keeps the newest waves
     When 51 wave runs each post a wave of pubrel
     Then the engine holds 50 waves, the first run's forgotten
+
+  # --- restarts -------------------------------------------------------------------------
+
+  Scenario: A wave planned before the engine restarted is approved after it
+    Given the plan job posted the wave of pubrel and pubfleet
+    And the wave journal holds an event that is not a wave
+    And the engine restarted
+    And the wave run's approve job was approved by "Schryer", an active member of package-release-squad
+    When the approve job approves the wave's SHA-256
+    Then the answer is 200
+    And the wave is "approved" by "Schryer"
+    And two releases were made
+
+  Scenario: A wave approved before the engine restarted takes its done job after it
+    Given the wave was approved by "Schryer"
+    And the engine restarted
+    When the done job posts that pubrel's tag v0.9.4 is on crates and pubfleet's is not yet on pypi
+    Then the answer is 200
+    And the wave is "done"
+
+  Scenario: A wave older than a day is not brought back
+    Given the plan job posted the wave of pubrel and pubfleet
+    And 25 hours passed
+    And the engine restarted
+    And the wave run's approve job was approved by "Schryer", an active member of package-release-squad
+    When the approve job approves the wave's SHA-256
+    Then the engine refuses with 403 "not-your-wave"
+
+  Scenario: An engine that cannot read the wave journal back starts with no wave
+    Given the plan job posted the wave of pubrel and pubfleet
+    And the wave journal cannot be read back
+    When the engine restarts
+    Then the engine holds no wave
+    And the engine's log says earlier waves are forgotten

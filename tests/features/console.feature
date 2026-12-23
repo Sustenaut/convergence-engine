@@ -58,6 +58,8 @@ Feature: The console asks for the person signed in to it
     Then each gets the answer written beside it
 
   Scenario: Every path that takes a bearer token is let through by the proxy, and no other is
+    # Without its skip-auth line, oauth2-proxy answers a bearer route 401 or a redirect, with
+    # no `refused` of the engine's: the first release wave's POST /waves did (engine#118).
     When I compare the engine's routes with k8s/oauth2-proxy.yaml's skip-auth lines
     Then each route that takes a bearer token has its line
     And each line but the health check's is for such a route
