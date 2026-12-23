@@ -974,7 +974,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                      f"clients and permissions (sign-in keeps working) for up to {d['max_minutes']} minutes: access "
                      f"changes wait, {escape(d['workflow'])} is off, and no run of unit {escape(d['unit'])} starts. "
                      "A laptop deploy walk of the unit reopens the admin tunnel: walk nothing while frozen. The "
-                     "expected minutes set when it should be done: it never ends by itself, and past that time "
+                     "time estimate is a reminder: the freeze never ends by itself, and past it "
                      f"{escape(d['what'])} turns red until someone presses Unfreeze.</p>")
             if current:
                 continue
@@ -983,7 +983,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                 continue
             body += (f'<form method="post" action="/freezes"><input type="hidden" name="repository" '
                      f'value="{escape(repository)}"><input type="hidden" name="token" '
-                     f'value="{token("freeze", actor, repository)}"><label>Expected minutes <input name="minutes" '
+                     f'value="{token("freeze", actor, repository)}"><label>Time estimate (minutes) <input name="minutes" '
                      f'type="number" min="1" max="{d["max_minutes"]}" value="{min(15, d["max_minutes"])}" required>'
                      '</label> <label>Why <input name="reason" maxlength="200" required></label> '
                      f"<button>Freeze {escape(d['what'])}</button></form>")

@@ -259,8 +259,8 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       When I open /freezes
       Then the page offers "Freeze auth"
       And the page says "A laptop deploy walk of the unit reopens the admin tunnel"
-      And the page says "it never ends by itself, and past that time auth turns red until someone presses Unfreeze"
-      And the page says "Expected minutes"
+      And the page says "the freeze never ends by itself, and past it auth turns red until someone presses Unfreeze"
+      And the page says "Time estimate (minutes)"
       When I press Freeze with 15 minutes because "switch"
       Then the answer is 303
       Given the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
