@@ -1,0 +1,95 @@
+{
+  "about": "Team-realm access tokens a service may be sent by the console, signed by a key made for this file (team_tokens.py). At `now`, a service whose site is `audience` and which takes tokens of `client` alone answers each token with `status`: 200 for `person`, else `refused`.",
+  "now": 1766491200,
+  "issuer": "https://auth.sustenaut.eu/realms/team",
+  "audience": "https://service.example",
+  "client": "console",
+  "person": {
+    "email": "someone@example.org",
+    "subject": "sub-of-someone",
+    "access": [
+      "people",
+      "convergence"
+    ]
+  },
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "kid": "vector-key",
+        "alg": "RS256",
+        "use": "sig",
+        "n": "tLX0Js9ooH180Y2uL6y5KgBjJWsNRwYc1kR5c1uZ2FqaOhg0m_1fFaFAhhLVxAQ-RuFZCqVXbwDKS0vjL_iosLMuBrcyFXjd4hxsdfG7CwWs7uU4rixJlvHCOd-Ngt1OVyyIf2oGBDlx0ba8Yz4q98cIem8tcL41P21ZydO0trcP_D7Hf3YVrDhNcaCxzVINWinS1KsCjlaTxsijbiSE4J2XDc5Zx1cTUBjLeefPjRnUeWmtCjQo557L_7fNB4Nz9bTc9nDNTgT9m9BP5zQh0BFq33_GYWJ2DvrWgWrBZnL_-gbvzoso4kiEepPN-G1RETVtxVFFMzlIBPyNCSEJqw",
+        "e": "AQAB"
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "name": "valid",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIl0sImlhdCI6MTc2NjQ5MTE5MCwiZXhwIjoxNzY2NDkxNDkwfQ.F3Ea8WyVFstYhbNvABvQACe8uK23xeE1iIG3GC9i82VVEbhX2OmTOr7emoSCJRPk8jIZFw_oET9AM3h1N1dMd3sThKtH4weEq_QDmtfjC0Mohx4hzXzFBuBl_GvpVG6DNpLpLBxzEo8I4xx_15tB1rkGbHw-cncJSn9lLjMxa7zTXTgXOTSjDD6coSxxb6T1GPznBKqWKTqxlN65V6dcrPDwtLNXKBpqahWfpd8JYfgPKLbPBhT_3VB_plyey4xew4BmCXHFf9hpVzR_dA7Ko6tk998DhrvdHU9iVmFIW0-3XW3hzSfJs0BfVXjW2qsRnHPG3eUA2nA-UpyJalS_IA",
+      "status": 200,
+      "refused": ""
+    },
+    {
+      "name": "valid, one audience of several",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjpbImh0dHBzOi8vb3RoZXIuZXhhbXBsZSIsImh0dHBzOi8vc2VydmljZS5leGFtcGxlIl0sImF6cCI6ImNvbnNvbGUiLCJzdWIiOiJzdWItb2Ytc29tZW9uZSIsImVtYWlsIjoic29tZW9uZUBleGFtcGxlLm9yZyIsImVtYWlsX3ZlcmlmaWVkIjp0cnVlLCJhY2Nlc3MiOlsicGVvcGxlIiwiY29udmVyZ2VuY2UiXSwiaWF0IjoxNzY2NDkxMTkwLCJleHAiOjE3NjY0OTE0OTB9.A9JWLw1sN6lVt91dfE012g61H2fF7TU_AdUS-oTm3nUbZ0hLFDMUTV4v_F6vEHsQkSlWAbIGRjnj8JArVdJFMIAUpDlqulvqpC9eQJMKdmnJCrUlxQVon1tZwT1KEMMlm0a72WUsuGsbARUaR7kzODJvsCIhJfW28BneHPRWl2UYF0hpcEliIb9nd2x9lyNskxnRd8f9KMCDNHBSmE1HyyFezlkqGFc_gOrdeNFCIcLz2Xg8leNO-VmHpjEPZpx0ubqEhN7N83bJwHvl6wd23yKcdmiTUWtIe_iNufTf2OuaPmff8pS_h_d2B_bJNbWiZ8WSQt2iIMxyTYNc0A65hQ",
+      "status": 200,
+      "refused": ""
+    },
+    {
+      "name": "another issuer's",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2Vsc2V3aGVyZS5leGFtcGxlIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIl0sImlhdCI6MTc2NjQ5MTE5MCwiZXhwIjoxNzY2NDkxNDkwfQ.ULmkvDVv4jL0DnxZ5wAmrnLG-mtXhbjxyYc3of2XjeYtrtSU1pGlOyAOiS13wkscBQD89DHuHcJyUvWBy_95SV0_CbTq3nq_Lz2cu2pjCIV8bHHZtZQn7I2Id80uVxD8e6arGZarqMlmFvgMzE8QSW8jEwDOssdq6o8mhy4saUuJa4sjqy8iUXVvNrf_-INaAVfdYCbf0NYFkLEm9-0fG0v7PY1f4EIlBqanSvA1bhjEuS7Dy6_yPTn5r12IryN40LEVhMa1bJOixwPGbQgCPossUq4y2XNH0wAGr9RiXXAKVYMHMjZcHg60pS8KQL4PysS_Yztc38FE9MIi5pAbRA",
+      "status": 401,
+      "refused": "wrong-issuer"
+    },
+    {
+      "name": "for another audience",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9vdGhlci5leGFtcGxlIiwiYXpwIjoiY29uc29sZSIsInN1YiI6InN1Yi1vZi1zb21lb25lIiwiZW1haWwiOiJzb21lb25lQGV4YW1wbGUub3JnIiwiZW1haWxfdmVyaWZpZWQiOnRydWUsImFjY2VzcyI6WyJwZW9wbGUiLCJjb252ZXJnZW5jZSJdLCJpYXQiOjE3NjY0OTExOTAsImV4cCI6MTc2NjQ5MTQ5MH0.YsEJMfMX-Vt2mqScPW5ORb3-8jZEjKdySF7N-1ZEA5w03x6ayuhvjzQhUIVJKGB8ETAUl7r1I6zin3xzsIYvewKaDeKwAT-lXbbn1ddyvzWg4NASnuq9kX-05h1nv-WLWKV8TnrUlLEpqAVcDrR1TRuJBy7Td8IRJtePW8BRnLmazPe6vGO068x8yaNws30jnJO5qCA4ZMcO6ZRQccPb7twDr688b6i2JtfG1Bnd6UFMUCSPVx3ta7R5pG2Gw50JFhPreHNETqhmfJC0iBD1rAWeB64oKtFVmmkOSVZVYW1pzuHyQ6AAoaiYvv8g-060TOsum2hKiQ7v33lD4k0dVw",
+      "status": 401,
+      "refused": "wrong-audience"
+    },
+    {
+      "name": "another client's",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb252ZXJnZW5jZS1jbGkiLCJzdWIiOiJzdWItb2Ytc29tZW9uZSIsImVtYWlsIjoic29tZW9uZUBleGFtcGxlLm9yZyIsImVtYWlsX3ZlcmlmaWVkIjp0cnVlLCJhY2Nlc3MiOlsicGVvcGxlIiwiY29udmVyZ2VuY2UiXSwiaWF0IjoxNzY2NDkxMTkwLCJleHAiOjE3NjY0OTE0OTB9.tJcMiJW38lbbFY-Z6XAxeyycSdr8zP1N2kXI-Ysd3GQ9MR-jzlAuna8hPEDAYuQ7yvtD5BNHrDwAQOdRLheSQUqtAEnBXVqelQnZ5P1NZjdeHKdoGyF_c6DFeQM0txRlRnYxysYAMkIMHf1XqNidLmnufhVjxAMP3XTFtbefFbyhBJSZmLL4ojablaZ2HkhHnCzDdnsvExbXCdcerWypzZQ9qgz66sKycMNETZvpsUH1J2S3vgruYoG2WB9O1viTbGq-Yi5a4bu9_9wHAJ4M6L8-1JNZUhIHdbIbdXJNO3AZYCkc7M0myW80PktcvdpOZVqKYC4lcVoB-CpaIxfHyA",
+      "status": 401,
+      "refused": "wrong-client"
+    },
+    {
+      "name": "expired",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIl0sImlhdCI6MTc2NjQ5MDMwMCwiZXhwIjoxNzY2NDkwNjAwfQ.j8mTc2THDCJ-PtwpBU1Ip1e3K1Jt7znDe4yCrNXQfgg60cKMI5oHFQiNvVZK4a4KQo4b_f9SGZG10mBf9T69Z3Sd8nemB_WAqNyILFqwu9uYW7hW_XmKrJWriEDXqavQyoM68dAvVivD7vhKPacFVtwsoj-S1cOVwS_W48mfYMEDi5TJPksr6i-faKt6noFfxzRS3Fz1j7n4Niczuv2jJi4iMWyNxb_aOFTCBckgSaijloEEnQ5PTJK2KBAc66sH-W9hswLlKI7Zi87zJvE2b1tM4U7foAZqPicObXmRJeN6YhsCPwjBi6MnOPTgxqTxEYFofjWrREZKACxTkQ8cuQ",
+      "status": 401,
+      "refused": "expired"
+    },
+    {
+      "name": "tampered with",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIiwiY29udHJvbGxlciJdLCJpYXQiOjE3NjY0OTExOTAsImV4cCI6MTc2NjQ5MTQ5MH0.F3Ea8WyVFstYhbNvABvQACe8uK23xeE1iIG3GC9i82VVEbhX2OmTOr7emoSCJRPk8jIZFw_oET9AM3h1N1dMd3sThKtH4weEq_QDmtfjC0Mohx4hzXzFBuBl_GvpVG6DNpLpLBxzEo8I4xx_15tB1rkGbHw-cncJSn9lLjMxa7zTXTgXOTSjDD6coSxxb6T1GPznBKqWKTqxlN65V6dcrPDwtLNXKBpqahWfpd8JYfgPKLbPBhT_3VB_plyey4xew4BmCXHFf9hpVzR_dA7Ko6tk998DhrvdHU9iVmFIW0-3XW3hzSfJs0BfVXjW2qsRnHPG3eUA2nA-UpyJalS_IA",
+      "status": 401,
+      "refused": "bad-signature"
+    },
+    {
+      "name": "signed by another key",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIl0sImlhdCI6MTc2NjQ5MTE5MCwiZXhwIjoxNzY2NDkxNDkwfQ.E5pymP1oj0nS7h5-SV-KATkq4KuW9xE2PVGsswChgkZonUmVzwwpyw-4hPK1LtHDC1u1zhbtx1d_Xjk1Eg6ckCgma3xZnJQ_ITrcm_gZN5u7kpMXeGD-MKtxms_14L4J1N4k8Inadpluu2X2tU2mVspIYyWl8CJkswhfqGG8RLy4uGRfkDaiwhRo5J4FLtpPsOsUFl7Xu0i-mXCafyHFjj2103L2nmeeGKjfbmPJ0sKiTILcTAH2MMrJzDqN0QSZLlueF7p_jMW2Ys0Wucs4XSajeaWfaTTHxgJcJZKFxLOWOKuYcVSSKQyCQSuRx5h0DnUdxz2VkPJKCa_W8-4O5w",
+      "status": 401,
+      "refused": "bad-signature"
+    },
+    {
+      "name": "of a key the realm does not publish",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVsc2V3aGVyZSJ9.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIl0sImlhdCI6MTc2NjQ5MTE5MCwiZXhwIjoxNzY2NDkxNDkwfQ.cOpXtRQwMMiR5I8LDkwATd50I_IZY4KH61G86hgDA-dRIiKwic4rv6RCTuMx92yK--5PAyzNVGlJaorOyOBoabH8MO1RFfod5G7iZa4LLdPHEn59zE010abuzFzaSNzpNSof8DgbsurflMAD811dU1x9_IHQmXj6B0jYa7-W8Bh6If0TwTNoi2gRMvmwmCcfmpnb8S9mk-Nkr2QVkMM5z-CIk8yyBWB4v5qa7kkZoxlyWigyPqFYjdeKfnla6TyXH7u0mfDROyay0gIMS5p93NTvmxZuN00WIoPH-LQIcAy14K4qn_dw-NuhyAmX5qbP3JBXFqVredXc7SLtZQdsEg",
+      "status": 401,
+      "refused": "unknown-key"
+    },
+    {
+      "name": "not signed",
+      "token": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiYWNjZXNzIjpbInBlb3BsZSIsImNvbnZlcmdlbmNlIl0sImlhdCI6MTc2NjQ5MTE5MCwiZXhwIjoxNzY2NDkxNDkwfQ.",
+      "status": 401,
+      "refused": "not-a-token"
+    },
+    {
+      "name": "of an email not verified",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InZlY3Rvci1rZXkifQ.eyJpc3MiOiJodHRwczovL2F1dGguc3VzdGVuYXV0LmV1L3JlYWxtcy90ZWFtIiwiYXVkIjoiaHR0cHM6Ly9zZXJ2aWNlLmV4YW1wbGUiLCJhenAiOiJjb25zb2xlIiwic3ViIjoic3ViLW9mLXNvbWVvbmUiLCJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5vcmciLCJlbWFpbF92ZXJpZmllZCI6ZmFsc2UsImFjY2VzcyI6WyJwZW9wbGUiLCJjb252ZXJnZW5jZSJdLCJpYXQiOjE3NjY0OTExOTAsImV4cCI6MTc2NjQ5MTQ5MH0.Q6yjE3PjL5Iy-_AQEF8z07OJhOezQYpuHtuvJPbo3cLFCBEwTVr70nkzCHRw6fjBi8YbwPPoxw631nVCdJ7fFfIs5ZX-csZ6PF9VREK8RjKzJVtA5AalDWXkpcVd3PU8Ujc3GfSNpHN0gcBNDaW91yP5knVJWn8XyjMxOYUGYncZta55XkvXqQF7OLo-jAPE7L3E3KSK4ArxCSPWhWMILsG2Ko_WsaaYDTEqiD0_MLSo02wsDTG5e2XlEvCiRU30a_QhyCevv7DNPJwSq95ULszLdF1jRkeWKdHgbxfGninimk2WMun9skAWh7nHWSO90XrPTnKhG4r7FrNc8bJSZw",
+      "status": 403,
+      "refused": "no-verified-email"
+    }
+  ]
+}
