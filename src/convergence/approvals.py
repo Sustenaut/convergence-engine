@@ -82,6 +82,10 @@ class Storage(Protocol):
 
     def move_head(self, name: str, hash: str, *, if_match: str | None = None) -> dict: ...  # noqa: A002
 
+    def head_log(self, name: str) -> list[dict]: ...
+
+    def get_file(self, id: str, name: str) -> bytes: ...  # noqa: A002 - storage's own name
+
 
 class JournalRefused(Exception):
     """The ledger could not append: the change does not happen."""
@@ -113,6 +117,16 @@ class Ledger:
         except Exception as e:  # noqa: BLE001 - any refusal: the change is refused with it
             raise JournalRefused(type(e).__name__) from None
         self.last = stored["id"]
+
+    def history(self, limit: int) -> list[dict[str, Any]]:
+        """The head's events, newest first, at most `limit` of them: none for a head with no event yet."""
+        try:
+            log = self.storage.head_log(self.head)
+        except Exception as e:  # noqa: BLE001 - a new head has no event yet; any other refusal is the caller's
+            if type(e).__name__ == "NotFound":
+                return []
+            raise
+        return [json.loads(self.storage.get_file(str(e["hash"]), self.name)) for e in log[:limit]]
 
 
 def plan_key(plan: list[dict[str, str]]) -> str:
