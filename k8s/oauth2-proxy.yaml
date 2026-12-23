@@ -6,7 +6,9 @@
 # (from the token's access claim, release-state's access block being the one list)
 # /access and nothing else (page.py's gate).
 # Open without sign-in: /healthz, the callers' /requests (POST /requests and
-# GET /requests/ID), POST /audit-commits and /releases, which the engine lets in by their bearer token alone (callers.py)
+# GET /requests/ID), POST /audit-commits, /releases (with a release's key, sign, cut and
+# bundle) and /waves (with a wave's approve and done), which the engine lets in by their
+# bearer token alone (callers.py)
 # and where it reads no X-Forwarded-* header.
 # What the engine needs of this proxy: on signed-in routes, X-Forwarded-Email and
 # X-Forwarded-Groups (the role convergence, from the access claim), which the
@@ -82,6 +84,14 @@ spec:
             - --skip-auth-route=GET=^/releases/[0-9A-Za-z-]+/key$
             - --skip-auth-route=POST=^/releases/[0-9A-Za-z-]+/sign$
             - --skip-auth-route=POST=^/releases/[0-9A-Za-z-]+/cut$
+            # A runner cut's approve job (runner_cuts.py): the release's own bearer token alone.
+            - --skip-auth-route=POST=^/releases/[0-9A-Za-z-]+/bundle$
+            # pubrules' release-wave workflow's run in release-controlplane (waves.py): its OIDC
+            # bearer token alone.
+            - --skip-auth-route=POST=^/waves$
+            - --skip-auth-route=GET=^/waves/[0-9A-Za-z-]+$
+            - --skip-auth-route=POST=^/waves/[0-9A-Za-z-]+/approve$
+            - --skip-auth-route=POST=^/waves/[0-9A-Za-z-]+/done$
             # A live run's remote executor (pubdeploy executor, in the run's Job): the run's own
             # bearer token, which the engine checks; it reads no X-Forwarded-* header there.
             - --skip-auth-route=GET=^/runs/[0-9A-Za-z-]+/executor$
