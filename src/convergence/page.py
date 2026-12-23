@@ -36,6 +36,7 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /releases/ID/sign                    one object signed with it, for that Job
     POST /releases/ID/cut                     the pull request that Job opened, checked and then merged (cuts.py)
     POST /releases/ID/bundle                  the commit a release's approve job cut on its runner (runner_cuts.py)
+    /console/operations                       what runs or lately ended (operations.py), for the console
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -48,9 +49,14 @@ button is for (the service and the unit, or the request and its plan's hash), an
 request must come from this site's own page (Origin), so another site cannot make a
 signed-in browser press a button.
 
-/requests, POST /audit-commits, /releases (a cut Job's /key, /sign and /cut too), and a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are
-the places the proxy lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no
-X-Forwarded-* header, only a bearer token (callers.py's, or the run's own).
+/console/ is for the console's server (console.sustenaut.eu), which passes on the signed-in
+person's own access token, given to its client `console` for this site. The token's access claim
+must hold the role `convergence`; no cookie counts there, so there is no form or Origin to check.
+
+/console/, /requests, POST /audit-commits, /releases (a cut Job's /key, /sign and /cut too), and
+a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are the places the proxy
+lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no X-Forwarded-* header, only
+a bearer token (callers.py's, or the run's own).
 """
 
 from __future__ import annotations
@@ -69,6 +75,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import operations
@@ -124,6 +131,7 @@ FREEZE_WORKING_S = 2
 AUTO = ("The engine fulfils this once a person approves its plan (the unit's Fulfil button). From a laptop: "
         "<code>./with-secrets ./pubdeploy walk --fulfil --unit {unit}</code>")
 ROLE = "convergence"
+CONSOLE = "/console/"  # what the console's server asks, with the signed-in person's token
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
 OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz)$")
 BODY_BYTES = 16384
@@ -360,7 +368,20 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     async def gate(request: Request, call_next):
         """A signed-in person without the role convergence sees /access and what it loads, and
         nothing else. The paths the proxy lets through unsigned carry no X-Forwarded-Email, and
-        read only a bearer token; every other path the proxy reaches only signed in."""
+        read only a bearer token; every other path the proxy reaches only signed in.
+
+        Everything under /console/ is the console's server asking for the person whose token it
+        passes on: that token alone says who they are, whatever X-Forwarded-* says."""
+        if request.scope["path"].startswith(CONSOLE):
+            try:
+                if callers is None:
+                    raise Refused(503, "no-callers")
+                who = await run_in_threadpool(callers.at_console, request.headers.get("authorization", ""))
+                if ROLE not in who.groups:
+                    raise Refused(403, "needs-convergence")
+            except Refused as e:
+                return refusal(e)
+            return await call_next(request)
         signed_in = request.headers.get("x-forwarded-email", "").strip()
         if signed_in and ROLE not in groups_of(request) and not OPEN.match(request.url.path):
             return _page("Not for you yet", "<p>This page is for people with the role convergence. "
@@ -1039,6 +1060,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return _page("Freezes", body or "<p>No state repository declares a freeze.</p>")
 
     @app.get("/operations")
+    @app.get(f"{CONSOLE}operations")
     def running(request: Request) -> Response:
         """What runs or lately ended (operations.py), for the console: JSON, and 304 with no body
         while nothing changed since the ETag the caller has."""

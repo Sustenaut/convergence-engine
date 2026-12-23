@@ -38,6 +38,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     from . import facts, journals
     from .approvals import Approvals, Ledger
     from .callers import (
+        CONSOLE_CLIENT,
         Callers,
         GitHubOIDC,
         TeamRealm,
@@ -83,7 +84,8 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                                       f"{account}/token", f"{account}/ca.crt"), s.site, s.requesters) \
         if s.requesters and "KUBERNETES_SERVICE_HOST" in os.environ else None
     callers = Callers(GitHubOIDC(jwks_from(caller), s.site, s.request_owners), cluster,
-                      team=TeamRealm(team_jwks_from(caller), s.site))
+                      team=TeamRealm(team_jwks_from(caller), s.site),
+                      console=TeamRealm(team_jwks_from(caller), s.site, client=CONSOLE_CLIENT))
     stop = threading.Event()
     threading.Thread(target=approvals.loop, args=(stop,), daemon=True, name="expiry").start()
     from .proposals import GitHub, Proposals

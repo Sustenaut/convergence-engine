@@ -607,8 +607,9 @@ class Freezes:
             number = next(i for i, s in enumerate(c["jobs"][name]) if s["state"] != "done")
         self._stage(c, name, number, "failed", said)
 
-    def _look(self, c: dict[str, Any], name: str, made: float) -> None:
-        """How far the Job's pod is. What cannot be read changes nothing: the Job itself decides."""
+    def _look(self, c: dict[str, Any], name: str, made: float, said: set[str]) -> None:
+        """How far the Job's pod is. What cannot be read changes nothing: the Job itself decides.
+        `said` holds why it was not read, logged once for the Job rather than at every look."""
         try:
             pods = self.kube.pods(c["namespace"], name)
             containers = [x.get("state") or {} for p in pods[-1:]
@@ -621,7 +622,10 @@ class Freezes:
             lines = steps(self.kube.logs(c["namespace"], name))
             self._stage(c, name, 2, "running", lines[-1] if lines else "")
         except Exception as e:  # noqa: BLE001 - looked at again in a moment
-            self.log(f"convergence: freeze: Job {name}'s pod not read ({type(e).__name__})")
+            why = type(e).__name__
+            if why not in said:
+                said.add(why)
+                self.log(f"convergence: freeze: Job {name}'s pod not read ({why})")
 
     def _followed(self, c: dict[str, Any], name: str, args: list[str], wanted: str) -> tuple[bool, str]:
         if self.kube.job(c["namespace"], name) is None:
@@ -633,11 +637,12 @@ class Freezes:
         made = self.clock()
         self._stage(c, name, 1, "running")
         deadline = made + JOB_SECONDS + 120
+        said: set[str] = set()
         while True:
             job = self.kube.job(c["namespace"], name)
             if job is None:
                 return False, f"Job {name} is gone"
-            self._look(c, name, made)
+            self._look(c, name, made, said)
             conditions = {x.get("type"): x for x in (job.get("status") or {}).get("conditions") or []
                           if x.get("status") == "True"}
             done = "Complete" in conditions

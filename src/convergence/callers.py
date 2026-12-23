@@ -226,6 +226,9 @@ TEAM_PLUGIN = "auth.sign-in"
 # The realm's public client whose tokens are for this site (auth's realm/team.json): a token the
 # realm gave any other client, whatever its audience says, reads nothing here.
 TEAM_CLIENT = "convergence-cli"
+# The console's client (console.sustenaut.eu), whose server passes on the signed-in person's own
+# token: it counts on /console/ alone (page.py), and the CLI's does not count there.
+CONSOLE_CLIENT = "console"
 
 
 def team_jwks_from(caller: Any, issuer: str = TEAM_ISSUER) -> Callable[[], dict]:
@@ -320,17 +323,29 @@ def review_post(host: str, port: str, token_file: str, ca_file: str,
 class Callers:
     """Tells which of the two a bearer token is, by its JWT's issuer: GitHub's is a run's,
     the cluster's goes to the cluster's TokenReview (when there is one), and anything else
-    is refused without asking anyone."""
+    is refused without asking anyone. A person at the console is told apart by the path
+    instead: `at_console` takes their token and no other kind."""
 
     def __init__(self, github: GitHubOIDC, cluster: TokenReview | None, cluster_issuer: str = CLUSTER_ISSUER,
-                 team: TeamRealm | None = None):
-        self.github, self.cluster, self.cluster_issuer, self.team = github, cluster, cluster_issuer, team
+                 team: TeamRealm | None = None, console: TeamRealm | None = None):
+        self.github, self.cluster, self.cluster_issuer = github, cluster, cluster_issuer
+        self.team, self.console = team, console
+
+    def at_console(self, authorization: str) -> Requester:
+        """The person whose token the console's server passed on."""
+        if self.console is None:
+            raise Refused(503, "no-callers")
+        return self.console.verify(self._bearer(authorization))
+
+    @staticmethod
+    def _bearer(authorization: str) -> str:
+        scheme, _, token = authorization.strip().partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            raise Refused(401, "no-token")
+        return token.strip()
 
     def verify(self, authorization: str) -> Requester:
-        scheme, _, token = authorization.strip().partition(" ")
-        token = token.strip()
-        if scheme.lower() != "bearer" or not token:
-            raise Refused(401, "no-token")
+        token = self._bearer(authorization)
         issuer = self._issuer(token)
         if issuer == ISSUER:
             return self.github.verify(token)

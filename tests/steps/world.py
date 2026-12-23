@@ -15,7 +15,7 @@ from pubtest.core import Result
 from pubtest.http import Answer
 
 from convergence.approvals import Approvals, Ledger
-from convergence.callers import TEAM_ISSUER, Callers, GitHubOIDC, TeamRealm, TokenReview
+from convergence.callers import CONSOLE_CLIENT, TEAM_ISSUER, Callers, GitHubOIDC, TeamRealm, TokenReview
 from convergence.clones import Clones
 from convergence.config import settings
 from convergence.engine import Engine
@@ -122,7 +122,9 @@ class World:
         self.approvals = self.new_approvals()
         self.callers = Callers(GitHubOIDC(self.keys.fetch, SITE, ("Sustenaut",), clock=lambda: self.now),
                                TokenReview(self.cluster.post, SITE, ("integrations:app",)),
-                               team=TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now))
+                               team=TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now),
+                               console=TeamRealm(self.team_keys.fetch, SITE, clock=lambda: self.now,
+                                                 client=CONSOLE_CLIENT))
         self.client = TestClient(create_app(self.engine, Journals(self.storage), self.approvals, self.callers,
                                             site=SITE, key=b"k" * 32, clock=lambda: self.now))
         self.answer = None
