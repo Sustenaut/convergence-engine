@@ -78,6 +78,12 @@ Feature: Clones and the walk's subprocess
     When its facts are made into a file
     Then the file decodes to the same rows, and the same rows make the same file
 
+  Scenario: Two refreshes of one clone wait for each other, and for whoever reads it
+    Given a clone of Sustenaut/svc that somebody reads
+    When the engine refreshes it twice at once
+    Then nothing had touched it while it was read
+    And its git commands were fetch, reset, clean, fetch, reset, clean
+
   Scenario: The facts' file has its place by the walk's start, service and contents
     Given a journal of Sustenaut/svc with "k8s.namespace:svc" ready and "github.secret:X" unknown
     When its facts' place is found

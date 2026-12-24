@@ -37,6 +37,7 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /releases/ID/cut                     the pull request that Job opened, checked and then merged (cuts.py)
     POST /releases/ID/bundle                  the commit a release's approve job cut on its runner (runner_cuts.py)
     /console/operations                       what runs or lately ended (operations.py), for the console
+    /console/access and below                 every /access path above, as JSON, for the console's Access
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -51,7 +52,10 @@ signed-in browser press a button.
 
 /console/ is for the console's server (console.sustenaut.eu), which passes on the signed-in
 person's own access token, given to its client `console` for this site. The token's access claim
-must hold the role `convergence`; no cookie counts there, so there is no form or Origin to check.
+must hold the role `convergence`, but for /console/access, open to the whole team as /access is;
+no cookie counts there, so there is no form or Origin to check. That token never says `controller`
+(auth's AccessClaimMapper): there, a controller is who the access config names as one, while the
+realm still gives them every role this engine asks for.
 
 /console/, /requests, POST /audit-commits, /releases (a cut Job's /key, /sign and /cut too), and
 a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are the places the proxy
@@ -80,7 +84,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from . import operations
 from .approvals import Approvals, Ask
-from .callers import Callers, Refused
+from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
 from .journals import Journals
 
@@ -134,6 +138,7 @@ ROLE = "convergence"
 CONSOLE = "/console/"  # what the console's server asks, with the signed-in person's token
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
 OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz)$")
+CONSOLE_OPEN = re.compile(r"^/console/access(/.*)?$")  # the access page's data, for the console
 BODY_BYTES = 16384
 
 
@@ -377,8 +382,9 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                 if callers is None:
                     raise Refused(503, "no-callers")
                 who = await run_in_threadpool(callers.at_console, request.headers.get("authorization", ""))
-                if ROLE not in who.groups:
+                if ROLE not in who.groups and not CONSOLE_OPEN.match(request.scope["path"]):
                     raise Refused(403, "needs-convergence")
+                request.state.asker = who
             except Refused as e:
                 return refusal(e)
             return await call_next(request)
@@ -392,8 +398,25 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
 
+    def asker(request: Request) -> Requester | None:
+        """The person whose token the console passed on (the gate checked it); None on every other path."""
+        return getattr(request.state, "asker", None)
+
+    def address_of(request: Request) -> str:
+        """Who is asking, by address: the console's asker, else oauth2-proxy's X-Forwarded-Email."""
+        who = asker(request)
+        return who.name if who else request.headers.get("x-forwarded-email", "").strip()
+
     def groups_of(request: Request) -> set[str]:
-        """oauth2-proxy adds one X-Forwarded-Groups line per group, each maybe a list."""
+        """What the person holds: at the console, their token's roles, and `controller` for one the
+        access config names. Elsewhere oauth2-proxy's X-Forwarded-Groups, one line per group, each
+        maybe a list."""
+        if (who := asker(request)) is not None:
+            from . import access, proposals  # noqa: PLC0415
+            held = set(who.groups)
+            named = access.controllers(engine.status.services, engine.clones.path)
+            return held | {proposals.CONTROLLER} if {ROLE, proposals.PROPOSER} <= held and who.name.lower() in named \
+                else held
         return {g.strip() for line in request.headers.getlist("x-forwarded-groups") for g in line.split(",")
                 if g.strip()}
 
@@ -411,9 +434,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return sub if isinstance(sub, str) and len(sub) <= 128 else ""
 
     def person(request: Request) -> str:
-        """The signed-in person holding the role, or "". oauth2-proxy adds one
-        X-Forwarded-Groups line per group, so every line counts, each maybe a list."""
-        actor = request.headers.get("x-forwarded-email", "").strip()
+        """The signed-in person holding the role, or ""."""
+        actor = address_of(request)
         return actor if actor and ROLE in groups_of(request) else ""
 
     def why_not_fulfil(actor: str, repository: str, document: dict[str, Any]) -> str:
@@ -433,6 +455,12 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if engine.walking(repository).locked():
             return "A walk of this service is running: reload when it ends"
         return ""
+
+    def own_page(request: Request) -> None:
+        """A button's request comes from this site's own page. The console sends no cookie another
+        site could borrow, only the person's token, so there is nothing to check there."""
+        if asker(request) is None and request.headers.get("origin", "") != site:
+            raise HTTPException(403, "a button's form comes from this site's own page")
 
     def actor_of(request: Request) -> str:
         actor = person(request)
@@ -508,7 +536,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def access_viewer(request: Request) -> dict[str, Any]:
         """Who is looking at /access, and whether they may propose: a controller or access-proposer."""
         from .proposals import may_propose  # noqa: PLC0415
-        address = request.headers.get("x-forwarded-email", "").strip()
+        address = address_of(request)
         may = bool(address) and proposals is not None and may_propose(groups_of(request))
         why = "" if may else ("Sign in to propose changes" if not address else
                               "This engine opens no pull requests" if proposals is None else
@@ -523,6 +551,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return ran.stdout.strip() if ran.code == 0 else ""
 
     @app.get("/access")
+    @app.get("/console/access")
     def access_page(request: Request) -> Response:
         """The team's access: JSON (Accept: application/json), else the page (the bundle draws it)."""
         from . import access  # noqa: PLC0415
@@ -530,9 +559,12 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                            removals)
         seen["holder"] = changes.holder() if changes is not None else None
         seen["frozen"] = changes.frozen() if changes is not None else None
-        if "application/json" in request.headers.get("accept", ""):
+        if as_data(request):
             return JSONResponse(seen, headers=HEADERS)
         return _run_page("Team access", _access_body(seen), {"kind": "access", "access": seen})
+
+    def as_data(request: Request) -> bool:
+        return asker(request) is not None or "application/json" in request.headers.get("accept", "")
 
     def access_seen(request: Request) -> dict[str, Any]:
         from . import access  # noqa: PLC0415
@@ -540,6 +572,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                            removals)
 
     @app.get("/access/people")
+    @app.get("/console/access/people")
     def access_people(request: Request, name: str = "", domain: str = "", page: int = 1) -> JSONResponse:
         """One page of the Team tab: `set` may come more than once (people in every one)."""
         from . import access  # noqa: PLC0415
@@ -550,6 +583,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                             headers=HEADERS)
 
     @app.post("/access/changes")
+    @app.post("/console/access/changes")
     async def start_change(request: Request) -> JSONResponse:
         """A confirmed change: its pull request opened, then merged and applied (changes.py)."""
         from .changes import PAGE_KINDS, Busy  # noqa: PLC0415
@@ -559,8 +593,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             raise HTTPException(403, viewer["why"])
         if changes is None:
             raise HTTPException(503, "This engine opens no pull requests")
-        if request.headers.get("origin", "") != site:
-            raise HTTPException(403, "a button's form comes from this site's own page")
+        own_page(request)
         body = await json_of(request)
         asked = body.get("asked") if isinstance(body, dict) else None
         if not isinstance(asked, list) or not all(isinstance(a, dict) for a in asked) or \
@@ -578,6 +611,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse(change.shown(), status_code=201, headers=HEADERS)
 
     @app.get("/access/changes/{id_}")
+    @app.get("/console/access/changes/{id_}")
     def change_state(id_: str) -> JSONResponse:
         """Where a change is: the page's Log asks every few seconds while it is in flight."""
         if changes is None:
@@ -589,6 +623,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse(found.shown(), headers=HEADERS)
 
     @app.post("/access/changes/{id_}/cancel")
+    @app.post("/console/access/changes/{id_}/cancel")
     def cancel_change(id_: str, request: Request) -> JSONResponse:
         """Request cancel: a controller's, or the person's who confirmed it."""
         from .proposals import Refusal  # noqa: PLC0415
@@ -598,8 +633,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             raise HTTPException(404, "no such change")
         if not viewer["may_remove"] and viewer["address"] != found.by:
             raise HTTPException(403, "Cancelling is a controller's, or the person's who confirmed it")
-        if request.headers.get("origin", "") != site:
-            raise HTTPException(403, "a button's form comes from this site's own page")
+        own_page(request)
         try:
             asked = changes.ask_cancel(id_, viewer["address"])
         except Refusal as e:
@@ -607,6 +641,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse(asked.shown(), status_code=202, headers=HEADERS)
 
     @app.get("/access/{segment}/log")
+    @app.get("/console/access/{segment}/log")
     def person_log(segment: str, request: Request) -> JSONResponse:
         """Every change of a person's access, newest first: the changes confirmed here, the commits
         that changed their entry in config, and their Remove person, Put back and Resend runs."""
@@ -619,6 +654,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                                                     approvals, runs)}, headers=HEADERS)
 
     @app.get("/access/{segment}")
+    @app.get("/console/access/{segment}")
     def person_page(segment: str, request: Request) -> Response:
         """One person's access: JSON (Accept: application/json), else the page (the bundle draws it)."""
         from . import access  # noqa: PLC0415
@@ -629,7 +665,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             raise HTTPException(404, "config names nobody by that address")
         found["holder"] = changes.holder() if changes is not None else None
         found["frozen"] = changes.frozen() if changes is not None else None
-        if "application/json" in request.headers.get("accept", ""):
+        if as_data(request):
             return JSONResponse(found, headers=HEADERS)
         body = _table(["Set", "Holds"], [[escape(name), escape(", ".join(found["holds"].get(name, [])) or "—")]
                                          for name in found["sets"]], "They are in no set.")
@@ -642,8 +678,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if not viewer["may_remove"]:
             raise HTTPException(403, f"{name} is a controller's" if removals is not None
                                 else "This engine acts on nobody")
-        if request.headers.get("origin", "") != site:
-            raise HTTPException(403, "a button's form comes from this site's own page")
+        own_page(request)
         frozen = changes.frozen() if changes is not None else None
         if frozen:  # its live run would be refused at the start (freezes.py): say why here instead
             return JSONResponse({"refused": frozen["said"], "frozen": frozen}, status_code=409, headers=HEADERS)
@@ -655,18 +690,21 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse({"id": taken.id, "run": f"/runs/{taken.id}"}, status_code=201, headers=HEADERS)
 
     @app.post("/access/removals")
+    @app.post("/console/access/removals")
     async def remove_person(request: Request) -> JSONResponse:
         """A controller's Remove person: the account switched off now, by a live run; its removal
         from config proposed once the run is done (removals.py)."""
         return await person_action(request, "Remove person", lambda b, a: removals.remove(b, a))
 
     @app.post("/access/restorations")
+    @app.post("/console/access/restorations")
     async def put_back(request: Request) -> JSONResponse:
         """A controller's Put back: a removed account switched on again by a live run; adding the
         person back to config proposed once the run is done (removals.py)."""
         return await person_action(request, "Put back", lambda b, a: removals.restore(b, a))
 
     @app.post("/access/resends")
+    @app.post("/console/access/resends")
     async def resend_invitation(request: Request) -> JSONResponse:
         """A controller's Resend invitation, by a live run (removals.py)."""
         return await person_action(request, "Resend invitation", lambda b, a: removals.resend(b, a))

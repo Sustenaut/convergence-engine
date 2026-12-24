@@ -31,6 +31,11 @@ Feature: Remove person, as a live run
     And the access page shows "anna@example.org" removed, with the day Keycloak deletes the account and the pull request
     And once config no longer names "anna@example.org", their page still shows the removal, for Put back
 
+  Scenario: At the console, whose token never says controller, one the access config names removes a person too
+    When the controller, at the console removes "anna@example.org", typing "anna@example.org"
+    Then the answer is 201, naming the run
+    And the run is running, approved by the controller
+
   Scenario: A removal done since the last check is not pressed again
     When the controller removes "anna@example.org", typing "anna@example.org"
     And the run's executor walks "auth.access:team" to ready, and exits 0

@@ -15,6 +15,7 @@ from pubtest.steps.http import carry_header, send
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Approvals, Ledger
+from convergence.callers import CONSOLE_CLIENT, TEAM_ISSUER, Callers, GitHubOIDC, TeamRealm
 from convergence.changes import HEAD as CHANGES
 from convergence.changes import Busy, Change, Changes
 from convergence.clones import Clones, Ran
@@ -26,9 +27,9 @@ from convergence.proposals import GitHub, Proposals, blob_sha
 from convergence.walker import Walk
 
 from .fakes import Storage, journal
-from .world import client_of
+from .world import Keys, client_of
 
-scenarios("../features/access.feature", "../features/changes.feature", "../features/people.feature")
+scenarios("../features/access.feature", "../features/console-access.feature", "../features/changes.feature", "../features/people.feature")
 
 SITE = "https://convergence.example"
 STATE = "Sustenaut/release-state"
@@ -223,6 +224,9 @@ class World:
         self.proposals: Proposals | None = Proposals(GitHub(self.github, lambda: "ghs_read", propose_token),
                                                      lambda: 1, new_id=lambda: "0a1b2c3d")
         self._client: TestClient | None = None
+        self.keys = Keys("team-key")
+        self.callers = Callers(GitHubOIDC(self.keys.fetch, SITE, ()), None,
+                               console=TeamRealm(self.keys.fetch, SITE, clock=lambda: self.now, client=CONSOLE_CLIENT))
         self.now = 1_796_936_400.0  # 2026-12-10T21:00Z
         self.asks = Asks()
         self.logged: list[str] = []
@@ -262,7 +266,7 @@ class World:
     def client(self) -> TestClient:
         if self._client is None:
             self._client = TestClient(create_app(self.engine, Journals(self.storage), self.approvals,
-                                                 site=SITE, proposals=self.proposals, changes=self.changes,
+                                                 callers=self.callers, site=SITE, proposals=self.proposals, changes=self.changes,
                                                  runs=self.asks))
         return self._client
 
@@ -312,6 +316,17 @@ def controller(pubtest_ctx) -> None:
 def proposer(pubtest_ctx) -> None:
     carry_header(pubtest_ctx, "X-Forwarded-Email", "anna@example.org")
     carry_header(pubtest_ctx, "X-Forwarded-Groups", "data,access-proposer")
+
+
+@given(parsers.parse("the console asks for {email}, holding {roles}"))
+def through_console(world: World, pubtest_ctx, email: str, roles: str) -> None:
+    """Their token alone counts: the headers, which the proxy would not send there, name a controller."""
+    controller(pubtest_ctx)
+    held = [] if roles == "no role" else roles.split(", ")
+    token = world.keys.mint({"iss": TEAM_ISSUER, "aud": SITE, "exp": int(world.now) + 300, "iat": int(world.now),
+                             "azp": CONSOLE_CLIENT, "sub": "sub-of-someone", "email": email, "email_verified": True,
+                             "access": held})
+    carry_header(pubtest_ctx, "Authorization", f"Bearer {token}")
 
 
 @given("I am a team member with the role convergence")
@@ -403,6 +418,12 @@ def _one(change: dict[str, Any], blob: str) -> dict[str, Any]:
 @when("I propose:")
 def propose(pubtest_ctx, http_client, world: World, docstring: str) -> None:
     _confirm(pubtest_ctx, http_client, _one(json.loads(docstring), world.blob()))
+
+
+@when(parsers.parse('I POST to "{path}" with the change:'))
+def post_change(pubtest_ctx, http_client, world: World, path: str, docstring: str) -> None:
+    body = _one(json.loads(docstring), world.blob())
+    send(pubtest_ctx, http_client, "POST", path, json.dumps(body).encode(), "application/json")
 
 
 @when(parsers.parse('I propose, with the blob "{blob}":'))

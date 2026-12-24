@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import os
 import shlex
+import threading
+import time
 from pathlib import Path
 
 from pubtest.steps.git import git
@@ -121,3 +123,38 @@ def command_for(walk: str) -> list[str]:
 @then(parsers.parse('the command is "{text}"'))
 def command_is(command: list[str], text: str) -> None:
     assert " ".join(command) == text, command
+
+
+@given("a clone of Sustenaut/svc that somebody reads")
+def clone_being_read(ctx, tmp_path: Path) -> None:
+    ctx.ran = []
+
+    def runner(argv, cwd, env, timeout):
+        ctx.ran.append(argv[1])
+        time.sleep(0.02)  # long enough for the other refresh to come between, if it may
+        return Ran(0, "", "")
+
+    ctx.clones = Clones(tmp_path / "work", runner, {})
+    (ctx.clones.path("Sustenaut/svc") / ".git").mkdir(parents=True)
+
+
+@when("the engine refreshes it twice at once")
+def refreshes_twice(ctx) -> None:
+    both = [threading.Thread(target=ctx.clones.refresh, args=("Sustenaut/svc", TOKEN)) for _ in range(2)]
+    with ctx.clones.held("Sustenaut/svc"):
+        for thread in both:
+            thread.start()
+        time.sleep(0.05)
+        ctx.ran_while_read = list(ctx.ran)
+    for thread in both:
+        thread.join(5)
+
+
+@then("nothing had touched it while it was read")
+def untouched(ctx) -> None:
+    assert ctx.ran_while_read == []
+
+
+@then(parsers.parse("its git commands were {commands}"))
+def commands_were(ctx, commands: str) -> None:
+    assert ctx.ran == commands.split(", ")

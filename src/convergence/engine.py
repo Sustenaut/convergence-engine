@@ -335,8 +335,10 @@ class Engine:
 
     def block_of(self, repository: str) -> dict[str, Any]:
         """The repository's deploy block, from the engine's clone refreshed now."""
-        clone = self.clones.refresh(repository, self.github_token())
-        return json.loads((clone / walker.CONFIG).read_text(encoding="utf-8"))["deploy"]
+        with self.clones.held(repository):
+            clone = self.clones.refresh(repository, self.github_token())
+            text = (clone / walker.CONFIG).read_text(encoding="utf-8")
+        return json.loads(text)["deploy"]
 
     def wants_job(self, repository: str, unit: str) -> bool:
         """Whether the unit's fulfils run as a Job whatever the engine's executor: an off-cluster
@@ -352,16 +354,18 @@ class Engine:
         """Where a live run's Job walks the unit, and what: the unit's namespace, as pubdeploy reads
         the repository's deploy block, and the commit of main the engine's clone is at now, which
         the Job checks out. A ValueError says why there is none."""
-        clone = self.clones.refresh(repository, self.github_token())
         try:
-            block = json.loads((clone / walker.CONFIG).read_text(encoding="utf-8"))["deploy"]
+            with self.clones.held(repository):  # the block and the commit are of one refresh
+                clone = self.clones.refresh(repository, self.github_token())
+                ran = self.clones.runner(["git", "rev-parse", "HEAD"], clone, self.clones.base_env, 30)
+                text = (clone / walker.CONFIG).read_text(encoding="utf-8")
+            block = json.loads(text)["deploy"]
             if "namespace" not in block:  # off the cluster: where its executor block says
                 namespace = block["executor"]["namespace"]
             else:
                 namespace = deploy_units.unit_block(block, unit)["namespace"]
         except (OSError, ValueError, KeyError, TypeError):
             raise ValueError(f"{walker.CONFIG} gives the unit {unit} no namespace") from None
-        ran = self.clones.runner(["git", "rev-parse", "HEAD"], clone, self.clones.base_env, 30)
         commit = ran.stdout.strip()
         if ran.code != 0 or len(commit) != 40:
             raise ValueError("the clone's commit could not be read")

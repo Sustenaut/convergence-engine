@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import os
 import subprocess
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,13 +61,24 @@ class Clones:
         self.runner = runner
         self.base_env = dict(base_env if base_env is not None else
                              {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ})
+        self._held: dict[str, threading.RLock] = {}
+
+    def held(self, slug: str) -> threading.RLock:
+        """`with clones.held(slug):` nobody else refreshes that clone meanwhile. For a refresh whose
+        files are read right after it: git, moving to another commit, takes a file away before it
+        writes the new one, and two gits in one clone refuse each other."""
+        return self._held.setdefault(slug.lower(), threading.RLock())
 
     def path(self, slug: str) -> Path:
         owner, name = slug.split("/")
         return self.root / owner / name
 
     def refresh(self, slug: str, token: str) -> Path:
-        """The clone of `slug`'s default branch, as it is on GitHub now."""
+        """The clone of `slug`'s default branch, as it is on GitHub now; one refresh of it at a time."""
+        with self.held(slug):
+            return self._refresh(slug, token)
+
+    def _refresh(self, slug: str, token: str) -> Path:
         dest = self.path(slug)
         env = git_env(token, self.base_env)
         if (dest / ".git").is_dir():
