@@ -242,13 +242,13 @@ pubbase==0.2.0 \
     # via
     #   pubdeploy
     #   pubrules
-pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.2/pubdeploy-0.20.2-py3-none-any.whl \
+pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.2/pubdeploy-0.20.2-py3-none-any.whl#sha256=fb01c6b519a15fd5d6b4c3c2847487fcb4fcc8dfc366c07fe0cf13c329a8eb85 \
     --hash=sha256:fb01c6b519a15fd5d6b4c3c2847487fcb4fcc8dfc366c07fe0cf13c329a8eb85
     # via -r requirements.in
-pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.13.1/pubfleet-0.13.1-py3-none-any.whl \
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.13.1/pubfleet-0.13.1-py3-none-any.whl#sha256=cd0f20dbf128833d3efd9a4a6259379a0d8cd2703b5baf7d0f80079c59817584 \
     --hash=sha256:cd0f20dbf128833d3efd9a4a6259379a0d8cd2703b5baf7d0f80079c59817584
     # via -r requirements.in
-pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.11/pubint-0.27.11-py3-none-any.whl \
+pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.27.11/pubint-0.27.11-py3-none-any.whl#sha256=9c2b2c92c6387651e898bce8ab393da939554fbeb064001303643a5c1e3cd530 \
     --hash=sha256:9c2b2c92c6387651e898bce8ab393da939554fbeb064001303643a5c1e3cd530
     # via
     #   -r requirements.in
