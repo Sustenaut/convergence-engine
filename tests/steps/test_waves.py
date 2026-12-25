@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -20,7 +21,7 @@ from convergence.workflows import GitHubReads, Workflows
 
 from . import test_releases
 from .test_releases import PUBRULES_SHA, ReleaseWorld
-from .world import SITE, answered
+from .world import SITE, answered, person
 
 globals().update({name: value for name, value in vars(test_releases).items() if name.startswith("pytestbdd_")})
 
@@ -573,3 +574,56 @@ def unreadable(ww: WaveWorld, monkeypatch) -> None:
 @then("the engine's log says earlier waves are forgotten")
 def log_forgotten(ww: WaveWorld) -> None:
     assert any("earlier waves are forgotten" in line for line in ww.rel.lines)
+
+
+# --- shown to a person (operations.py) -----------------------------------------------------
+
+
+@given("the engine restarted, its releases forgotten")
+def restarted_empty(ww: WaveWorld) -> None:
+    ww.rel.releases.releases.clear()
+    ww.boot()
+
+
+@given(parsers.parse('pubfleet\'s release failed, saying "{why}"'))
+def release_failed(ww: WaveWorld, why: str) -> None:
+    ww.rel.releases.end(ww.release_of("pubfleet"), "failed", why)
+
+
+@given("a later run planned a wave")
+def later_wave(ww: WaveWorld) -> None:
+    assert ww.call("POST", "/waves", {"packages": [row("pubrel")]}, run_id="6666").status_code == 201
+
+
+@when("a person asks what runs", target_fixture="shown")
+def asks_what_runs(ww: WaveWorld) -> dict:
+    found = ww.client.get("/operations", headers=person()).json()["operations"]
+    return next(o for o in found if o["id"] == f"wave:{ww.wave_id}")
+
+
+@then(parsers.parse('the wave is shown "{state}" at "{step}"'))
+def wave_shown(shown: dict, state: str, step: str) -> None:
+    assert (shown["state"], shown["step"], shown["area"], shown["ended_at"]) == (state, step, "releases", None)
+
+
+@then(parsers.parse('the wave is shown "{state}" at "{step}", by "{by}", with its run on GitHub'))
+def wave_shown_run(shown: dict, state: str, step: str, by: str) -> None:
+    wave_shown(shown, state, step)
+    assert (shown["title"], shown["by"]) == ("Release wave of 2 packages", by)
+    assert shown["journal"] == f"https://github.com/{CONTROLPLANE}/actions/runs/5555"
+
+
+@then(parsers.parse('the wave is shown "{state}" at "{step}", ended now'))
+def wave_shown_ended(ww: WaveWorld, shown: dict, state: str, step: str, why: str = "") -> None:
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ww.rel.base.now))
+    assert (shown["state"], shown["step"], shown["ended_at"], shown["why"]) == (state, step, now, why)
+
+
+@then(parsers.parse('the wave is shown "{state}" at "{step}", ended now, because "{why}"'))
+def wave_shown_why(ww: WaveWorld, shown: dict, state: str, step: str, why: str) -> None:
+    wave_shown_ended(ww, shown, state, step, why)
+
+
+@then("its packages are shown:")
+def packages_shown(shown: dict, datatable: list[list[str]]) -> None:
+    assert [[s["name"], s["state"], s["said"]] for s in shown["steps"]] == datatable[1:]

@@ -1111,7 +1111,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def running(request: Request) -> Response:
         """What runs or lately ended (operations.py), for the console: JSON, and 304 with no body
         while nothing changed since the ETag the caller has."""
-        body = json.dumps(operations.document(freezes), sort_keys=True).encode()
+        body = json.dumps(operations.document(freezes, waves, clock()), sort_keys=True).encode()
         tag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
         if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})

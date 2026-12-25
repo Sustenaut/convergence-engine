@@ -14,12 +14,19 @@ it to a signed-in person, and `GET /console/operations` to the console's server.
 (a step not come to yet is "waiting"). `action` names what started it, and `retry` what tries a
 failed one again. `ended_at` is null while it goes, and for one that ended before the engine
 kept that time.
-Freezes and admin windows (freezes.py) are the first two kinds; each later kind (runs, fleet
-runs, cuts) is one more function here, over the journal it already keeps.
+`journal` is where it is shown and acted on: a path of the engine, or a run's page on GitHub.
+Freezes and admin windows (freezes.py) and release waves (waves.py) are the kinds so far; each
+later kind (runs, fleet runs, cuts) is one more function here, over the journal it already keeps.
+
+A wave is `waiting` until a squad member approves it, on its run's page on GitHub. The engine is
+not told of a run that was cancelled there, so a wave that a later one followed, and one with no
+news for its time (WAVE_WAITS, WAVE_ENDS), is `stopped`.
 """
 
 from __future__ import annotations
 
+import calendar
+import time
 from typing import Any
 
 FORMAT = "operations/1"
@@ -40,6 +47,16 @@ JOBS = {"window": "Open", "close": "Close", "freeze": "Freeze", "unfreeze": "Unf
 BEFORE = {"lock": "Hold access changes", "workflow": "Turn the deploy workflow off"}
 AFTER = {"unworkflow": "Turn the deploy workflow on", "dispatch": "Deploy what waited"}
 STEP_STATES = {"done": "done", "undone": "done", "started": "running", "failed": "failed"}
+
+WAVE_WAITS = 24 * 3600  # for its approval: a restarted engine forgets an older wave too
+WAVE_ENDS = 3 * 3600  # from its approval to its done job's word, which waits 45 minutes for the registries
+# A release's states (releases.py), as a wave's package shows them.
+PACKAGE_STATES = {"verifying": "running", "verified": "running", "cutting": "running", "merging": "running",
+                  "released": "done", "failed": "failed", "refused": "failed"}
+DROPPED = {"moved": "its main moved, so the next wave plans it again",
+           "failed-twice": "it failed twice in the last day",
+           "not-enrolled": "its release.json holds no key of the approver"}
+ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _steps(c: dict[str, Any], names: dict[str, str]) -> list[dict[str, Any]]:
@@ -75,8 +92,55 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
             "retry": {"action": retry[0], "href": f"/freezes/{c['id']}/{retry[1]}"} if retry else None}
 
 
-def document(freezes: Any) -> dict[str, Any]:
-    """Everything current, then what lately ended, newest first."""
+def _package(row: Any, release: Any) -> dict[str, Any]:
+    """One package of a wave: what the engine did with it, then what the run found of it."""
+    state, said = "waiting", ""
+    if row.state == "dropped":
+        state, said = "stopped", f"left out: {DROPPED.get(row.reason, row.reason)}"
+    elif release is not None:  # an engine restarted since knows the wave, not its releases
+        state, said = PACKAGE_STATES[release.state], release.reason or release.state
+    if row.found and state != "failed":
+        out = row.found["found"]
+        state, said = ("done", "released") if out else ("stopped", "not confirmed on its registry")
+    return {"name": f"{row.package} {row.version}", "state": state, "at": "", "said": said}
+
+
+def of_wave(wave: Any, releases: Any, latest: bool, now: float) -> dict[str, Any]:
+    """A release wave, from Waves.waves. `latest` is false for one that a later wave followed."""
+    packages = [_package(row, releases.get(row.release) if row.release else None) for row in wave.rows]
+    moved = {c["state"]: c["at"] for c in wave.changes}
+    why, ended = "", None
+    if wave.state == "planned":
+        state, step = "waiting", "Waits for approval on GitHub"
+        if not latest or now - wave.at > WAVE_WAITS:
+            state, step = "stopped", "Not approved"
+    elif wave.state == "approved":
+        state = "running"
+        step = f"Approved by {wave.approver}: " + (
+            "releasing" if any(p["state"] == "running" for p in packages) else "waiting for the registries")
+        since = calendar.timegm(time.strptime(moved["approved"], ISO)) if "approved" in moved else wave.at
+        if not latest or now - since > WAVE_ENDS:
+            state, step = "stopped", f"Approved by {wave.approver}: its run never said how it ended"
+    elif wave.state == "refused":
+        state, step, why, ended = "failed", "Refused", wave.reason, moved.get("refused")
+    else:
+        failed = [p["name"] for p in packages if p["state"] == "failed"]
+        out = sum(p["state"] == "done" for p in packages)
+        state, ended = "failed" if failed else "done", moved.get("done")
+        step = f"Ended: {out} of {len(packages)} released"
+        why = f"Not released: {', '.join(failed)}" if failed else ""
+    count = len(packages)
+    return {"id": f"wave:{wave.id}", "kind": "wave", "area": "releases", "permission": "release",
+            "action": "wave.start", "title": f"Release wave of {count} package{'' if count == 1 else 's'}",
+            "state": state, "step": step, "steps": packages, "by": wave.requester.actor, "reason": "",
+            "since": time.strftime(ISO, time.gmtime(wave.at)), "expected_end": None,
+            "ended_at": ended, "why": why, "journal": wave.run_url, "retry": None}
+
+
+def document(freezes: Any, waves: Any, now: float) -> dict[str, Any]:
+    """Everything current, then what lately ended, newest first; the waves after the freezes."""
     view = freezes.view() if freezes is not None else {"current": None, "ended": []}
     found = ([view["current"]] if view["current"] else []) + view["ended"]
-    return {"format": FORMAT, "operations": [of_freeze(c) for c in found]}
+    planned = list(waves.waves.values())[::-1] if waves is not None else []  # kept oldest first
+    return {"format": FORMAT, "operations": [of_freeze(c) for c in found] + [
+        of_wave(w, waves.releases, w is planned[0], now) for w in planned]}
