@@ -171,6 +171,12 @@ Feature: The night's releases in waves, one approval per wave
     And the wave is "done"
     And the wave journal holds pubrel found on crates and pubfleet not found on pypi
 
+  Scenario: The done job says every place it looked for a release
+    Given the wave was approved by "Schryer"
+    When the done job posts that pubrel's tag v0.9.4 is on tag, github-release, crates
+    Then the answer is 200
+    And the wave is "done"
+
   Scenario Outline: Only the run's done job, after the approval, says what it found
     Given <before>
     When the done job posts <body>
@@ -181,6 +187,9 @@ Feature: The night's releases in waves, one approval per wave
       | the plan job posted the wave of pubrel and pubfleet | that pubrel's tag v0.9.4 is on crates | 403    | not-the-done-job   |
       | the wave was approved by "Schryer"            | that a repository outside the wave is on crates | 400 | not-what-was-found |
       | the wave was approved by "Schryer"            | that pubrel is on a registry it does not know | 400 | not-what-was-found |
+      | the wave was approved by "Schryer"            | that pubrel is on the same place twice    | 400    | not-what-was-found |
+      | the wave was approved by "Schryer"            | that pubrel is on places out of order     | 400    | not-what-was-found |
+      | the wave was approved by "Schryer"            | that pubrel is on a number                | 400    | not-what-was-found |
       | the wave was approved by "Schryer"            | from the approve job                      | 403    | not-the-done-job   |
       | the wave was approved by "Schryer"            | a list                                    | 400    | not-what-was-found |
 

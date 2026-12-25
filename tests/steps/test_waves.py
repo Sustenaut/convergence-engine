@@ -325,11 +325,20 @@ DONE = {"that pubrel's tag v0.9.4 is on crates": ([{"repository": "Sustenaut/pub
                                                               "registry": "crates", "found": True}], {}),
         "that pubrel is on a registry it does not know": ([{"repository": "Sustenaut/pubrel", "tag": "v0.9.4",
                                                             "registry": "npm", "found": True}], {}),
+        "that pubrel's tag v0.9.4 is on tag, github-release, crates": (
+            [{"repository": "Sustenaut/pubrel", "tag": "v0.9.4", "registry": "tag, github-release, crates",
+              "found": True}], {}),
+        "that pubrel is on the same place twice": ([{"repository": "Sustenaut/pubrel", "tag": "v0.9.4",
+                                                     "registry": "tag, tag", "found": True}], {}),
+        "that pubrel is on places out of order": ([{"repository": "Sustenaut/pubrel", "tag": "v0.9.4",
+                                                    "registry": "crates, tag", "found": True}], {}),
+        "that pubrel is on a number": ([{"repository": "Sustenaut/pubrel", "tag": "v0.9.4",
+                                         "registry": 1, "found": True}], {}),
         "from the approve job": ([], {"environment": "release-wave", "sub": f"{SUB}:environment:release-wave"}),
         "a list": (None, {})}
 
 
-@when(parsers.re(r"the done job posts (?P<body>that pubrel's tag v0\.9\.4 is on crates|that a repository .+|that pubrel is on .+|from the approve job|a list)$"))
+@when(parsers.re(r"the done job posts (?P<body>that pubrel's tag v0\.9\.4 is on (?:crates|tag, github-release, crates)|that a repository .+|that pubrel is on .+|from the approve job|a list)$"))
 def done_body(ww: WaveWorld, body: str) -> None:
     found, changed = DONE[body]
     _done(ww, found, **changed)

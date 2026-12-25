@@ -7,6 +7,7 @@ reviews/all-releases-waves.md).
     GET /waves/ID            the wave, for its run
     POST /waves/ID/approve   {"sha256": HEX}   (the approve job, in the environment release-wave)
     POST /waves/ID/done      {"packages": [{"repository", "tag", "registry", "found"}]}
+                             registry: the places looked at, comma-joined ("tag, github-release, pypi")
 
 pubrules' release-wave workflow runs in release-controlplane. Its plan job finds the next
 wave (`pubrel ready` in every repository that releases, and the graph of their pins) and
@@ -47,9 +48,10 @@ the done job must be). What a restart still loses is the releases themselves (re
 keeps them in memory): a cut leg whose release was handed out before the restart, or not yet
 taken, is told nothing, and that package goes in the next wave.
 
-**Done (R6).** The run's done job waits, up to its own deadline, for each package's tag and
-its registry, and posts what it found; the engine journals it as the wave's end. A package
-not found by then is "not confirmed", not failed.
+**Done (R6).** The run's done job waits, up to its own deadline, for each package to be
+everywhere its configuration publishes it (its tag, the GitHub release, PyPI, crates.io), and
+posts what it found, those places comma-joined as `registry`; the engine journals it as the
+wave's end. A package not found by then is "not confirmed", not failed.
 
 A repository releases in waves only with one package (release.json's `name`): a workspace
 of several packages is released by hand.
@@ -83,12 +85,21 @@ ENVIRONMENT = "release-wave"
 CONTROLPLANE = "Sustenaut/release-controlplane"
 REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
 VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
-REGISTRIES = ("pypi", "crates", "none")
+PLACES = ("tag", "github-release", "pypi", "crates", "none")  # where a done job may say a release is out
 MAX_ROWS = 32
 KEEP = 50  # the waves kept in memory, newest last
 RESTORE_EVENTS = 4 * KEEP  # the journal events read back at start: a wave writes three or four
 FAILED_WINDOW = 24 * 3600  # the "night" a repository may fail twice in
 ROW_KEYS = {"repository", "package", "version", "sha", "plan_sha256"}
+
+
+def places(registry: Any) -> bool:
+    """Whether a done job's `registry` names known places, each once, comma-joined in PLACES'
+    order ("tag, github-release, pypi", or "crates" alone)."""
+    if not isinstance(registry, str):
+        return False
+    named = registry.split(", ")
+    return all(p in PLACES for p in named) and named == sorted(set(named), key=PLACES.index)
 
 
 @dataclass
@@ -377,7 +388,7 @@ class Waves:
         for each in found:
             if not isinstance(each, dict) or set(each) != {"repository", "tag", "registry", "found"} \
                     or each["repository"] not in rows or not isinstance(each["tag"], str) or len(each["tag"]) > 100 \
-                    or each["registry"] not in REGISTRIES or not isinstance(each["found"], bool):
+                    or not places(each["registry"]) or not isinstance(each["found"], bool):
                 raise Refused(400, "not-what-was-found")
         with self._lock:
             if wave.state == "done":
