@@ -127,7 +127,7 @@ def routes_have_lines(world: World) -> None:
         == []
 
 
-@then("each line but the health check's is for such a route")
+@then("each line but /healthz's and /busy's is for such a route")
 def lines_have_routes(world: World) -> None:
     assert [p for m, p in world.lines_open if not any(m == r[0] and re.search(p, r[1]) for r in world.bearer)] \
-        == ["^/healthz$"]
+        == ["^/healthz$", "^/busy$"]

@@ -90,6 +90,7 @@ ADMIN = {"sustenaut/role": "admin"}  # the pods the closed admin API admits
 CLOSED_KEY = "sustenaut/admin-tunnel"  # a tunnel Service whose selector carries it selects no pod (freeze.py)
 FOLLOW = 2.0  # how often a Job is looked at: a person watches it
 STAGES = ("Job made", "Container started", "Script run", "Verdict read")  # a Job's, in order
+WORKING = ("freezing", "unfreezing", "opening", "closing")  # the states a Job is made and followed in
 JOB_SECONDS = 600  # a freeze or unfreeze Job's deadline
 SCRIPT = "/recorder/freeze.py"
 LABELS = {"sustenaut/role": "freezer"}
@@ -729,7 +730,7 @@ class Freezes:
         return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "ended_at", "state",
                                    "steps", "image") if k in c} | {"kind": c.get("kind", "freeze"),
             "lines": dict(c.get("lines", {})), "jobs": {j: [dict(s) for s in stages] for j, stages in c.get("jobs", {}).items()},
-            "working": c.get("state") in ("freezing", "unfreezing", "opening", "closing"), **({"why": c["why"]} if c.get("why") else {}),
+            "working": c.get("state") in WORKING, **({"why": c["why"]} if c.get("why") else {}),
             "past": c.get("state") == "frozen" and self.clock() > c.get("until_at", 0)}
 
     def view(self) -> dict[str, Any]:

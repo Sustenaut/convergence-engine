@@ -3,6 +3,12 @@
 # only run sustenaut-deploy. It deploys only once DEPLOY_CONVERGENCE is "on", which the deploy
 # walk sets once every need before it is ready.
 #
+# Just before the pod is replaced, scripts/wait-until-quiet.sh asks the engine what is open (GET
+# /busy) and holds the deploy while a restart would break a wave, a release, a run or a freeze's
+# Job, 45 minutes at most, then fails with nothing deployed. An engine that does not answer is
+# deployed over. A held run holds the runs after it too, so to deploy at once cancel it and run
+# this workflow by hand with "anyway".
+#
 # CALL_LOG_METRIC_SECONDS (the engine's heartbeat metric; unset or empty: none) and
 # CALL_LOG_DEADLINE_SECONDS (the call log's deadline; unset or empty: a file every two
 # minutes) and CONVERGENCE_IMAGE (the executor image a Job walks in; unset or empty: a run that
@@ -20,6 +26,11 @@ on:
   # ready job also waits for the integrations check on that commit.
   workflow_run: { workflows: [ci], types: [completed], branches: [main] }
   workflow_dispatch:
+    inputs:
+      anyway:
+        description: Deploy even if a wave, a release, a run or a freeze's Job is open, and break it (cancel a held deploy first)
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -40,7 +51,11 @@ jobs:
         docker run --rm "$IMAGE" sh -c 'test "$(id -u)" = 1000'
         docker run --rm "$IMAGE" sh -c 'dig -v && gcloud --version && kubectl version --client && kustomize version && gh --version && bws --version && uv --version && git --version'
         docker run --rm "$IMAGE" python -c 'import integrations.clients.github_app_token, integrations.storage_sink, convergence.main as m; assert m.app is None'
+      # render runs in the deploy job, after the image is built and just before the manifests are
+      # sent; whether main has moved on is looked at after it, so a held deploy never sends an
+      # older commit over a newer one.
       render: |
+        DEPLOY_ANYWAY='${{ inputs.anyway }}' ../scripts/wait-until-quiet.sh https://convergence.sustenaut.eu
         var() { jq -r --arg name "$1" '.[$name] // ""' <<<"$VARS"; }
         kustomize edit add configmap settings \
           --from-literal="CALL_LOG_METRIC_SECONDS=$(var CALL_LOG_METRIC_SECONDS)" \

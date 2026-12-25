@@ -68,4 +68,4 @@ Feature: The console asks for the person signed in to it
     # no `refused` of the engine's: the first release wave's POST /waves did (engine#118).
     When I compare the engine's routes with k8s/oauth2-proxy.yaml's skip-auth lines
     Then each route that takes a bearer token has its line
-    And each line but the health check's is for such a route
+    And each line but /healthz's and /busy's is for such a route
