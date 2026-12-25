@@ -5,7 +5,7 @@
 # It lets in every team member; the engine shows one without the role convergence
 # (from the token's access claim, release-state's access block being the one list)
 # /access and nothing else (page.py's gate).
-# Open without sign-in: /healthz, the callers' /requests (POST /requests and
+# Open without sign-in: /healthz, /busy, the callers' /requests (POST /requests and
 # GET /requests/ID), the console's /console/ paths, POST /audit-commits, /releases (with a release's key, sign, cut and
 # bundle) and /waves (with a wave's approve and done), which the engine lets in by their
 # bearer token alone (callers.py)
@@ -73,6 +73,8 @@ spec:
             - --cookie-samesite=lax
             - --skip-provider-button=true
             - --skip-auth-route=GET=^/healthz$
+            # The engine's own deploy asks what is open (busy.py): ids and states, nothing private.
+            - --skip-auth-route=GET=^/busy$
             - --skip-auth-route=POST=^/requests$
             - --skip-auth-route=GET=^/requests/[0-9A-Za-z-]+$
             # The console's server, with the signed-in person's own access token (page.py's gate,

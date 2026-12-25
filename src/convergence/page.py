@@ -40,6 +40,7 @@ They show what the walks found and change nothing, but for the buttons named her
     /console/access and below                 every /access path above, as JSON, for the console's Access
     /console/maintenance/                     freezes, admin windows and fleet runs (maintenance.py), for its Maintenance
     /healthz                                  open: has a round ended lately
+    /busy                                     open: what a restart would break now (busy.py), for the engine's deploy
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
 oauth2-proxy's X-Forwarded-Email, which only the proxy can set (admin/network-policy.yaml
@@ -83,7 +84,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import maintenance, operations
+from . import busy, maintenance, operations
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -138,7 +139,7 @@ AUTO = ("The engine fulfils this once a person approves its plan (the unit's Ful
 ROLE = "convergence"
 CONSOLE = "/console/"  # what the console's server asks, with the signed-in person's token
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
-OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz)$")
+OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz|busy)$")
 CONSOLE_OPEN = re.compile(r"^/console/access(/.*)?$")  # the access page's data, for the console
 BODY_BYTES = 16384
 
@@ -518,6 +519,10 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def healthz() -> JSONResponse:
         ok = engine.healthy()
         return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
+
+    @app.get("/busy")
+    def what_is_open() -> JSONResponse:
+        return JSONResponse(busy.view(approvals, runs, releases, waves, freezes), headers={"Cache-Control": "no-store"})
 
     @app.get("/")
     def index() -> HTMLResponse:

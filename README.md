@@ -93,6 +93,7 @@ the engine checks (page.py's `gate`: a signed-in person without it gets 403 and 
 | `POST /runs/ID/needs/NAME/cancel` | cancel a need that must finish (stop class continue) while it fulfils: JSON `{"confirm": "NAME"}`, its name typed |
 | `/theme/…` | the vendored theme's files, as `theme.json` pins them |
 | `/healthz` | open; 200 while rounds end in time |
+| `/busy` | open; what a restart of the engine would break now, as JSON (`busy/1`): each release being cut or merged, its wave, each walk under way, a freeze's or admin window's Job, by kind, id, state and time. What only waits for a person is not in it: a new pod reads that back. The engine's own deploy (`deploy.yml`, `scripts/wait-until-quiet.sh`) asks it once a minute just before the pod is replaced, waits while anything is open, and after 45 minutes fails without deploying. An engine that does not answer is deployed over. To deploy regardless, cancel the held run and start `deploy` by hand with `anyway` (`busy.py`) |
 
 Open without the sign-in, for callers with a bearer token (oauth2-proxy's
 `--skip-auth-route`; the engine reads no `X-Forwarded-*` header there):
