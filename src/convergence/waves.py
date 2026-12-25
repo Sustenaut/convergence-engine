@@ -49,7 +49,7 @@ keeps them in memory): a cut leg whose release was handed out before the restart
 taken, is told nothing, and that package goes in the next wave.
 
 **Done (R6).** The run's done job waits, up to its own deadline, for each package to be
-everywhere its configuration publishes it (its tag, the GitHub release, PyPI, crates.io), and
+everywhere its configuration publishes it (its tag, the GitHub release, PyPI, the crates registry), and
 posts what it found, those places comma-joined as `registry`; the engine journals it as the
 wave's end. A package not found by then is "not confirmed", not failed.
 
