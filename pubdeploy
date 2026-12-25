@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.69.0: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.73.0: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pinned pubdeploy, the deploy walk: what pubrules.json's
