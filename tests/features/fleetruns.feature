@@ -126,6 +126,19 @@ Feature: Fleet runs, started by the engine at their times
     Then the press is refused with 403
     And no workflow was dispatched
 
+  Scenario: The console shows the fleet runs, and Run now there is the person's
+    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
+    Then the console is shown "nightly", next at 2026-12-19T02:41:00Z, last "dispatched" by "ops@example.com"
+    And "fleet-nightly.yml" was dispatched 1 time
+    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:01:00Z
+    Then the press is refused, saying "is in flight"
+    When "ops@example.com" opens the fleet runs at the console at 2026-12-18T10:02:00Z
+    Then the console is shown "nightly", next at 2026-12-19T02:41:00Z, last "dispatched" by "ops@example.com"
+
+  Scenario: The console of an engine that starts no fleet runs is told so
+    When "ops@example.com" at the console of an engine that starts none presses Run nightly now
+    Then the press is refused with 503
+
   # --- What can go wrong ----------------------------------------------------------------
 
   Scenario: A state repository without the file declares no run, and says nothing

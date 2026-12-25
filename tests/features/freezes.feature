@@ -624,3 +624,55 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Given an engine without freezes, and I am signed in with the role convergence
       When I read /operations
       Then it lists no operation
+
+  Rule: The console's Maintenance area does what the page does
+
+    Scenario: At the console, I open an admin window, watch it, and close it
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      When the console asks for the freezes
+      Then the console may freeze "auth" for up to 30 minutes, or open its admin window
+      And nothing is current at the console
+      When the console opens an admin window for 10 minutes because "fix a client"
+      Then the answer is 200
+      When the console asks for the freezes
+      Then at the console "Admin window of auth" is "running" at "Open until 2026-12-21T12:10:00Z", and "close" ends it
+      And at the console it is by "owner@example.eu" because "fix a client", and its steps end with "Open: Verdict read"
+      Given the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      When the console sends close of the window "f1"
+      Then the answer is 200
+      When the console asks for the freezes
+      Then nothing is current at the console, and "Admin window of auth" ended
+
+    Scenario: At the console, I freeze and unfreeze
+      Given the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
+      When the console freezes for 15 minutes because "switch"
+      And the console asks for the freezes
+      Then at the console "Freeze of auth" is "running" at "Frozen until 2026-12-21T12:15:00Z", and "unfreeze" ends it
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When the console sends unfreeze of the freeze "f1"
+      And the console asks for the freezes
+      Then nothing is current at the console, and "Freeze of auth" ended
+
+    Scenario Outline: What the engine will not do, it says why: <asked>
+      When the console posts <asked> to <path>
+      Then the answer is <status>
+      And the answer says "<said>"
+
+      Examples:
+        | asked                                                          | path                | status | said                                             |
+        | {"repository": "Sustenaut/auth", "minutes": 31, "reason": "x"}  | freezes             | 409    | a freeze of Sustenaut/auth lasts 1 to 30 minutes |
+        | {"repository": "Sustenaut/auth", "minutes": "5", "reason": "x"} | freezes             | 409    | a freeze of Sustenaut/auth lasts 1 to 30 minutes |
+        | {"repository": "Sustenaut/auth", "minutes": 5}                  | freezes             | 409    | say why                                          |
+        | {"minutes": 5, "reason": "x"}                                  | windows             | 409    | no state repository declares an admin tunnel     |
+        | []                                                             | windows             | 400    | The body is a JSON object                        |
+        | not JSON                                                       | freezes             | 400    | The body is a JSON object                        |
+        | far too much text                                              | freezes             | 413    | too much text                                    |
+        | {}                                                             | freezes/f1/unfreeze | 409    | that freeze is not current                       |
+        | {}                                                             | windows/f1/close    | 409    | that admin window is not current                 |
+
+    Scenario: An engine that freezes nothing says so to the console
+      Given an engine without freezes, and I am signed in with the role convergence
+      When the console asks for the freezes
+      Then the answer is 503
+      And the answer says "This engine freezes nothing"

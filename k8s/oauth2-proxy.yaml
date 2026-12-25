@@ -84,6 +84,11 @@ spec:
             - --skip-auth-route=GET=^/console/access/changes/[0-9A-Za-z-]+$
             - --skip-auth-route=POST=^/console/access/(changes|removals|restorations|resends)$
             - --skip-auth-route=POST=^/console/access/changes/[0-9A-Za-z-]+/cancel$
+            - --skip-auth-route=GET=^/console/maintenance/(freezes|fleet-runs)$
+            - --skip-auth-route=POST=^/console/maintenance/(freezes|windows)$
+            - --skip-auth-route=POST=^/console/maintenance/freezes/[0-9A-Za-z-]+/unfreeze$
+            - --skip-auth-route=POST=^/console/maintenance/windows/[0-9A-Za-z-]+/close$
+            - --skip-auth-route=POST=^/console/maintenance/fleet-runs/[0-9a-z-]+/run$
             # pubrules' audit workflow's run (audits.py): its OIDC bearer token alone.
             - --skip-auth-route=POST=^/audit-commits$
             # pubrules' release workflow's run (releases.py): its OIDC bearer token alone.

@@ -38,6 +38,7 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /releases/ID/bundle                  the commit a release's approve job cut on its runner (runner_cuts.py)
     /console/operations                       what runs or lately ended (operations.py), for the console
     /console/access and below                 every /access path above, as JSON, for the console's Access
+    /console/maintenance/                     freezes, admin windows and fleet runs (maintenance.py), for its Maintenance
     /healthz                                  open: has a round ended lately
 
 A person's Fulfil, Approve and Decline are the things a page does. The person is
@@ -82,7 +83,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import operations
+from . import maintenance, operations
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -1107,6 +1108,8 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})
         return Response(body, media_type="application/json", headers={**HEADERS, "ETag": tag})
+
+    maintenance.add(app, freezes, fleet_runs, address_of, HEADERS)
 
     @app.post("/freezes")
     async def freeze_now(request: Request):
