@@ -141,6 +141,7 @@ class World:
         self.engine = SimpleNamespace(settings=SimpleNamespace(states=(STATE,)),
                                       clones=SimpleNamespace(path=lambda repository: tmp / repository))
         self.freezes = self.made()
+        self.releases = SimpleNamespace(releases={}, on_verified=lambda release: None)
 
     def made(self) -> Freezes:
         return Freezes(self.engine, self.lock, self.kube, self.github, Ledger(self.storage, head=HEAD,
@@ -597,7 +598,7 @@ def _client(world: World, freezes: Any) -> Any:
                     base_env={})
     return TestClient(create_app(engine, Journals(world.storage), Approvals(engine, Ledger(world.storage),
                                  log=lambda line: None), console_of("owner@example.eu"), site=SITE,
-                                 key=KEY, freezes=freezes), follow_redirects=False)
+                                 key=KEY, freezes=freezes, releases=world.releases), follow_redirects=False)
 
 
 def _token(*parts: str) -> str:
@@ -977,6 +978,22 @@ def console_posts(world: World, asked: str, path: str) -> None:
 def console_declared(world: World, what: str, most: int) -> None:
     (one,) = world.answer.json()["declared"]
     assert (one["repository"], one["what"], one["max_minutes"], one["window"]) == (AUTH, what, most, True)
+
+
+@given(parsers.parse('a release "{id_}" is being cut'))
+def being_cut(world: World, id_: str) -> None:
+    world.releases.releases[id_] = SimpleNamespace(id=id_, state="cutting", wave="", at=0.0)
+
+
+@then("nothing holds a deploy at the console")
+def console_free(world: World) -> None:
+    assert world.answer.json()["holds"] == []
+
+
+@then(parsers.parse('at the console a deploy is held by the release "{id_}", "{state}"'))
+def console_held(world: World, id_: str, state: str) -> None:
+    assert world.answer.json()["holds"] == [
+        {"kind": "release", "id": id_, "state": state, "since": "1970-01-01T00:00:00Z"}]
 
 
 @then("nothing is current at the console")
