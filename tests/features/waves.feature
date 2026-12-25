@@ -192,6 +192,73 @@ Feature: The night's releases in waves, one approval per wave
     And the wave is "done"
     And the wave journal holds pubrel found on crates and pubfleet not found on pypi
 
+  # --- shown to a person ------------------------------------------------------------------
+
+  Scenario: A planned wave is shown waiting, with the run where it is approved
+    Given the plan job posted the wave of pubrel and pubfleet
+    When a person asks what runs
+    Then the wave is shown "waiting" at "Waits for approval on GitHub", by "schryer", with its run on GitHub
+    And its packages are shown:
+      | package         | state   | said |
+      | pubrel 0.9.4    | waiting |      |
+      | pubfleet 0.13.1 | waiting |      |
+
+  Scenario: An approved wave is shown releasing, with what became of each package
+    Given pubrel's main moved on since the plan
+    And the wave was approved by "Schryer"
+    When a person asks what runs
+    Then the wave is shown "running" at "Approved by Schryer: releasing"
+    And its packages are shown:
+      | package         | state   | said                                                     |
+      | pubrel 0.9.4    | stopped | left out: its main moved, so the next wave plans it again |
+      | pubfleet 0.13.1 | running | cutting                                                  |
+
+  Scenario: A wave whose releases a restart forgot is shown waiting for the registries
+    Given the wave was approved by "Schryer"
+    And the engine restarted, its releases forgotten
+    When a person asks what runs
+    Then the wave is shown "running" at "Approved by Schryer: waiting for the registries"
+
+  Scenario: An ended wave is shown with what its run found
+    Given the wave was approved by "Schryer"
+    And the done job posted that pubrel's tag v0.9.4 is on crates and pubfleet's is not yet on pypi
+    When a person asks what runs
+    Then the wave is shown "done" at "Ended: 1 of 2 released", ended now
+    And its packages are shown:
+      | package         | state   | said                          |
+      | pubrel 0.9.4    | done    | released                      |
+      | pubfleet 0.13.1 | stopped | not confirmed on its registry |
+
+  Scenario: A wave with a failed release is shown failed, naming it
+    Given the wave was approved by "Schryer"
+    And pubfleet's release failed, saying "checks failed: functional"
+    And the done job posted that pubrel's tag v0.9.4 is on crates and pubfleet's is not yet on pypi
+    When a person asks what runs
+    Then the wave is shown "failed" at "Ended: 1 of 2 released", ended now, because "Not released: pubfleet 0.13.1"
+    And its packages are shown:
+      | package         | state  | said                      |
+      | pubrel 0.9.4    | done   | released                  |
+      | pubfleet 0.13.1 | failed | checks failed: functional |
+
+  Scenario: A refused wave is shown failed, saying why
+    Given the plan job posted the wave of pubrel and pubfleet
+    And the wave run's approve job was rejected by "Schryer"
+    And the approve job approved the wave's SHA-256
+    When a person asks what runs
+    Then the wave is shown "failed" at "Refused", ended now, because "rejected"
+
+  Scenario Outline: A wave whose run went quiet is shown stopped: <what>
+    Given <before>
+    And <then>
+    When a person asks what runs
+    Then the wave is shown "stopped" at "<step>"
+
+    Examples:
+      | what                     | before                                              | then                          | step                                                |
+      | nobody approved it       | the plan job posted the wave of pubrel and pubfleet | 25 hours passed               | Not approved                                        |
+      | a later wave followed it | the plan job posted the wave of pubrel and pubfleet | a later run planned a wave    | Not approved                                        |
+      | its done job never came  | the wave was approved by "Schryer"                  | 4 hours passed                | Approved by Schryer: its run never said how it ended |
+
   # --- what goes wrong ------------------------------------------------------------------
 
   Scenario Outline: An engine that cuts in Jobs takes no wave
