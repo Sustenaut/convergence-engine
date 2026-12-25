@@ -580,6 +580,11 @@ SITE = "https://convergence.example"
 KEY = b"freezes-test-key"
 
 
+def console_of(email: str) -> Any:
+    """The callers of an engine whose console passes on this person's token, already checked (console.feature's)."""
+    return SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=email, groups=("convergence",)))
+
+
 def _client(world: World, freezes: Any) -> Any:
     from fastapi.testclient import TestClient
 
@@ -591,7 +596,8 @@ def _client(world: World, freezes: Any) -> Any:
     engine = Engine(settings({"CONVERGENCE_WORK": str(world.tmp)}), Clones(world.tmp), lambda: "t", None,
                     base_env={})
     return TestClient(create_app(engine, Journals(world.storage), Approvals(engine, Ledger(world.storage),
-                                 log=lambda line: None), site=SITE, key=KEY, freezes=freezes), follow_redirects=False)
+                                 log=lambda line: None), console_of("owner@example.eu"), site=SITE,
+                                 key=KEY, freezes=freezes), follow_redirects=False)
 
 
 def _token(*parts: str) -> str:
@@ -935,3 +941,62 @@ def etag(world: World) -> None:
     world.freezes.wait()
     changed = client.get("/operations", headers={**headers, "if-none-match": first.headers["etag"]})
     assert changed.status_code == 200 and changed.json()["operations"][0]["state"] == "done"
+
+
+# --- The console's Maintenance area
+
+def _at_console(world: World, method: str, path: str, **sent: Any) -> None:
+    world.answer = _client_of(world).request(method, f"/console/maintenance/{path}", **sent)
+
+
+@when("the console asks for the freezes")
+def console_asks(world: World) -> None:
+    world.freezes.wait()
+    _at_console(world, "GET", "freezes")
+
+
+@when(parsers.re(r'the console (?P<what>freezes|opens an admin window) for (?P<minutes>\d+) minutes because "(?P<reason>.*)"'))
+def console_starts(world: World, what: str, minutes: str, reason: str) -> None:
+    _at_console(world, "POST", "freezes" if what == "freezes" else "windows",
+                json={"repository": AUTH, "minutes": int(minutes), "reason": reason})
+    world.freezes.wait()
+
+
+@when(parsers.re(r'the console sends (?P<verb>close|unfreeze) of the (?P<kind>window|freeze) "(?P<id_>.*)"'))
+def console_ends(world: World, verb: str, kind: str, id_: str) -> None:
+    _at_console(world, "POST", f"{kind}s/{id_}/{verb}", json={})
+    world.freezes.wait()
+
+
+@when(parsers.parse("the console posts {asked} to {path}"))
+def console_posts(world: World, asked: str, path: str) -> None:
+    _at_console(world, "POST", path, content="x" * 20000 if asked == "far too much text" else asked)
+
+
+@then(parsers.parse('the console may freeze "{what}" for up to {most:d} minutes, or open its admin window'))
+def console_declared(world: World, what: str, most: int) -> None:
+    (one,) = world.answer.json()["declared"]
+    assert (one["repository"], one["what"], one["max_minutes"], one["window"]) == (AUTH, what, most, True)
+
+
+@then("nothing is current at the console")
+def console_idle(world: World) -> None:
+    assert world.answer.json()["current"] is None
+
+
+@then(parsers.parse('nothing is current at the console, and "{title}" ended'))
+def console_ended(world: World, title: str) -> None:
+    seen = world.answer.json()
+    assert seen["current"] is None and [(c["title"], c["state"], c["end"]) for c in seen["ended"]] == [(title, "done", "")]
+
+
+@then(parsers.parse('at the console "{title}" is "{state}" at "{step}", and "{end}" ends it'))
+def console_current(world: World, title: str, state: str, step: str, end: str) -> None:
+    c = world.answer.json()["current"]
+    assert (c["title"], c["state"], c["step"], c["end"], c["ref"]) == (title, state, step, end, "f1")
+
+
+@then(parsers.parse('at the console it is by "{by}" because "{reason}", and its steps end with "{step}"'))
+def console_whose(world: World, by: str, reason: str, step: str) -> None:
+    c = world.answer.json()["current"]
+    assert (c["by"], c["reason"], c["steps"][-1]["name"]) == (by, reason, step)
