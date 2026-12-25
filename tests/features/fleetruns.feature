@@ -115,6 +115,17 @@ Feature: Fleet runs, started by the engine at their times
     Then "fleet-nightly.yml" was dispatched 1 time
     And the last fleet row of "nightly" is "dispatched", by "ops@example.com"
 
+  Scenario: A run that only a person starts goes at their press and no other time
+    Given release-state declares the fleet run "wave" of "Sustenaut/release-controlplane/.github/workflows/release-wave.yml", by hand
+    When the fleet runner looks at 2026-12-18T01:00:00Z
+    Then no workflow was dispatched
+    And the last look of "wave" announces no time, late after 0 minutes, at release-state's commit
+    When "ops@example.com" opens the fleet runs page at 2026-12-18T01:00:00Z
+    Then the page shows "release-wave.yml" and "no time. Next: none."
+    When "ops@example.com" presses Run wave now at 2026-12-18T10:00:00Z
+    Then "release-wave.yml" was dispatched 1 time
+    And the last fleet row of "wave" is "dispatched", by "ops@example.com"
+
   Scenario: Run now is refused while the workflow has a run in flight
     Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T09:30:00Z, "in_progress"
     When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z

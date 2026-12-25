@@ -25,6 +25,9 @@ Every EVERY seconds the loop looks:
 - `when.changed`: the blob of each named file at the state repository's main. The first one
   seen is only noted; a different one later starts the run, once per blob.
 
+A run that says `by_hand` has no time and no file: only a person starts it (a release wave), and
+nothing here is late for it, which is 0 minutes in its rows and facts.
+
 A person's Run now (POST /fleet-runs/NAME/run, the role convergence) starts a run with the
 declared inputs only, journaled with their email; it is refused while that workflow has a run
 in flight, and is no time's start, so the next time still runs.
@@ -272,7 +275,7 @@ class FleetRuns:
                 if name in found:
                     said.append(f"{repository}/{FILE}: run {name} is declared twice; the first one stands")
                     continue
-                found[name] = {**run, "state": repository, "commit": f"{repository}@{commit}"}
+                found[name] = {"late_after_minutes": 0, **run, "state": repository, "commit": f"{repository}@{commit}"}
         self.problem = " ".join(said)
         for line in said:
             self.log(f"convergence: fleet runs: {line}")
