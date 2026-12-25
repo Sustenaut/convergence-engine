@@ -12,8 +12,9 @@ server passes on. page.py's gate has checked it, and that they hold the role `co
 
 A freeze or a window is given as /operations gives it (operations.py), so one drawing of its
 steps does for both; `ref` is its id here, and `end` what ends it now ("close" or "unfreeze"),
-or "" while nothing may. A button's answer is the page's data after it. What the engine will not
-do is 409 with `refused`, in words a person can act on.
+or "" while nothing may. With them comes `holds`: what is open now, as /busy says it (busy.py),
+which the engine's own deploy waits for. A button's answer is the page's data after it. What the
+engine will not do is 409 with `refused`, in words a person can act on.
 """
 
 from __future__ import annotations
@@ -52,12 +53,13 @@ def _one(c: dict[str, Any]) -> dict[str, Any]:
             "end": ENDS.get(c["state"], ""), "past": c["past"]}
 
 
-def _freezes(freezes: Any) -> dict[str, Any]:
+def _freezes(freezes: Any, holds: Callable[[], list[dict[str, str]]]) -> dict[str, Any]:
     seen = freezes.view()
     return {"declared": [{"repository": repository, **{k: d[k] for k in ("what", "unit", "workflow", "max_minutes")},
                           "window": bool(d["tunnel"])} for repository, d in sorted(seen["declared"].items())],
             "current": _one(seen["current"]) if seen["current"] else None,
-            "ended": [_one(c) for c in seen["ended"]], "problem": seen["problem"]}
+            "ended": [_one(c) for c in seen["ended"]], "problem": seen["problem"],
+            "holds": holds()}
 
 
 def _terms(body: dict[str, Any]) -> tuple[str, int, str]:
@@ -68,8 +70,8 @@ def _terms(body: dict[str, Any]) -> tuple[str, int, str]:
 
 
 def add(app: FastAPI, freezes: Any, fleet_runs: Any, address_of: Callable[[Request], str],
-        headers: dict[str, str]) -> None:
-    """The area's paths, added to the engine's own."""
+        headers: dict[str, str], holds: Callable[[], list[dict[str, str]]]) -> None:
+    """The area's paths, added to the engine's own; `holds` gives /busy's open work."""
 
     def answer(body: dict[str, Any], status: int = 200) -> JSONResponse:
         return JSONResponse(body, status_code=status, headers=headers)
@@ -81,7 +83,7 @@ def add(app: FastAPI, freezes: Any, fleet_runs: Any, address_of: Callable[[Reque
             act()
         except Refused as e:
             return answer({"refused": str(e)}, 409)
-        return answer(_freezes(freezes))
+        return answer(_freezes(freezes, holds))
 
     @app.get(f"{PREFIX}/freezes")
     def seen() -> JSONResponse:

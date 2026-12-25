@@ -654,6 +654,13 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the console asks for the freezes
       Then nothing is current at the console, and "Freeze of auth" ended
 
+    Scenario: The console is told what the engine's own deploy waits for
+      When the console asks for the freezes
+      Then nothing holds a deploy at the console
+      Given a release "r1" is being cut
+      When the console asks for the freezes
+      Then at the console a deploy is held by the release "r1", "cutting"
+
     Scenario Outline: What the engine will not do, it says why: <asked>
       When the console posts <asked> to <path>
       Then the answer is <status>

@@ -520,9 +520,12 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         ok = engine.healthy()
         return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
 
+    def open_now() -> dict[str, Any]:
+        return busy.view(approvals, runs, releases, waves, freezes)
+
     @app.get("/busy")
     def what_is_open() -> JSONResponse:
-        return JSONResponse(busy.view(approvals, runs, releases, waves, freezes), headers={"Cache-Control": "no-store"})
+        return JSONResponse(open_now(), headers={"Cache-Control": "no-store"})
 
     @app.get("/")
     def index() -> HTMLResponse:
@@ -1114,7 +1117,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})
         return Response(body, media_type="application/json", headers={**HEADERS, "ETag": tag})
 
-    maintenance.add(app, freezes, fleet_runs, address_of, HEADERS)
+    maintenance.add(app, freezes, fleet_runs, address_of, HEADERS, lambda: open_now()["open"])
 
     @app.post("/freezes")
     async def freeze_now(request: Request):
