@@ -92,7 +92,7 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
             "steps": _steps(c, BEFORE) + stages + _steps(c, AFTER), "by": c["by"], "reason": c["reason"],
             "since": c["at"], "expected_end": c["until"], "ended_at": c.get("ended_at"), "why": c.get("why", ""),
             "journal": "/freezes",
-            "retry": {"action": retry[0], "href": f"/freezes/{c['id']}/{retry[1]}"} if retry else None}
+            "retry": {"action": retry[0], "href": f"/console/maintenance/{c['kind']}s/{c['id']}/{retry[1]}"} if retry else None}
 
 
 def _package(row: Any, release: Any) -> dict[str, Any]:

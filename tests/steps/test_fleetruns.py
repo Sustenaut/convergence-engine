@@ -326,41 +326,6 @@ def _client(fleet: SimpleNamespace, runner: Any = True, callers: Any = None) -> 
                                  fleet_runs=fleet.runner if runner is True else runner))
 
 
-def _headers(email: str, origin: str = SITE) -> dict[str, str]:
-    return {"x-forwarded-email": email, "x-forwarded-groups": "convergence", "origin": origin}
-
-
-@when(parsers.parse('"{email}" opens the fleet runs page at {moment}'))
-def opens(fleet: SimpleNamespace, email: str, moment: str) -> None:
-    fleet.now = _at(moment)
-    fleet.response = _client(fleet).get("/fleet-runs", headers=_headers(email))
-
-
-@when(parsers.parse('"{email}" opens the fleet runs page of an engine that starts none'))
-def opens_none(fleet: SimpleNamespace, email: str) -> None:
-    fleet.response = _client(fleet, runner=None).get("/fleet-runs", headers=_headers(email))
-
-
-@when(parsers.parse('"{email}" presses Run {name} now at {moment}'))
-def presses(fleet: SimpleNamespace, email: str, name: str, moment: str, origin: str = SITE, owner: str = "") -> None:
-    import hashlib
-    import hmac
-    fleet.now = _at(moment)
-    token = hmac.new(b"k" * 32, "\n".join(["fleet-run", owner or email, name]).encode(), hashlib.sha256).hexdigest()
-    fleet.response = _client(fleet).post(f"/fleet-runs/{name}/run", data={"token": token},
-                                         headers=_headers(email, origin), follow_redirects=False)
-
-
-@when(parsers.parse('"{email}" presses Run {name} now at {moment}, from another site'))
-def presses_elsewhere(fleet: SimpleNamespace, email: str, name: str, moment: str) -> None:
-    presses(fleet, email, name, moment, origin="https://elsewhere.example")
-
-
-@when(parsers.parse('"{email}" presses Run {name} now at {moment}, with another person\'s form'))
-def presses_theirs(fleet: SimpleNamespace, email: str, name: str, moment: str) -> None:
-    presses(fleet, email, name, moment, owner="someone@example.com")
-
-
 @then("no workflow was dispatched")
 def none_dispatched(fleet: SimpleNamespace) -> None:
     assert fleet.github.dispatched == []
@@ -418,16 +383,6 @@ def said(fleet: SimpleNamespace, text: str) -> None:
 @then(parsers.parse('the log says "{text}"'))
 def log_says(fleet: SimpleNamespace, text: str) -> None:
     assert any(text in line for line in fleet.lines), fleet.lines
-
-
-@then(parsers.parse('the page shows "{one}" and "{two}"'))
-def page_shows(fleet: SimpleNamespace, one: str, two: str) -> None:
-    assert fleet.response.status_code == 200 and one in fleet.response.text and two in fleet.response.text
-
-
-@then(parsers.parse('it has a "{label}" button'))
-def has_button(fleet: SimpleNamespace, label: str) -> None:
-    assert f"<button>{label}</button>" in fleet.response.text
 
 
 @then(parsers.parse('the press is refused, saying "{text}"'))
@@ -552,6 +507,20 @@ def presses_at_console(fleet: SimpleNamespace, email: str, name: str, moment: st
 @when(parsers.parse('"{email}" at the console of an engine that starts none presses Run {name} now'))
 def presses_none(fleet: SimpleNamespace, email: str, name: str) -> None:
     _at_console(fleet, email, "POST", f"/{name}/run", runner=None)
+
+
+@then(parsers.parse('the console is shown "{name}" of "{file}", with no time and no next one'))
+def console_by_hand(fleet: SimpleNamespace, name: str, file: str) -> None:
+    run = next(r for r in fleet.response.json()["runs"] if r["name"] == name)
+    assert run["workflow"].endswith(f"/{file}") and (run["at"], run["next"]) == ([], ""), run
+
+
+@then(parsers.parse('the console is shown "{name}" on "{days}", when "{changed}" changes, and "{problem}"'))
+def console_when(fleet: SimpleNamespace, name: str, days: str, changed: str, problem: str) -> None:
+    seen = fleet.response.json()
+    run = next(r for r in seen["runs"] if r["name"] == name)
+    assert (", ".join(run["days"]), run["changed"]) == (days, [changed]), run
+    assert problem in seen["problem"], seen["problem"]
 
 
 @then(parsers.parse('the console is shown "{name}", next at {moment}, last "{state}" by "{by}"'))

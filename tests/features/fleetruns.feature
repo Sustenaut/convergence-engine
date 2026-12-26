@@ -5,7 +5,7 @@ Feature: Fleet runs, started by the engine at their times
   dispatches twice; the run GitHub made is then found (event workflow_dispatch, the
   engine's App, created at or after the row) and followed to its end. One run in
   flight per workflow: a due time waits while one is, and is skipped once its
-  lateness runs out. A person may Run now from the page.
+  lateness runs out. A person may Run now from the console.
 
   Background:
     Given release-state declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "02:41", late after 60 minutes
@@ -103,15 +103,10 @@ Feature: Fleet runs, started by the engine at their times
       | of another owner's workflow  | is not sustenaut's                                |
       | of the version 2             | version must be 1                                 |
 
-  # --- The page --------------------------------------------------------------------------
-
-  Scenario: The page shows each run, its next time, and Run now for a person with the role
-    When "ops@example.com" opens the fleet runs page at 2026-12-18T01:00:00Z
-    Then the page shows "fleet-nightly.yml" and "Next: 2026-12-18T02:41:00Z"
-    And it has a "Run nightly now" button
+  # --- Run now ---------------------------------------------------------------------------
 
   Scenario: Run now dispatches the declared inputs, journaled with the person
-    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
     Then "fleet-nightly.yml" was dispatched 1 time
     And the last fleet row of "nightly" is "dispatched", by "ops@example.com"
 
@@ -120,21 +115,16 @@ Feature: Fleet runs, started by the engine at their times
     When the fleet runner looks at 2026-12-18T01:00:00Z
     Then no workflow was dispatched
     And the last look of "wave" announces no time, late after 0 minutes, at release-state's commit
-    When "ops@example.com" opens the fleet runs page at 2026-12-18T01:00:00Z
-    Then the page shows "release-wave.yml" and "no time. Next: none."
-    When "ops@example.com" presses Run wave now at 2026-12-18T10:00:00Z
+    When "ops@example.com" opens the fleet runs at the console at 2026-12-18T01:00:00Z
+    Then the console is shown "wave" of "release-wave.yml", with no time and no next one
+    When "ops@example.com" at the console presses Run wave now at 2026-12-18T10:00:00Z
     Then "release-wave.yml" was dispatched 1 time
     And the last fleet row of "wave" is "dispatched", by "ops@example.com"
 
   Scenario: Run now is refused while the workflow has a run in flight
     Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T09:30:00Z, "in_progress"
-    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
     Then the press is refused, saying "queued or in progress"
-    And no workflow was dispatched
-
-  Scenario: Run now from another site is refused
-    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z, from another site
-    Then the press is refused with 403
     And no workflow was dispatched
 
   Scenario: The console shows the fleet runs, and Run now there is the person's
@@ -233,31 +223,22 @@ Feature: Fleet runs, started by the engine at their times
       | dispatch:release-controlplane | POST | /repos/Sustenaut/release-controlplane/actions/workflows/fleet-nightly.yml/dispatches | dispatch  |
     And the adapter read the default branch "trunk" and run 77 by "sustenaut-convergence[bot]"
 
-  # --- The page, when it can't --------------------------------------------------------------
+  # --- At the console, when it can't ---------------------------------------------------------
 
-  Scenario: The page shows a run's days, the files it starts on, and what is wrong with a file
+  Scenario: The console is told a run's days, the files it starts on, and what is wrong with a file
     Given release-state's fleet run "nightly" runs on "mon,thu"
     And release-state's fleet run "nightly" also starts when "floors.json" changes
     And "Sustenaut/release-state-2" also declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "03:41", late after 60 minutes
-    When "ops@example.com" opens the fleet runs page at 2026-12-18T01:00:00Z
-    Then the page shows "on mon, thu; when floors.json changes" and "declared twice"
-
-  Scenario: An engine that starts no fleet runs says so
-    When "ops@example.com" opens the fleet runs page of an engine that starts none
-    Then the press is refused with 503
+    When "ops@example.com" opens the fleet runs at the console at 2026-12-18T01:00:00Z
+    Then the console is shown "nightly" on "mon, thu", when "floors.json" changes, and "declared twice"
 
   Scenario: Run now of a run nobody declared is refused
-    When "ops@example.com" presses Run weekly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console presses Run weekly now at 2026-12-18T10:00:00Z
     Then the press is refused, saying "no run weekly is declared"
-
-  Scenario: Run now with another person's form is refused
-    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z, with another person's form
-    Then the press is refused with 403
-    And no workflow was dispatched
 
   Scenario: Run now while the engine's own start is in flight is refused
     When the fleet runner looks at 2026-12-18T02:42:00Z
-    And "ops@example.com" presses Run nightly now at 2026-12-18T02:45:00Z
+    And "ops@example.com" at the console presses Run nightly now at 2026-12-18T02:45:00Z
     Then the press is refused, saying "is in flight"
     And "fleet-nightly.yml" was dispatched 1 time
 
@@ -314,7 +295,7 @@ Feature: Fleet runs, started by the engine at their times
     And the last start fact of "nightly" says why "access to Sustenaut/release-controlplane?)"
 
   Scenario: Run now is a person's start fact, with their email in the fact only
-    When "ops@example.com" presses Run nightly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
     Then the last start fact of "nightly" is "dispatched", a person start for no time by "ops@example.com", its GitHub run 0
 
   Scenario: Facts storage refuses are said and dropped; the journal is the record
