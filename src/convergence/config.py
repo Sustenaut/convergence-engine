@@ -50,6 +50,8 @@ class Settings:
     # awaits a decision, the owners whose GitHub runs may ask, and the ServiceAccounts
     # (NAMESPACE:NAME) that may ask for a gate.
     site: str = "https://convergence.sustenaut.eu"
+    # The console, where a page that moved there leads.
+    console: str = "https://console.sustenaut.eu"
     request_hours: int = 24
     request_owners: tuple[str, ...] = ("Sustenaut",)
     requesters: tuple[str, ...] = ()
@@ -117,6 +119,7 @@ def settings(env: Mapping[str, str]) -> Settings:
         google_reader=env.get("CONVERGENCE_GOOGLE_READER", ""),
         google_read_token=Path(env.get("CONVERGENCE_GOOGLE_READ_TOKEN_FILE", "/var/run/secrets/google-read/token")),
         site=env.get("CONVERGENCE_SITE", "https://convergence.sustenaut.eu").rstrip("/"),
+        console=env.get("CONVERGENCE_CONSOLE", "https://console.sustenaut.eu").rstrip("/"),
         request_hours=hours, request_owners=owners, requesters=requesters,
         run_poll_ms=int(env.get("CONVERGENCE_RUN_POLL_MS", "2000")), image=env.get("CONVERGENCE_IMAGE", ""),
         executor=executor, walk_secrets=walk_secrets)

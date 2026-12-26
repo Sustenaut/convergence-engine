@@ -2,9 +2,9 @@
   "name": "convergence-run-page",
   "private": true,
   "type": "module",
-  "description": "The convergence engine's live run page: React on @sustenaut/ui, bundled into src/convergence/static/ (run.js, run.css; freezes.js for /freezes) when the image is built.",
+  "description": "The convergence engine's live run page: React on @sustenaut/ui, bundled into src/convergence/static/ (run.js, run.css) when the image is built.",
   "scripts": {
-    "build": "esbuild src/main.tsx --bundle --minify --jsx=automatic --format=iife --target=es2022 --define:process.env.NODE_ENV=\\\"production\\\" --outfile=../src/convergence/static/run.js && esbuild src/freezes-main.ts --bundle --minify --format=iife --target=es2022 --outfile=../src/convergence/static/freezes.js && tailwindcss -i src/run.css -o ../src/convergence/static/run.css --minify",
+    "build": "esbuild src/main.tsx --bundle --minify --jsx=automatic --format=iife --target=es2022 --define:process.env.NODE_ENV=\\\"production\\\" --outfile=../src/convergence/static/run.js && tailwindcss -i src/run.css -o ../src/convergence/static/run.css --minify",
     "typecheck": "tsc --noEmit -p .",
     "test": "npm run typecheck && vitest run"
   },

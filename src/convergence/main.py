@@ -167,7 +167,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                     image=os.environ["CONVERGENCE_RELEASE_IMAGE"], engine_url=s.site)
         releases.on_verified = cuts.start
         threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
-    return create_app(engine, walks, approvals, callers, site=s.site, runs=runs,
+    return create_app(engine, walks, approvals, callers, site=s.site, console=s.console, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
                       freezes=freezes, waves=waves)

@@ -577,7 +577,7 @@ def called(world: World, call: str, token: str, operation: str) -> None:
     assert (call, token, operation) in world.caller.calls, world.caller.calls
 
 
-# --- The freezes page
+# --- The engine's pages
 
 SITE = "https://convergence.example"
 KEY = b"freezes-test-key"
@@ -600,13 +600,7 @@ def _client(world: World, freezes: Any) -> Any:
                     base_env={})
     return TestClient(create_app(engine, Journals(world.storage), Approvals(engine, Ledger(world.storage),
                                  log=lambda line: None), console_of("owner@example.eu"), site=SITE,
-                                 key=KEY, freezes=freezes, releases=world.releases), follow_redirects=False)
-
-
-def _token(*parts: str) -> str:
-    import hashlib
-    import hmac
-    return hmac.new(KEY, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
+                                 console="https://console.example", key=KEY, freezes=freezes, releases=world.releases), follow_redirects=False)
 
 
 def _headers(world: World) -> dict[str, str]:
@@ -630,47 +624,19 @@ def _client_of(world: World) -> Any:
     return world.client
 
 
-@when("I open /freezes")
-def open_page(world: World) -> None:
-    world.answer = _client_of(world).get("/freezes", headers=_headers(world))
+@when(parsers.re(r"I open (?P<path>/\S+)"))
+def open_page(world: World, path: str) -> None:
+    world.answer = _client_of(world).get(path, headers=_headers(world))
 
 
-@when("I open /freezes as JSON")
-def open_json(world: World) -> None:
-    world.answer = _client_of(world).get("/freezes", headers={**_headers(world), "accept": "application/json"})
+@when("I post to /freezes")
+def post_form(world: World) -> None:
+    world.answer = _client_of(world).post("/freezes", headers=_headers(world))
 
 
-@then(parsers.parse('the page offers "{label}"'))
-def offers(world: World, label: str) -> None:
-    assert f"<button>{label}</button>" in world.answer.text, world.answer.text
-
-
-@then(parsers.parse('the page says "{text}"'))
-def page_says(world: World, text: str) -> None:
-    assert text in world.answer.text, world.answer.text
-
-
-@when(parsers.parse('I press Freeze with {minutes:d} minutes because "{reason}"'))
-def press_freeze(world: World, minutes: int, reason: str) -> None:
-    world.answer = _client_of(world).post("/freezes", headers=_headers(world), data={
-        "repository": AUTH, "minutes": str(minutes), "reason": reason,
-        "token": _token("freeze", "owner@example.eu", AUTH)})
-
-
-@when(parsers.parse('I press Unfreeze of "{freeze_id}"'))
-def press_unfreeze(world: World, freeze_id: str) -> None:
-    world.answer = _client_of(world).post(f"/freezes/{freeze_id}/unfreeze", headers=_headers(world),
-                                          data={"token": _token("unfreeze", "owner@example.eu", freeze_id)})
-
-
-@when(parsers.parse("I post {form} to {path}"))
-def post_form(world: World, form: str, path: str) -> None:
-    from urllib.parse import parse_qsl
-    data = dict(parse_qsl(form, keep_blank_values=True))
-    if data.get("token") == "good":
-        kind = {"/freezes": "freeze", "/freezes/windows": "window"}.get(path) or path.rsplit("/", 1)[1]
-        data["token"] = _token(kind, "owner@example.eu", data.get("repository") or path.split("/")[2])
-    world.answer = _client_of(world).post(path, headers=_headers(world), data=data)
+@then(parsers.parse('it leads to "{address}"'))
+def leads_to(world: World, address: str) -> None:
+    assert world.answer.headers["location"] == address
 
 
 @then(parsers.parse("the answer is {status:d}"))
@@ -681,35 +647,6 @@ def answer_is(world: World, status: int) -> None:
 @then(parsers.parse('the answer says "{text}"'))
 def answer_says(world: World, text: str) -> None:
     assert text in world.answer.text, world.answer.text
-
-
-@then(parsers.parse('the JSON\'s current freeze is none, and the ended one is "{state}"'))
-def json_view(world: World, state: str) -> None:
-    view = world.answer.json()
-    assert view["current"] is None and view["ended"][0]["state"] == state, view
-    assert view["declared"][AUTH]["max_minutes"] == 30
-
-
-@then(parsers.parse('the page has a clock to "{until}", runs /static/freezes.js, and refreshes every {seconds:d} s '
-                    'without script'))
-def page_follows(world: World, until: str, seconds: int) -> None:
-    text = world.answer.text
-    assert f'<p id="freeze-clock" data-until="{until}" data-every="{seconds}"></p>' in text, text
-    assert text.endswith('<script src="/static/freezes.js"></script></html>'), text
-    assert f'<noscript><meta http-equiv="refresh" content="{seconds}"></noscript>' in text, text
-
-
-@then("the page's policy lets it run its own script and read this site")
-def page_policy(world: World) -> None:
-    policy = world.answer.headers["content-security-policy"]
-    assert "script-src 'self'" in policy and "connect-src 'self'" in policy, policy
-
-
-@then("the page has no clock and runs no script")
-def page_still(world: World) -> None:
-    text = world.answer.text
-    assert "freeze-clock" not in text and "<script" not in text and "refresh" not in text, text
-    assert "script-src" not in world.answer.headers["content-security-policy"]
 
 
 # --- Admin windows
@@ -829,21 +766,6 @@ def automatic_not_admitted(world: World, namespace: str) -> None:
 @then(parsers.parse('the person\'s Fulfil Job in "{namespace}" does not'))
 def other_not_admitted(world: World, namespace: str) -> None:
     assert "sustenaut/role" not in _pod_labels(world, "person", namespace)
-
-
-@when(parsers.parse('I press Open an admin window with {minutes:d} minutes because "{reason}"'))
-def press_open(world: World, minutes: int, reason: str) -> None:
-    world.answer = _client_of(world).post("/freezes/windows", headers=_headers(world), data={
-        "repository": AUTH, "minutes": str(minutes), "reason": reason,
-        "token": _token("window", "owner@example.eu", AUTH)})
-    world.freezes.wait()
-
-
-@when(parsers.parse('I press Close of "{window_id}"'))
-def press_close(world: World, window_id: str) -> None:
-    world.answer = _client_of(world).post(f"/freezes/{window_id}/close", headers=_headers(world),
-                                          data={"token": _token("close", "owner@example.eu", window_id)})
-    world.freezes.wait()
 
 
 # --- A Job watched as it goes, and /operations

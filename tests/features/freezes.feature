@@ -406,140 +406,25 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the automatic run's Job in "auth" does not
       And the person's Fulfil Job in "notifier" does not
 
-  Rule: The freezes page
+  Rule: The freezes page moved to the console
 
-    Scenario: Signed in, I freeze from the page, see its steps, and unfreeze
+    Scenario Outline: An old address leads to the console's tab
       Given I am signed in with the role convergence
-      When I open /freezes
-      Then the page offers "Freeze auth"
-      And the page says "A laptop deploy walk of the unit reopens the admin tunnel"
-      And the page says "the freeze never ends by itself, and past it auth turns red until someone presses Unfreeze"
-      And the page says "Time estimate (minutes)"
-      When I press Freeze with 15 minutes because "switch"
-      Then the answer is 303
-      Given the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
-      When I open /freezes
-      Then the page offers "Unfreeze auth"
-      And the page says "step: realms done"
-      When I press Unfreeze of "f1"
-      Then the answer is 303
-      Given the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
-      When I open /freezes as JSON
-      Then the JSON's current freeze is none, and the ended one is "ended"
-
-    Scenario: Not signed in, the page shows Freeze and Unfreeze unusable
-      When I open /freezes
-      Then the page says "Sign in with the role convergence to freeze"
-      Given Sustenaut/auth is frozen
-      When I open /freezes
-      Then the page says "Sign in with the role convergence to unfreeze"
-      Given it is 2026-12-21T12:16:00Z
-      When I open /freezes
-      Then the page says "Past its end at 2026-12-21T12:15:00Z: unfreeze it."
-
-    Scenario: While a freeze is current the page follows it, and counts down to its end
-      Given Sustenaut/auth is frozen
-      When I open /freezes
-      Then the page has a clock to "2026-12-21T12:15:00Z", runs /static/freezes.js, and refreshes every 20 s without script
-      And the page's policy lets it run its own script and read this site
-      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
-      When owner@example.eu unfreezes "f1"
-      And I open /freezes
-      Then the page has no clock and runs no script
-
-    Scenario: A failed unfreeze shows why and Unfreeze again; the ended list keeps why
-      Given the cluster refuses the Jobs' logs
-      And the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
-      And I am signed in with the role convergence
-      When I press Freeze with 15 minutes because "switch"
-      And the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
-      And I open /freezes
-      Then the page offers "Unfreeze again"
-      And the page says "no verdict"
-      Given the cluster answers the Jobs' logs
-      When owner@example.eu unfreezes "f1"
-      And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
-      And I open /freezes
-      Then the page says "then the unfreeze Job: no verdict"
-
-    Scenario Outline: The page's forms refuse what they cannot take
-      Given I am signed in with the role convergence
-      When I post <form> to <path>
-      Then the answer is <status>
-      And the answer says "<said>"
+      When I open <old>
+      Then the answer is 302
+      And it leads to "https://console.example/maintenance?tab=<tab>"
 
       Examples:
-        | form                                                     | path                  | status | said                                  |
-        | repository=Sustenaut/auth&minutes=5&reason=x&token=bad  | /freezes              | 403    | the form has expired                  |
-        | repository=Sustenaut/auth&minutes=x&reason=x&token=good | /freezes              | 409    | lasts 1 to 30 minutes                 |
-        | token=bad                                                | /freezes/f1/unfreeze  | 403    | the form has expired                  |
-        | token=good                                               | /freezes/f1/unfreeze  | 409    | that freeze is not current            |
+        | old         | tab   |
+        | /freezes    | state |
+        | /fleet-runs | runs  |
 
-    Scenario: An engine that freezes nothing says so
-      Given an engine without freezes, and I am signed in with the role convergence
-      When I open /freezes
-      Then the answer is 503
-      When I post repository=Sustenaut/auth&minutes=5&reason=x&token=good to /freezes
-      Then the answer is 503
-      When I post token=good to /freezes/f1/unfreeze
-      Then the answer is 503
+    Scenario: Its forms are gone
+      Given I am signed in with the role convergence
+      When I post to /freezes
+      Then the answer is 405
 
-    Scenario: Signed in, I open an admin window from the page, see it, and close it
-      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
-      And the Job "window-f1" will end "Complete" saying "verdict: open"
-      And I am signed in with the role convergence
-      When I open /freezes
-      Then the page offers "Open an admin window"
-      And the page says "Its admin tunnel is closed by default"
-      When I press Open an admin window with 10 minutes because "fix a client"
-      Then the answer is 303
-      When I open /freezes
-      Then the page says "auth admin window: open"
-      And the page offers "Close the admin window"
-      And the page has a clock to "2026-12-21T12:10:00Z", runs /static/freezes.js, and refreshes every 20 s without script
-      Given the Job "close-f1-1" will end "Failed" saying "verdict: not closed: 403"
-      When I press Close of "f1"
-      Then the answer is 303
-      When I open /freezes
-      Then the page offers "Close again"
-      And the page says "not closed: not closed: 403"
-      Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
-      When I press Close of "f1"
-      And I open /freezes
-      Then the page says "auth admin window"
-      And the page offers "Open an admin window"
-
-    Scenario: Not signed in, the page shows Open and Close unusable
-      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
-      When I open /freezes
-      Then the page says "Sign in with the role convergence to open one"
-      Given the Job "window-f1" will end "Complete" saying "verdict: open"
-      When owner@example.eu opens an admin window of Sustenaut/auth for 10 minutes because "fix a client"
-      And I open /freezes
-      Then the page says "Sign in with the role convergence to close it"
-
-    Scenario Outline: The window forms refuse what they cannot take
-      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
-      And I am signed in with the role convergence
-      When I post <form> to <path>
-      Then the answer is <status>
-      And the answer says "<said>"
-
-      Examples:
-        | form                                                     | path                  | status | said                              |
-        | repository=Sustenaut/auth&minutes=5&reason=x&token=bad  | /freezes/windows      | 403    | the form has expired              |
-        | repository=Sustenaut/auth&minutes=x&reason=x&token=good | /freezes/windows      | 409    | Not opened: an admin window of    |
-        | token=bad                                                | /freezes/f1/close     | 403    | the form has expired              |
-        | token=good                                               | /freezes/f1/close     | 409    | Not closed: that admin window     |
-
-    Scenario: An engine that freezes nothing opens and closes no window
-      Given an engine without freezes, and I am signed in with the role convergence
-      When I post repository=Sustenaut/auth&minutes=5&reason=x&token=good to /freezes/windows
-      Then the answer is 503
-      When I post token=good to /freezes/f1/close
-      Then the answer is 503
-
-  Rule: A Job is watched as it goes, on the page and in /operations
+  Rule: A Job is watched as it goes, in /operations
 
     Scenario: Opening a window shows each stage of its Job, from the pod waiting to the verdict
       Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
@@ -552,9 +437,6 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the operation is "running" at "Open: Script run"
       When the Job has printed "step: selector removed"
       Then the operation is "running" at "Open: Script run (step: selector removed)"
-      When I open /freezes
-      Then the page has a clock to "2026-12-21T12:10:00Z", runs /static/freezes.js, and refreshes every 2 s without script
-      And the page says "step: selector removed"
       When the Job "window-f1" ends "Complete" saying "verdict: open"
       Then the operation is "running" at "Open until 2026-12-21T12:10:00Z"
       And the operation's steps are "Open: Job made done, Open: Container started done, Open: Script run done, Open: Verdict read done"
@@ -575,9 +457,9 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the operation is "failed" at "Not closed"
       And the operation's step "Open: Container started" says "its Job failed (BackoffLimitExceeded)"
       And the operation's step "Close: Verdict read" says "not closed: the API server said 403"
-      And the operation's "retry" is {"action": "window.close", "href": "/freezes/f1/close"}
+      And the operation's "retry" is {"action": "window.close", "href": "/console/maintenance/windows/f1/close"}
       Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
-      When I press Close of "f1"
+      When the console sends close of the window "f1"
       Then the operation is "done" at "Ended"
       And the operation's step "Close (2): Verdict read" says "closed"
       And no two of the operation's steps have the same name
