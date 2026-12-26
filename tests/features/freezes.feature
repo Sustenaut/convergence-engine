@@ -631,3 +631,101 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       When the console asks for the freezes
       Then the answer is 503
       And the answer says "This engine freezes nothing"
+
+  Rule: The console starts jobs and follows their runs, whatever they are
+
+    Scenario: The jobs say what they ask, and are blocked while one of them is on
+      Given I am signed in with the role convergence
+      And release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When the console asks for the jobs
+      Then the job "window.open" asks for "repository, minutes, reason" and is not blocked
+      And the job "freeze.start" asks for "repository, minutes, reason" and is not blocked
+      Given the Job "window-f1" will end "Complete" saying "verdict: open"
+      When the console starts "window.open" with {"repository": "Sustenaut/auth", "minutes": 10, "reason": "fix a client"}
+      And the console asks for the jobs
+      Then the job "freeze.start" is blocked: "Admin window of auth is on. End it first, or wait until it ends."
+
+    Scenario: A declaration without a tunnel offers no admin window
+      Given I am signed in with the role convergence
+      When the console asks for the jobs
+      Then the job "window.open" is blocked: "No state repository declares an admin tunnel."
+
+    Scenario: A window is started, seen and closed as a run
+      Given I am signed in with the role convergence
+      And release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      When the console starts "window.open" with {"repository": "Sustenaut/auth", "minutes": 10, "reason": "fix a client"}
+      Then the answer is the run "window:f1"
+      And the run "window:f1" is "running" at "Open until 2026-12-21T12:10:00Z", and may be asked "Close the admin window"
+      Given the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      When the console asks "close" of the run "window:f1"
+      Then the answer is the run "window:f1"
+      And the run "window:f1" is "done" at "Ended", and may be asked ""
+
+    Scenario: A freeze is started and ended as a run
+      Given I am signed in with the role convergence
+      And the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
+      When the console starts "freeze.start" with {"repository": "Sustenaut/auth", "minutes": 15, "reason": "switch"}
+      Then the run "freeze:f1" is "running" at "Frozen until 2026-12-21T12:15:00Z", and may be asked "Unfreeze auth"
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When the console asks "unfreeze" of the run "freeze:f1"
+      Then the run "freeze:f1" is "done" at "Ended", and may be asked ""
+
+    Scenario: A window that did not close may be closed again
+      Given I am signed in with the role convergence
+      And release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      And the Job "close-f1-1" will end "Failed" saying "not closed"
+      When the console starts "window.open" with {"repository": "Sustenaut/auth", "minutes": 10, "reason": "fix a client"}
+      And the console asks "close" of the run "window:f1"
+      Then the run "window:f1" is "failed" at "Not closed", and may be asked "Close again"
+
+    Scenario: A window is cancelled while it opens
+      Given I am signed in with the role convergence
+      And release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When the console opens an admin window, and its Job "window-f1" is running
+      Then the run "window:f1" may be asked "Cancel"
+      Given the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      When the console asks "cancel" of the run "window:f1"
+      Then the answer is the run "window:f1"
+      When the Job "window-f1" ends "Complete" saying "verdict: open"
+      Then the run "window:f1" is "stopped" at "Cancelled", and may be asked ""
+
+    Scenario Outline: What a job does not ask for, or take, is refused: <values>
+      Given I am signed in with the role convergence
+      And release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      When the console starts "window.open" with <values>
+      Then the answer is 409, refused: "<refused>"
+
+      Examples:
+        | values                                                                             | refused                                     |
+        | null                                                                               | The values are missing                      |
+        | {"repository": "Sustenaut/auth", "minutes": 10, "reason": "x", "unit": "auth"}     | This job does not ask for unit              |
+        | {"repository": "Sustenaut/data", "minutes": 10, "reason": "x"}                     | Of: choose one of auth                      |
+        | {"repository": "Sustenaut/auth", "minutes": 31, "reason": "x"}                     | Minutes: a whole number from 1 to 30        |
+        | {"repository": "Sustenaut/auth", "minutes": "10", "reason": "x"}                   | Minutes: a whole number from 1 to 30        |
+        | {"repository": "Sustenaut/auth", "minutes": 10, "reason": " "}                     | Why: write up to 200 characters             |
+
+    Scenario: What is not on the list, or not possible now, is refused
+      Given I am signed in with the role convergence
+      When the console starts "shell.run" with {}
+      Then the answer is 404, refused: "There is no job shell.run"
+      When the console asks "close" of the run "window:f9"
+      Then the answer is 404, refused: "There is no run window:f9"
+      Given the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
+      When the console starts "freeze.start" with {"repository": "Sustenaut/auth", "minutes": 15, "reason": "switch"}
+      And the console asks "cancel" of the run "freeze:f1"
+      Then the answer is 409, refused: "Freeze of auth can't be asked that now. It is: Frozen until 2026-12-21T12:15:00Z"
+
+    Scenario: What the freezer itself refuses is said in its words
+      Given I am signed in with the role convergence
+      And an access change is in flight
+      When the console starts "freeze.start" with {"repository": "Sustenaut/auth", "minutes": 15, "reason": "switch"}
+      Then the answer is 409, refused beginning "not frozen: "
+
+    Scenario: A run that moved on between the look and the press is refused in the freezer's words
+      Given I am signed in with the role convergence
+      And the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
+      When the console starts "freeze.start" with {"repository": "Sustenaut/auth", "minutes": 15, "reason": "switch"}
+      And the console asks "unfreeze" of the run "freeze:f1", as another person's Unfreeze has just begun
+      Then the answer is 409, refused: "it is unfreezing: wait for it"

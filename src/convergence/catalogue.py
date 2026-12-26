@@ -1,0 +1,217 @@
+"""The jobs a person can start from the console, and their runs: one shape for every job, so that
+the console draws a new one with no change of its own. For the person whose token the console's
+server passes on; page.py's gate has checked it, and that they hold the role `convergence`.
+
+    GET  /console/jobs                    every job, and what it asks
+    POST /console/jobs/ID/start           {"values": {...}}: its run
+    GET  /console/jobs/runs               every run, as /operations gives them (operations.py)
+    POST /console/jobs/runs/ID/DO         one of the run's `can`: cancel, close, unfreeze, again
+
+    {"format": "jobs/1", "problem": "", "jobs": [{
+        "id": "window.open", "title": "Open an admin window", "help": "...", "words": ["tunnel"],
+        "area": "jobs", "permission": "maintenance-operate", "care": "danger", "cancel": "undoes",
+        "when": "", "next": "", "blocked": "",
+        "asks": [{"name": "minutes", "kind": "number", "label": "Minutes", "help": "...",
+                  "min": 1, "max": 60, "start": 15}, ...],
+        "question": {"title": "Open an admin window of {repository}?", "lines": ["..."], "note": "",
+                     "confirm": "Open the window"}}]}
+
+The list is closed: what is not on it can't be started, and a value that is not one a job asks for
+is refused here, whatever the console showed. A choice's option may lower another field's `max`
+(`{"value", "label", "max": {"minutes": 30}}`). `{name}` in a question stands for the value given,
+as its option's label.
+
+- `care`: "reads" changes nothing; "changes" asks first; "danger" stops something for others too.
+- `cancel`: "undoes" ends what is under way, then undoes it; "none" can't be stopped from here.
+- `permission` is what starting it takes. Each is the role `convergence` until permission sets
+  hold them (Sustenaut/auth#75).
+
+What the engine will not do is 409 with `refused`, in words a person can act on. With the runs
+comes `holds`: what is open now, as /busy says it (busy.py), which the engine's own deploy waits for.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from . import operations
+from .freezes import Refused
+from .maintenance import asked
+
+FORMAT = "jobs/1"
+PREFIX = "/console/jobs"
+USUAL = 15  # minutes a freeze or a window is offered with
+REASON = 200  # characters
+WHY = "One line, kept in the journal beside your address, so that the team knows what is going on."
+
+
+def _terms(declared: dict[str, Any], minutes: str) -> list[dict[str, Any]]:
+    """What a freeze and a window ask: of what, for how long, and why."""
+    most = max((d["max_minutes"] for d in declared.values()), default=1)
+    return [{"name": "repository", "kind": "choice", "label": "Of", "help": "",
+             "options": [{"value": repository, "label": d["what"], "max": {"minutes": d["max_minutes"]}}
+                         for repository, d in sorted(declared.items())]},
+            {"name": "minutes", "kind": "number", "label": "Minutes", "help": minutes, "min": 1, "max": most,
+             "start": min(USUAL, most)},
+            {"name": "reason", "kind": "text", "label": "Why", "help": WHY, "max": REASON}]
+
+
+def _of_freezes(view: dict[str, Any]) -> list[dict[str, Any]]:
+    current = operations.of_freeze(view["current"]) if view["current"] else None
+    blocked = f"{current['title']} is on. End it first, or wait until it ends." if current else ""
+    windows = {repository: d for repository, d in view["declared"].items() if d["tunnel"]}
+    both = {"area": operations.AREA, "permission": operations.PERMISSION, "care": "danger", "cancel": "undoes",
+            "when": "", "next": ""}
+    return [
+        {**both, "id": "window.open", "title": "Open an admin window",
+         "help": "Opens the sign-in service's admin tunnel for a set time, so that you can work on it from a laptop. "
+                 "Access changes go on meanwhile.",
+         "words": ["tunnel", "keycloak", "auth", "close"],
+         "blocked": blocked or ("" if windows else "No state repository declares an admin tunnel."),
+         "asks": _terms(windows, "The engine closes the window after this long. You can close it sooner."),
+         "question": {"title": "Open an admin window of {repository}?", "confirm": "Open the window", "note": "",
+                      "lines": ["Its admin tunnel opens for {minutes} min, then the engine closes it.",
+                                "The journal says why: {reason}"]}},
+        {**both, "id": "freeze.start", "title": "Freeze account changes",
+         "help": "Stops every change to accounts, clients and permissions while the sign-in service is updated. "
+                 "People can still sign in.",
+         "words": ["lock", "auth", "update", "thaw"],
+         "blocked": blocked or ("" if view["declared"] else "No state repository declares a freeze."),
+         "asks": _terms(view["declared"], "How long you think it takes. It is a reminder: the freeze stays until "
+                                          "someone presses Unfreeze."),
+         "question": {"title": "Freeze {repository}?", "confirm": "Freeze",
+                      "lines": ["Access changes wait until it ends.",
+                                "Its deploy workflow is off, and no run of it starts.",
+                                "It does not end by itself. After {minutes} min, {repository} turns red until someone "
+                                "presses Unfreeze."],
+                      "note": "Start no deploy of it from a laptop meanwhile: that would open the admin tunnel "
+                              "again."}}]
+
+
+def _when(run: dict[str, Any]) -> str:
+    days = ", ".join(d.capitalize() for d in run["days"]) or "Every day"
+    said = [f"{days} at {', '.join(run['at'])} UTC"] if run["at"] else []
+    said += [f"When {', '.join(run['changed'])} changes"] if run["changed"] else []
+    return ". ".join(said) or "Only when someone runs it"
+
+
+def _of_fleet_run(run: dict[str, Any]) -> dict[str, Any]:
+    name = run["name"]
+    going = any(row["state"] in operations.fleetruns.OPEN for row in run["rows"])
+    return {"id": f"fleet-run.{name}", "title": f"Run {name} now", "help": run["description"], "words": ["fleet run"],
+            "area": operations.AREA, "permission": operations.PERMISSION, "care": "changes", "cancel": "none",
+            "when": _when(run), "next": run["next"], "asks": [],
+            "blocked": f"A run of {name} is going: wait for it to end." if going else "",
+            "question": {"title": f"Run {name} now?", "confirm": "Run it now", "note": "",
+                         "lines": ["It starts the workflow on GitHub, as at its own time. Its next time stays as it "
+                                   "is, and the journal says that you started it."]}}
+
+
+def document(freezes: Any, fleet_runs: Any) -> dict[str, Any]:
+    """Every job this engine can start now, and what is wrong with the files that declare them."""
+    jobs, wrong = [], []
+    if freezes is not None:
+        view = freezes.view()
+        jobs += _of_freezes(view)
+        wrong.append(view["problem"])
+    if fleet_runs is not None:
+        jobs += [_of_fleet_run(run) for run in fleet_runs.view()]  # reads the files: their problem is this look's
+        wrong.append(fleet_runs.problem)
+    return {"format": FORMAT, "jobs": jobs, "problem": " ".join(w for w in wrong if w)}
+
+
+def problem(asks: list[dict[str, Any]], values: Any) -> str:
+    """Why `values` do not answer what a job asks, or ""."""
+    if not isinstance(values, dict):
+        return "The values are missing"
+    unknown = sorted(set(values) - {a["name"] for a in asks})
+    if unknown:
+        return f"This job does not ask for {', '.join(unknown)}"
+    most = {}
+    for ask in asks:  # a choice may lower what a later field takes
+        given = values.get(ask["name"])
+        label = ask["label"]
+        if ask["kind"] == "choice":
+            option = next((o for o in ask["options"] if o["value"] == given), None)
+            if option is None:
+                return f"{label}: choose one of {', '.join(o['label'] for o in ask['options'])}"
+            most.update(option["max"])
+        elif ask["kind"] == "number":
+            top = min(ask["max"], most.get(ask["name"], ask["max"]))
+            if type(given) is not int or not ask["min"] <= given <= top:
+                return f"{label}: a whole number from {ask['min']} to {top}"
+        elif not isinstance(given, str) or not given.strip() or len(given) > ask["max"]:
+            return f"{label}: write up to {ask['max']} characters"
+    return ""
+
+
+def add(app: FastAPI, freezes: Any, waves: Any, fleet_runs: Any, address_of: Callable[[Request], str],
+        headers: dict[str, str], holds: Callable[[], list[dict[str, str]]], clock: Callable[[], float]) -> None:
+    """The catalogue's paths, added to the engine's own; `holds` gives /busy's open work."""
+
+    def answer(body: dict[str, Any], status: int = 200) -> JSONResponse:
+        return JSONResponse(body, status_code=status, headers=headers)
+
+    def runs() -> list[dict[str, Any]]:
+        return operations.document(freezes, waves, fleet_runs, clock())["operations"]
+
+    def begun(run: str) -> JSONResponse:
+        return answer({"run": next(o for o in runs() if o["id"] == run)})
+
+    def fleet(name: str, by: str) -> str:
+        """Run now of a fleet run: the id of its run."""
+        refused = fleet_runs.run_now(name, by)
+        if refused:
+            raise Refused(refused)
+        with fleet_runs.lock:
+            return operations.start_id([row for row in fleet_runs.rows if row["run"] == name][-1])
+
+    @app.get(PREFIX)
+    def listed() -> JSONResponse:
+        return answer(document(freezes, fleet_runs))
+
+    @app.get(f"{PREFIX}/runs")
+    def ran() -> JSONResponse:
+        return answer({"format": operations.FORMAT, "operations": runs(), "holds": holds()})
+
+    @app.post(f"{PREFIX}/{{id_}}/start")
+    def start(id_: str, request: Request, body: dict[str, Any] = Depends(asked)) -> JSONResponse:
+        job = next((j for j in document(freezes, fleet_runs)["jobs"] if j["id"] == id_), None)
+        if job is None:
+            return answer({"refused": f"There is no job {id_}"}, 404)
+        values = body.get("values")
+        refused = job["blocked"] or problem(job["asks"], values)
+        if refused:
+            return answer({"refused": refused}, 409)
+        by = address_of(request)
+        try:
+            if id_.startswith("fleet-run."):
+                return begun(fleet(id_.removeprefix("fleet-run."), by))
+            ask = freezes.open_window if id_ == "window.open" else freezes.freeze
+            made = ask(values["repository"], values["minutes"], values["reason"], by)
+        except Refused as e:
+            return answer({"refused": str(e)}, 409)
+        return begun(f"{made['kind']}:{made['id']}")
+
+    @app.post(f"{PREFIX}/runs/{{id_}}/{{do}}")
+    def act(id_: str, do: str, request: Request) -> JSONResponse:
+        run = next((o for o in runs() if o["id"] == id_), None)
+        if run is None:
+            return answer({"refused": f"There is no run {id_}"}, 404)
+        if do not in [c["do"] for c in run["can"]]:
+            return answer({"refused": f"{run['title']} can't be asked that now. It is: {run['step']}"}, 409)
+        by, kind, ref = address_of(request), run["kind"], id_.split(":", 1)[1]
+        try:
+            if do == "again":
+                return begun(fleet(run["action"].removeprefix("fleet-run."), by))
+            if do == "cancel":
+                freezes.cancel(kind, ref, by)
+            else:
+                (freezes.close_window if do == "close" else freezes.unfreeze)(ref, by)
+        except Refused as e:
+            return answer({"refused": str(e)}, 409)
+        return begun(id_)

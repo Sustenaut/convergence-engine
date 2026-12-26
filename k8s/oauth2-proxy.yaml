@@ -91,6 +91,9 @@ spec:
             - --skip-auth-route=POST=^/console/maintenance/freezes/[0-9A-Za-z-]+/(unfreeze|cancel)$
             - --skip-auth-route=POST=^/console/maintenance/windows/[0-9A-Za-z-]+/(close|cancel)$
             - --skip-auth-route=POST=^/console/maintenance/fleet-runs/[0-9a-z-]+/run$
+            - --skip-auth-route=GET=^/console/jobs(/runs)?$
+            - --skip-auth-route=POST=^/console/jobs/[0-9a-z.-]+/start$
+            - --skip-auth-route=POST=^/console/jobs/runs/[0-9A-Za-z:-]+/[0-9a-z-]+$
             # pubrules' audit workflow's run (audits.py): its OIDC bearer token alone.
             - --skip-auth-route=POST=^/audit-commits$
             # pubrules' release workflow's run (releases.py): its OIDC bearer token alone.

@@ -310,3 +310,42 @@ Feature: Fleet runs, started by the engine at their times
     When the fleet runner looks at 2026-12-18T02:42:00Z
     Then "fleet-nightly.yml" was dispatched 1 time
     And no fleet facts were put
+
+  # --- As jobs, with their runs --------------------------------------------------------------
+
+  Scenario: A fleet run is a job, blocked while it goes, and each start is a run
+    Given the clock says 2026-12-18T01:00:00Z
+    When "ops@example.com" at the console lists the jobs
+    Then the job "fleet-run.nightly" runs "Every day at 02:41 UTC", next at "2026-12-18T02:41:00Z", blocked: ""
+    When "ops@example.com" at the console starts the job "fleet-run.nightly"
+    Then the run given is "asked" at "GitHub was asked to start it", by "ops@example.com" because "Run now", and may be asked ""
+    When "ops@example.com" at the console lists the jobs
+    Then the job "fleet-run.nightly" runs "Every day at 02:41 UTC", next at "2026-12-18T02:41:00Z", blocked: "A run of nightly is going: wait for it to end."
+
+  Scenario: A start that GitHub refused is failed, and may be started again
+    Given the clock says 2026-12-18T01:00:00Z
+    And GitHub refuses the next dispatch
+    When "ops@example.com" at the console starts the job "fleet-run.nightly"
+    Then the press is refused with 409
+    When "ops@example.com" at the console lists the runs
+    Then the newest run is "failed" at "Not started", and may be asked "Run nightly again"
+    Given the clock says 2026-12-18T01:01:00Z
+    When "ops@example.com" at the console asks "again" of the newest run
+    Then the run given is "asked" at "GitHub was asked to start it", by "ops@example.com" because "Run now", and may be asked ""
+    When "ops@example.com" at the console lists the runs
+    Then 2 runs are listed, the older one with nothing to ask
+
+  Scenario Outline: What GitHub says of a run is said as a person says it: <github>
+    Given release-state declares the fleet run "wave" of "Sustenaut/release-controlplane/.github/workflows/release-wave.yml", by hand
+    When "ops@example.com" at the console presses Run wave now at 2026-12-18T10:00:00Z
+    Given GitHub shows the engine's run 501 of "release-wave.yml", created at 2026-12-18T10:00:03Z, "in_progress"
+    And GitHub's run 501 ended "<github>"
+    When the fleet runner looks at 2026-12-18T11:00:00Z
+    And "ops@example.com" at the console lists the runs
+    Then the run of "wave" ended "<state>" at "<step>", at 2026-12-18T11:00:00Z, because "<why>"
+
+    Examples:
+      | github    | state   | step                | why                    |
+      | success   | done    | Done                |                        |
+      | cancelled | stopped | Cancelled on GitHub |                        |
+      | timed_out | failed  | Failed              | GitHub says: timed_out |

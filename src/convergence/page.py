@@ -83,7 +83,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import busy, maintenance, operations
+from . import busy, catalogue, maintenance, operations
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -969,13 +969,14 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def running(request: Request) -> Response:
         """What runs or lately ended (operations.py), for the console: JSON, and 304 with no body
         while nothing changed since the ETag the caller has."""
-        body = json.dumps(operations.document(freezes, waves, clock()), sort_keys=True).encode()
+        body = json.dumps(operations.document(freezes, waves, fleet_runs, clock()), sort_keys=True).encode()
         tag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
         if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})
         return Response(body, media_type="application/json", headers={**HEADERS, "ETag": tag})
 
     maintenance.add(app, freezes, fleet_runs, address_of, HEADERS, lambda: open_now()["open"])
+    catalogue.add(app, freezes, waves, fleet_runs, address_of, HEADERS, lambda: open_now()["open"], clock)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")
     async def cancel_need(id_: str, name: str, request: Request) -> JSONResponse:

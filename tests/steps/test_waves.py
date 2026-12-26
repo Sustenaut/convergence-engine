@@ -6,8 +6,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -75,9 +77,10 @@ class WaveWorld:
                            lambda: "ghs_members", lambda: "ghs_read", Ledger(b.storage, head=HEAD, name="wave.json"),
                            clock=lambda: b.now, log=rel.lines.append)
         self.waves.start()
+        self.fleet = SimpleNamespace(lock=threading.Lock(), rows=[])
         self.client = TestClient(create_app(b.engine, Journals(b.storage), b.approvals, b.callers, site=SITE,
                                             key=b"k" * 32, clock=lambda: b.now, releases=rel.releases,
-                                            cuts=self.cuts, waves=self.waves))
+                                            cuts=self.cuts, waves=self.waves, fleet_runs=self.fleet))
 
     def headers(self, **changed) -> dict:
         return {"Authorization": f"Bearer {self.rel.base.token(**{**self.claims, **changed})}",
@@ -636,3 +639,17 @@ def wave_shown_why(ww: WaveWorld, shown: dict, state: str, step: str, why: str) 
 @then("its packages are shown:")
 def packages_shown(shown: dict, datatable: list[list[str]]) -> None:
     assert [[s["name"], s["state"], s["said"]] for s in shown["steps"]] == datatable[1:]
+
+
+@given(parsers.parse('"{email}" pressed Run now for its run, which is "{state}"'))
+def pressed_run_now(ww: WaveWorld, email: str, state: str) -> None:
+    ended = {} if state == "in_progress" else {"ended_at": "2026-12-26T10:00:00Z"}
+    ww.fleet.rows.append({"run": "wave", "kind": "person", "by": email, "at": "2026-12-26T09:00:00Z", "state": state,
+                          "workflow": f"{CONTROLPLANE}/.github/workflows/release-wave.yml",
+                          "url": f"https://github.com/{CONTROLPLANE}/actions/runs/5555", **ended})
+
+
+@then(parsers.re(r'it is shown once, "(?P<state>[^"]*)" at "(?P<step>[^"]*)", by "(?P<by>[^"]*)", ended: "(?P<ended>[^"]*)"'))
+def wave_shown_begun(ww: WaveWorld, shown: dict, state: str, step: str, by: str, ended: str) -> None:
+    assert (shown["state"], shown["step"], shown["by"], shown["ended_at"] or "") == (state, step, by, ended)
+    assert len(ww.client.get("/operations", headers=person()).json()["operations"]) == 1
