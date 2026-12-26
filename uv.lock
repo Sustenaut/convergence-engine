@@ -152,15 +152,19 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "pubdeploy" },
+    { name = "pubfleet" },
     { name = "pubint", extra = ["github-app", "storage-sink"] },
+    { name = "pubrules" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi" },
-    { name = "pubdeploy", url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.17.2/pubdeploy-0.17.2-py3-none-any.whl" },
-    { name = "pubint", extras = ["github-app", "storage-sink"], url = "https://github.com/Sustenaut/integrations/releases/download/v0.27.0/pubint-0.27.0-py3-none-any.whl" },
+    { name = "pubdeploy", url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl" },
+    { name = "pubfleet", url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.0/pubfleet-0.14.0-py3-none-any.whl" },
+    { name = "pubint", extras = ["github-app", "storage-sink"], url = "https://github.com/Sustenaut/integrations/releases/download/v0.28.0/pubint-0.28.0-py3-none-any.whl" },
+    { name = "pubrules", specifier = "==0.77.0" },
     { name = "uvicorn" },
 ]
 
@@ -334,31 +338,59 @@ wheels = [
 ]
 
 [[package]]
+name = "pubbase"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2e/43/8688e7b5c803f4d14abb45a2d0eec0e036e89bdf642315e153bb05228312/pubbase-0.2.0-py3-none-any.whl", hash = "sha256:ff24d9961541a0111962d8d68215988c3b8658c3363a622982f5fd3f1de46593", size = 21577, upload-time = "2026-12-19T10:36:24.794Z" },
+]
+
+[[package]]
 name = "pubdeploy"
-version = "0.17.2"
-source = { url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.17.2/pubdeploy-0.17.2-py3-none-any.whl" }
+version = "0.20.4"
+source = { url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl" }
 dependencies = [
+    { name = "pubbase" },
     { name = "pubint" },
     { name = "python-statemachine" },
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.17.2/pubdeploy-0.17.2-py3-none-any.whl", hash = "sha256:ced1f5f6378982af8ca2ae98f967ab64feebd42287abf36423abaf4c37815724" },
+    { url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl", hash = "sha256:cd4c817c55a1f5a2a14c019605d9f6ba753844324d81358e0cdd1585b7158577" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "pubbase", specifier = ">=0.2,<0.3" },
     { name = "pubint", specifier = ">=0.20.0" },
     { name = "python-statemachine", specifier = ">=3.2.2" },
     { name = "pyyaml", specifier = ">=6" },
 ]
 
 [[package]]
-name = "pubint"
-version = "0.27.0"
-source = { url = "https://github.com/Sustenaut/integrations/releases/download/v0.27.0/pubint-0.27.0-py3-none-any.whl" }
+name = "pubfleet"
+version = "0.14.0"
+source = { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.0/pubfleet-0.14.0-py3-none-any.whl" }
+dependencies = [
+    { name = "pubint" },
+    { name = "pubrules" },
+]
 wheels = [
-    { url = "https://github.com/Sustenaut/integrations/releases/download/v0.27.0/pubint-0.27.0-py3-none-any.whl", hash = "sha256:a3d80163301d2eb051f0c613e1e85deb415086e96d88816d7e2bace54b4cf9ce" },
+    { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.0/pubfleet-0.14.0-py3-none-any.whl", hash = "sha256:6b783d2b7e444a6d21eb8d196482fde998bda35d5c9899514e13c6f40bede811" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pubint", specifier = ">=0.27.8" },
+    { name = "pubrules", specifier = ">=0.68.0" },
+]
+
+[[package]]
+name = "pubint"
+version = "0.28.0"
+source = { url = "https://github.com/Sustenaut/integrations/releases/download/v0.28.0/pubint-0.28.0-py3-none-any.whl" }
+wheels = [
+    { url = "https://github.com/Sustenaut/integrations/releases/download/v0.28.0/pubint-0.28.0-py3-none-any.whl", hash = "sha256:0bb3b438d49dda44ea9688a7f9008dd502841bada74a47a3729ba19cfcf9c982" },
 ]
 
 [package.optional-dependencies]
@@ -383,6 +415,19 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'service'" },
 ]
 provides-extras = ["github-app", "service", "storage-sink", "testing", "ingest"]
+
+[[package]]
+name = "pubrules"
+version = "0.77.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pubbase" },
+    { name = "pubint" },
+    { name = "pyyaml" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a2/f5/1ad36e3a5e6917eca4371097c482a1f4856267bd63a3f1291f94c2a06af4/pubrules-0.77.0-py3-none-any.whl", hash = "sha256:b85bf66cbcee481031398cfb4ddfb054b95894ba5da12ca3ccacb95efa73efba", size = 358513, upload-time = "2026-12-26T21:29:02.435Z" },
+]
 
 [[package]]
 name = "pycparser"
