@@ -24,6 +24,7 @@ from typing import Any
 
 from .dispatches import Dispatches, iso_of
 from .freezes import Refused
+from .repositories import Seen
 from .requested import unit_name
 
 HEAD = "convergence.repository-jobs"
@@ -36,6 +37,7 @@ PERMISSIONS = {"releases-publish", "services-deploy", "repositories-run"}
 AREAS = {"releases", "services", "repositories"}
 OWN = "repositories-run"  # a job from a repository's own jobs block
 SUBJECT = 60  # characters of a commit's first line in its option
+Place = tuple[str, Seen, dict[str, Any]]  # a repository, what was seen of it, and one job of it
 MOVED = "{name}'s main is at {now} now, not at {then}. Look at what would be started, and ask again."
 
 
@@ -56,9 +58,9 @@ class RepositoryJobs(Dispatches):
 
     # --- What there is
 
-    def _found(self) -> tuple[dict[str, dict[str, tuple[str, dict[str, Any]]]], list[str]]:
-        """Each job by its id here, then by the place it is of: the repository, and the job there."""
-        found: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
+    def _found(self) -> tuple[dict[str, dict[str, Place]], list[str]]:
+        """Each job by its id here, then by the place it is of: the repository, what was seen of it, and the job there."""
+        found: dict[str, dict[str, Place]] = {}
         unknown = set()
         for slug, seen in sorted(self.repositories.seen.items()):
             for job in seen.jobs:
@@ -69,7 +71,7 @@ class RepositoryJobs(Dispatches):
                 if not seen.versions and any(asked["values"] == "releases" for asked in job["inputs"]):
                     continue  # nothing is released yet
                 own = f"{slug.split('/')[1]}." if job["permission"] == OWN else ""
-                found.setdefault(f"{PREFIX}{own}{job['id']}", {})[f"{slug} {job['about']}".strip()] = (slug, job)
+                found.setdefault(f"{PREFIX}{own}{job['id']}", {})[f"{slug} {job['about']}".strip()] = (slug, seen, job)
         return found, sorted(unknown)
 
     def view(self) -> tuple[list[dict[str, Any]], str]:
@@ -78,27 +80,26 @@ class RepositoryJobs(Dispatches):
         jobs = [self._job(id_, places) for id_, places in sorted(found.items())]
         return jobs, " ".join(said for said in (*unknown, self.repositories.problem()) if said)
 
-    def _job(self, id_: str, places: dict[str, tuple[str, dict[str, Any]]]) -> dict[str, Any]:
-        first = next(iter(places.values()))[1]
+    def _job(self, id_: str, places: dict[str, Place]) -> dict[str, Any]:
+        first = next(iter(places.values()))[2]
         shared = first["permission"] != OWN
         asks = [{"name": "repository", "kind": "choice", "label": "Of", "help": "",
                  "options": [{"value": place, "label": _name(slug, job), "max": {}}
-                             for place, (slug, job) in places.items()]}] if shared else []
+                             for place, (slug, _, job) in places.items()]}] if shared else []
         for asked in first["inputs"]:
             options = [{**option, "max": {}, **({"of": {"repository": place}} if shared else {})}
-                       for place, (slug, job) in places.items() for option in self._options(slug, job, asked["name"])]
+                       for place, (_, seen, job) in places.items() for option in self._options(seen, job, asked["name"])]
             asks.append({"name": asked["name"], "kind": "choice", "label": asked["label"], "help": asked["help"],
                          "options": options})
         question = {key: [_of(line) for line in said] if key == "lines" else _of(said)
                     for key, said in first["question"].items()}
-        names = [slug.split("/")[1] for slug, _ in places.values()]
+        names = [slug.split("/")[1] for slug, *_ in places.values()]
         return {"id": id_, "title": first["title"], "help": first["help"], "words": sorted({*first["words"], *names}),
                 "area": first["area"], "permission": first["permission"], "care": first["care"], "cancel": "none",
                 "when": "", "next": "", "blocked": "", "asks": asks, "question": question}
 
-    def _options(self, slug: str, job: dict[str, Any], name: str) -> list[dict[str, str]]:
+    def _options(self, seen: Seen, job: dict[str, Any], name: str) -> list[dict[str, str]]:
         """What one input of a repository's job may be."""
-        seen = self.repositories.seen[slug]
         asked = next(i for i in job["inputs"] if i["name"] == name)
         if asked["values"] == "releases":
             return [{"value": version, "label": version} for version in seen.versions]
@@ -110,15 +111,17 @@ class RepositoryJobs(Dispatches):
     # --- A person
 
     def begin(self, id_: str, values: dict[str, Any], by: str) -> dict[str, Any]:
-        """Starts the job with what the person chose: its row. Refused says why not."""
+        """Starts the job with what the person chose: its row. Refused says why not.
+        A start names a branch, so a merge in the moment after main was looked at is what is built,
+        as that merge would have been anyway."""
         places = self._found()[0].get(id_) or {}
         place = values.get("repository") or next(iter(places), "")
         if place not in places:
             raise Refused("That job is not offered any more")
-        slug, job = places[place]
+        slug, seen, job = places[place]
         with self.starting:
             try:
-                why = self._stale(slug, job, values) or self.in_flight(f"{slug}/{job['workflow']}")
+                why = self._stale(slug, seen, job, values) or self.in_flight(f"{slug}/{job['workflow']}")
             except Exception as e:  # noqa: BLE001 - nothing starts on what can't be looked at
                 raise Refused(f"GitHub could not be read ({type(e).__name__}): nothing was started") from None
             if why:
@@ -133,12 +136,12 @@ class RepositoryJobs(Dispatches):
                    "permission": job["permission"], "workflow": f"{slug}/{job['workflow']}", "values": values,
                    "inputs": {asked["name"]: values[asked["name"]] for asked in job["inputs"] if asked["values"] != "main"},
                    "by": by, "at": iso_of(now), "github_run": 0, "url": ""}
-            self._dispatch(row, self.repositories.seen[slug].branch)
+            self._dispatch(row, seen.branch)
             return row
 
-    def _stale(self, slug: str, job: dict[str, Any], values: dict[str, Any]) -> str:
+    def _stale(self, slug: str, seen: Seen, job: dict[str, Any], values: dict[str, Any]) -> str:
         """Why what the person chose no longer stands, or ""."""
-        seen, name = self.repositories.seen[slug], slug.split("/")[1]
+        name = slug.split("/")[1]
         for asked in job["inputs"]:
             given = values[asked["name"]]
             if asked["values"] == "releases" and not self.repositories.released(slug, given):

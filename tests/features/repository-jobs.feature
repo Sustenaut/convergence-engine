@@ -109,11 +109,25 @@ Feature: The jobs of repositories, at the console
       When the engine looks again
       Then GitHub was asked for 2 pages of repositories
 
-    Scenario: A state repository that is not cloned yet names none
-      Given state.json is not there yet
+    Scenario Outline: A state repository <that> names none
+      Given state.json <is>
       When the engine looks again
       And the console lists the jobs of repositories
       Then they are ""
+
+      Examples:
+        | that                   | is               |
+        | that is not cloned yet | is not there yet |
+        | without repositories   | holds {}         |
+
+    Scenario: A look never changes what a request is reading
+      Given a request is reading what was seen
+      And "shop" is archived
+      And GitHub refuses "tool"
+      When the engine looks again
+      Then the request still reads what it began with
+      When the console lists the jobs of repositories
+      Then they are "repository.data.ingest, repository.publish-wheel"
 
   Rule: A start takes only what was offered, and only while it still stands
 

@@ -226,6 +226,23 @@ def no_state(world: SimpleNamespace) -> None:
     world.state.unlink()
 
 
+@given("state.json holds {}")
+def empty_state(world: SimpleNamespace) -> None:
+    world.state.write_text("{}")
+
+
+@given("a request is reading what was seen")
+def reading(world: SimpleNamespace) -> None:
+    seen, unread = world.repositories.seen, world.repositories.unread
+    world.reading = [(seen, dict(seen)), (unread, dict(unread))]
+
+
+@then("the request still reads what it began with")
+def still_reads(world: SimpleNamespace) -> None:
+    for now, began in world.reading:
+        assert now == began
+
+
 @given(parsers.parse('a package declares a job of "{name}" that takes the permission "{permission}"'))
 def unknown_permission(world: SimpleNamespace, name: str, permission: str) -> None:
     seen = world.repositories.seen[f"{OWNER}/{name}"]
