@@ -80,6 +80,11 @@ class RepositoryJobs(Dispatches):
         jobs = [self._job(id_, places) for id_, places in sorted(found.items())]
         return jobs, " ".join(said for said in (*unknown, self.repositories.problem()) if said)
 
+    def of(self, slug: str, area: str) -> list[dict[str, Any]]:
+        """The jobs of one repository in one area: each by its id, and the values that name it."""
+        return [{"id": id_, "values": {"repository": place}} for id_, places in sorted(self._found()[0].items())
+                for place, (of, _, job) in places.items() if of == slug and job["area"] == area]
+
     def _job(self, id_: str, places: dict[str, Place]) -> dict[str, Any]:
         first = next(iter(places.values()))[2]
         shared = first["permission"] != OWN
@@ -149,7 +154,7 @@ class RepositoryJobs(Dispatches):
             if asked["values"] == "main":
                 now, _ = self.repositories.head(slug, seen.branch)
                 if now != given:
-                    self.repositories.look(slug, seen.branch, seen.pushed)  # so that the next answer shows it
+                    self.repositories.look(slug, seen.branch, seen.pushed, seen.private)  # so that the next answer shows it
                     return MOVED.format(name=name, now=now[:7], then=given[:7])
         return ""
 

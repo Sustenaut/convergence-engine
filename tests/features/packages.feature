@@ -1,0 +1,71 @@
+Feature: The packages, and what waits to be released
+  The console's Releases area reads each package of the fleet at /console/packages: its version, the
+  changes that wait on main, and the release wave that would take it, by pubfleet's own arithmetic.
+
+  Background:
+    Given these repositories release a package
+      | repository | package | released | needs |
+      | base       | base    | 1.0.0    |       |
+      | tool       | tool    | 0.2.0    | base  |
+      | shop       | shop    |          | tool  |
+    And the engine has looked at the repositories
+
+  Scenario: Nothing waits
+    When the console reads the packages
+    Then "base" is at "1.0.0" and "shop" has no version yet
+    And nothing waits in any wave
+    And nothing is said to be wrong
+
+  Scenario: What waits is each change on main, and a wave takes what nothing due is below
+    Given "base" has the change "fixed: One bug less"
+    And "base" has the change "added: One thing more"
+    And "shop" has the change "added: Carts"
+    When the engine looks again
+    And the console reads the packages
+    Then "base" waits with "fixed: One bug less, added: One thing more"
+    And "base" is in wave 1, after ""
+    And "shop" is in wave 2, after "base"
+    And "tool" is in no wave
+
+  Scenario: Packages that need each other are in no wave
+    Given "base" needs "tool" too
+    And "base" has the change "added: One"
+    And "tool" has the change "added: Two"
+    And "shop" has the change "added: Three"
+    When the engine looks again
+    And the console reads the packages
+    Then "base" is in no wave
+    And "shop" is in no wave
+
+  Scenario: A private repository releases no package, and one without release.json has none
+    Given "tool" is private
+    And "base" has no release.json
+    When the engine looks again
+    And the console reads the packages
+    Then the packages are "shop"
+
+  Scenario Outline: What can't be read leaves no forecast, and is said
+    Given "base" has the change "added: One"
+    And <what>
+    When the engine looks again
+    And the console reads the packages
+    Then it is said that "<says>"
+    And "base" is in no wave
+
+    Examples:
+      | what                                   | says                                                    |
+      | "tool" has a release.json of "[]"      | Sustenaut/tool: release.json can't be used.             |
+      | "tool" has a change row of "{}"        | Sustenaut/tool: 1.json is no change row.                |
+      | "tool" has a pyproject.toml of "["     | Sustenaut/tool: pyproject.toml could not be parsed      |
+      | GitHub refuses "tool"                  | Sustenaut/tool could not be read (RuntimeError).        |
+
+  Scenario: A package offers the jobs of its releases
+    Given "tool" can publish its wheel
+    When the engine looks again
+    And the console reads the packages
+    Then "tool" offers "repository.publish-wheel" of "Sustenaut/tool"
+    And "base" offers no job
+
+  Scenario: An engine that reads no repositories has no packages
+    When a console of an engine without them reads the packages
+    Then the packages are ""

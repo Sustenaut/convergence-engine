@@ -89,6 +89,7 @@ spec:
             - --skip-auth-route=GET=^/console/jobs(/runs(/[0-9A-Za-z:-]+)?)?$
             - --skip-auth-route=POST=^/console/jobs/[0-9a-z.-]+/start$
             - --skip-auth-route=POST=^/console/jobs/runs/[0-9A-Za-z:-]+/[0-9a-z-]+$
+            - --skip-auth-route=GET=^/console/packages$
             - --skip-auth-route=GET=^/console/services$
             - --skip-auth-route=GET=^/console/services/[^/]+/[^/]+$
             - --skip-auth-route=GET=^/console/services/[^/]+/[^/]+/walks(/[0-9a-z-]+)?$

@@ -1,11 +1,11 @@
-"""What each repository's main says it has: its jobs, as pub* packages declare them, and its released
-versions, read from GitHub without cloning it.
+"""What each repository's main says it has: its jobs, as pub* packages declare them, the package it
+releases with what waits (packages.py), and its released versions, read from GitHub without cloning it.
 
 The repositories are the ones the state repositories' state.json names and the engine's App can see.
 A look (every EVERY seconds) asks GitHub for the App's repositories, in one call a hundred, and reads
 again only one that was pushed to since, or within SETTLES (a release follows its tag): main's
-commit, then at that commit pubrules.json and each workflow whose blob is not known, and the
-releases where a job asks for one.
+commit, then at that commit each file it needs whose blob is not known (pubrules.json, the
+workflows, and what packages.py asks for), and the releases where a job or a package has them.
 
 Which jobs those are is `pubrules.api.repository_jobs`' answer, through the hooks of the pub*
 packages this engine pins (pubrules, pubdeploy). They get texts alone: nothing of a repository's is
@@ -28,6 +28,7 @@ from urllib.parse import quote
 
 from pubrules.api import repository_jobs
 
+from . import packages
 from .dispatches import epoch
 
 STATE = "state.json"
@@ -45,10 +46,12 @@ class Seen:
     branch: str
     commit: str
     subject: str  # the commit's first line
+    private: bool = False
     jobs: list[dict[str, Any]] = field(default_factory=list)
     versions: list[str] = field(default_factory=list)
     said: list[str] = field(default_factory=list)  # hooks that failed on it
-    texts: dict[str, str] = field(default_factory=dict)  # what the jobs were read from, by blob
+    package: packages.Package | None = None  # what it releases, when it is public
+    texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
 
 
 class Repositories:
@@ -91,7 +94,7 @@ class Repositories:
         for slug in sorted(there):
             pushed, before = str(shown[slug].get("pushed_at") or ""), self.seen.get(slug)
             if before is None or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES:
-                self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed)
+                self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed, bool(shown[slug].get("private")))
 
     def _shown(self) -> dict[str, dict[str, Any]]:
         """The App's repositories that are not archived, by OWNER/NAME."""
@@ -104,10 +107,10 @@ class Repositories:
                 return found
             page += 1
 
-    def look(self, slug: str, branch: str, pushed: str) -> None:
+    def look(self, slug: str, branch: str, pushed: str, private: bool) -> None:
         """Reads one repository again."""
         try:
-            now = self._read(slug, branch, pushed, self.seen.get(slug))
+            now = self._read(slug, branch, pushed, private, self.seen.get(slug))
             with self.lock:
                 self.seen = {**self.seen, slug: now}
                 self.unread = {other: why for other, why in self.unread.items() if other != slug}
@@ -126,33 +129,41 @@ class Repositories:
         found = self.get(f"/repos/{slug}/releases/tags/v{quote(version, safe='')}")
         return found is not None and not found.get("draft")
 
-    def _read(self, slug: str, branch: str, pushed: str, before: Seen | None) -> Seen:
+    def _read(self, slug: str, branch: str, pushed: str, private: bool, before: Seen | None) -> Seen:
         commit, subject = self.head(slug, branch)
-        if before is not None and before.commit == commit:
-            jobs, said, texts = before.jobs, before.said, before.texts
+        if before is not None and before.commit == commit and before.private == private:
+            jobs, said, package, texts = before.jobs, before.said, before.package, before.texts
         else:
-            jobs, said, texts = self._jobs(slug, commit, before.texts if before else {})
+            jobs, said, package, texts = self._holds(slug, commit, private, before.texts if before else {})
         versions = []
-        if any(asked["values"] == "releases" for job in jobs for asked in job["inputs"]):
+        if package is not None or any(asked["values"] == "releases" for job in jobs for asked in job["inputs"]):
             versions = [m[1] for r in self.get(f"/repos/{slug}/releases?per_page=30") or []
                         if (m := RELEASE.fullmatch(r["tag_name"])) and not r.get("draft") and not r.get("prerelease")]
-        return Seen(pushed, branch, commit, subject, jobs, versions[:VERSIONS], said, texts)
+        return Seen(pushed, branch, commit, subject, private, jobs, versions[:VERSIONS], said, package, texts)
 
-    def _jobs(self, slug: str, commit: str,
-              known: dict[str, str]) -> tuple[list[dict[str, Any]], list[str], dict[str, str]]:
-        """What the packages declare of the repository at this commit, and the texts that say so,
-        by blob: those of `known` are not read again."""
+    def _holds(self, slug: str, commit: str, private: bool, known: dict[str, str]) \
+            -> tuple[list[dict[str, Any]], list[str], packages.Package | None, dict[str, str]]:
+        """The jobs the packages declare of the repository at this commit, what they said is wrong,
+        the package it releases, and the texts read, by blob: one of `known` is not read again."""
         tree = self.get(f"/repos/{slug}/git/trees/{commit}?recursive=1")["tree"]
         files = {f["path"]: f["sha"] for f in tree if f["type"] == "blob"}
+        texts: dict[str, str] = {}
+
+        def text(path: str) -> str:
+            blob = files[path]
+            if blob not in texts:
+                texts[blob] = known[blob] if blob in known else self._text(slug, blob)
+            return texts[blob]
+
+        package = None if private else packages.read(slug, set(files), text)
         if "pubrules.json" not in files:
-            return [], [], {}
-        read = {path: blob for path, blob in files.items() if path == "pubrules.json" or WORKFLOW.fullmatch(path)}
-        texts = {blob: known[blob] if blob in known else self._text(slug, blob) for blob in read.values()}
+            return [], [], package, texts
         try:
-            config = json.loads(texts[read.pop("pubrules.json")])
+            config = json.loads(text("pubrules.json"))
         except ValueError:
-            return [], ["pubrules.json is not JSON"], texts
-        return *repository_jobs(config, {path: texts[blob] for path, blob in read.items()}), texts
+            return [], ["pubrules.json is not JSON"], package, texts
+        jobs, said = repository_jobs(config, {path: text(path) for path in files if WORKFLOW.fullmatch(path)})
+        return jobs, said, package, texts
 
     def _text(self, slug: str, blob: str) -> str:
         found = self.get(f"/repos/{slug}/git/blobs/{blob}")
