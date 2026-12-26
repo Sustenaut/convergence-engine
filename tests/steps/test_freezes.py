@@ -6,6 +6,7 @@ from __future__ import annotations
 import calendar
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -242,6 +243,7 @@ def unfreeze(world: World, by: str, freeze_id: str) -> None:
 
 
 @given(parsers.parse('the Job "{name}" will end "{condition}" saying "{said}"'))
+@when(parsers.parse('the Job "{name}" will end "{condition}" saying "{said}"'))
 def job_will_end(world: World, name: str, condition: str, said: str) -> None:
     world.kube.ends[name] = (condition, said)
 
@@ -967,6 +969,74 @@ def console_starts(world: World, what: str, minutes: str, reason: str) -> None:
 def console_ends(world: World, verb: str, kind: str, id_: str) -> None:
     _at_console(world, "POST", f"{kind}s/{id_}/{verb}", json={})
     world.freezes.wait()
+
+
+@when(parsers.re(r'the console (?P<what>freezes|opens an admin window), and its Job "(?P<name>.*)" is running'))
+def console_starts_slowly(world: World, what: str, name: str) -> None:
+    _at_console(world, "POST", "freezes" if what == "freezes" else "windows",
+                json={"repository": AUTH, "minutes": 15 if what == "freezes" else 10, "reason": "fix a client"})
+    _until(lambda: any(m["metadata"]["name"] == name for m in world.kube.made))
+
+
+def _until(true: Callable[[], bool]) -> None:
+    for _ in range(2000):
+        if true():
+            return
+        time.sleep(0.002)
+    raise AssertionError("it did not happen within 4 seconds")
+
+
+@when(parsers.re(r'the console sends cancel of the (?P<kind>window|freeze) "(?P<id_>[^"]*)"'))
+def console_cancels(world: World, kind: str, id_: str) -> None:
+    _at_console(world, "POST", f"{kind}s/{id_}/cancel", json={})
+
+
+@when(parsers.parse('the console sends cancel of the freeze "{id_}", once it is frozen'))
+def console_cancels_frozen(world: World, id_: str) -> None:
+    _until(lambda: world.freezes.current["state"] == "frozen")
+    console_cancels(world, "freeze", id_)
+
+
+@when("the engine stops before it makes the window's Job, and the window is cancelled")
+def stop_before_create(world: World) -> None:
+    def stopped(namespace: str, name: str) -> None:
+        raise Stopped
+
+    world.freezes.use_threads = False
+    world.kube.job = stopped
+    with pytest.raises(Stopped):
+        world.freezes.open_window(AUTH, 10, "fix a client", "owner@example.eu")
+    del world.kube.job
+    world.freezes.cancel("window", "f1", "owner@example.eu")
+
+
+@then(parsers.parse('the Job "{name}" is not made'))
+def not_made(world: World, name: str) -> None:
+    assert name not in [m["metadata"]["name"] for m in world.kube.made]
+
+
+@then("the window was never open")
+def never_open(world: World) -> None:
+    assert not [line for line in world.lines if "open until" in line], world.lines
+
+
+@then("the workflow is on")
+def workflow_on(world: World) -> None:
+    assert world.github.states["auth.yml"] == "active"
+
+
+@then(parsers.parse('at the console "{title}" is "{state}", its step begins "{step}", and it can\'t be cancelled again'))
+def console_cancelling(world: World, title: str, state: str, step: str) -> None:
+    c = world.answer.json()["current"]
+    assert (c["title"], c["state"], c["cancel"], c["end"]) == (title, state, False, ""), c
+    assert c["step"].startswith(step), c
+
+
+@then(parsers.parse('nothing is current at the console, and "{title}" was cancelled'))
+def console_cancelled(world: World, title: str) -> None:
+    seen = world.answer.json()
+    assert seen["current"] is None
+    assert [(c["title"], c["state"], c["step"], c["cancel"]) for c in seen["ended"]] == [(title, "stopped", "Cancelled", False)]
 
 
 @when(parsers.parse("the console posts {asked} to {path}"))

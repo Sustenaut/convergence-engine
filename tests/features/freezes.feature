@@ -625,6 +625,70 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       When I read /operations
       Then it lists no operation
 
+  Rule: What is being opened or frozen may be cancelled, and is undone
+
+    Background:
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+
+    Scenario: A window cancelled while its Job runs is closed again, once that Job has ended
+      When the console opens an admin window, and its Job "window-f1" is running
+      And the console sends cancel of the window "f1"
+      Then the answer is 200
+      And at the console "Admin window of auth" is "running", its step begins "Cancelling: Open: ", and it can't be cancelled again
+      And the Job "close-f1-1" is not made
+      When the console sends cancel of the window "f1"
+      Then the answer is 200
+      Given the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      And the Job "window-f1" will end "Complete" saying "verdict: open"
+      Then no freeze is current, the last ended "cancelled"
+      And the window was never open
+      When the console sends cancel of the window "f1"
+      Then the answer is 200
+      And nothing is current at the console, and "Admin window of auth" was cancelled
+
+    Scenario: A window cancelled just after it opened is closed
+      Given the Job "window-f1" will end "Complete" saying "verdict: open"
+      And the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      When the console opens an admin window for 10 minutes because "fix a client"
+      And the console sends cancel of the window "f1"
+      Then no freeze is current, the last ended "cancelled"
+
+    Scenario: A window cancelled before its Job was made never makes it
+      When the engine stops before it makes the window's Job, and the window is cancelled
+      And the Job "close-f1-1" will end "Complete" saying "verdict: closed"
+      And the engine starts again
+      Then no freeze is current, the last ended "cancelled"
+      And the Job "window-f1" is not made
+
+    Scenario: A cancelled window that cannot be closed stays, with Close again
+      Given the Job "close-f1-1" will end "Failed" saying "verdict: not closed: the API server said 403"
+      When the console opens an admin window, and its Job "window-f1" is running
+      And the console sends cancel of the window "f1"
+      Given the Job "window-f1" will end "Complete" saying "verdict: open"
+      Then the freeze is "close-failed" until "2026-12-21T12:10:00Z"
+      When the console sends cancel of the window "f1"
+      Then the answer is 409
+      And the answer says "it is close-failed: end it again instead"
+      Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
+      When the console sends close of the window "f1"
+      Then no freeze is current, the last ended "cancelled"
+
+    Scenario Outline: A freeze cancelled <when> is unfrozen, its workflow on and the lock released
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When the console freezes, and its Job "freeze-f1" is running
+      And <first>
+      And <second>
+      Then no freeze is current, the last ended "cancelled"
+      And the change lock is free
+      And the workflow is on
+      And the Job "freeze-f1" was made once
+
+      Examples:
+        | when                | first                                                                                   | second                                                                                  |
+        | while its Job runs  | the console sends cancel of the freeze "f1"                                             | the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z" |
+        | once it took hold   | the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z" | the console sends cancel of the freeze "f1", once it is frozen                          |
+        | as its Job fails    | the console sends cancel of the freeze "f1"                                             | the Job "freeze-f1" will end "Failed" saying "verdict: not frozen"                      |
+
   Rule: The console's Maintenance area does what the page does
 
     Scenario: At the console, I open an admin window, watch it, and close it
@@ -677,6 +741,8 @@ Feature: The admin freeze: a unit closed to changes while it is updated
         | far too much text                                              | freezes             | 413    | too much text                                    |
         | {}                                                             | freezes/f1/unfreeze | 409    | that freeze is not current                       |
         | {}                                                             | windows/f1/close    | 409    | that admin window is not current                 |
+        | {}                                                             | windows/f1/cancel   | 409    | that admin window is not current                 |
+        | {}                                                             | freezes/f1/cancel   | 409    | that freeze is not current                       |
 
     Scenario: An engine that freezes nothing says so to the console
       Given an engine without freezes, and I am signed in with the role convergence
