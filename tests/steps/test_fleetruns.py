@@ -140,6 +140,12 @@ def _runner(fleet: SimpleNamespace) -> fleetruns.FleetRuns:
     return fleet.runner
 
 
+@given(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}", by hand'))
+def declares_by_hand(fleet: SimpleNamespace, name: str, workflow: str) -> None:
+    fleet.file["runs"][name] = {"workflow": workflow, "by_hand": True}
+    _commit(fleet)
+
+
 @given(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
 @when(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
 def declares(fleet: SimpleNamespace, name: str, workflow: str, at: str, late: int) -> None:
@@ -479,9 +485,9 @@ def look_says(fleet: SimpleNamespace, name: str, slot: str, late: int) -> None:
     look = _facts(fleet, "look", name)[-1]
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=fleet.clone, capture_output=True, text=True,
                           check=True).stdout.strip()
-    assert (_iso(look["slot"]), look["late_after_minutes"], look["state_repository"], look["state_commit"]) == (
+    assert (_iso(look["slot"]) or "no time", look["late_after_minutes"], look["state_repository"], look["state_commit"]) == (
         slot, late, STATE, head), look
-    assert look["workflow"] == "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml"
+    assert look["workflow"] == fleet.file["runs"][name]["workflow"]
     assert look["start_kind"] == look["state"] == look["by"] == look["why"] == ""
 
 

@@ -374,7 +374,7 @@ make check        # and pubrules sync --check
 
 A state repository's `fleet-runs.json` (pubfleet's shape, checked by `pubfleet fleet-runs
 --check` in its CI) names the fleet-wide workflows the engine starts: at their times (UTC),
-within `late_after_minutes` after, or when a file it names changes on main. fleetruns.py's
+within `late_after_minutes` after, or when a file it names changes on main; one that says `by_hand` starts only by Run now. fleetruns.py's
 docstring has the rules: a journal row (head `convergence.fleet-runs`) is written before each
 `workflow_dispatch`, the run GitHub made is then found (event `workflow_dispatch`, the
 engine's App, created at or after the row) and followed to its end; one run in flight per

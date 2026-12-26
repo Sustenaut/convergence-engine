@@ -1011,8 +1011,9 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                     for r in run["rows"]]
             body += (f"<h2 id=\"{escape(run['name'])}\">{escape(run['name'])}</h2>"
                      + (f"<p>{escape(run['description'])}</p>" if run["description"] else "")
-                     + f"<p><code>{escape(run['workflow'])}</code>, inputs {escape(inputs)}. {escape(when)}, "
-                       f"late after {run['late_after_minutes']} minutes. Next: {escape(run['next'] or 'none')}.</p>"
+                     + f"<p><code>{escape(run['workflow'])}</code>, inputs {escape(inputs)}. {escape(when)}"
+                     + (f", late after {run['late_after_minutes']} minutes" if run["late_after_minutes"] else "")
+                     + f". Next: {escape(run['next'] or 'none')}.</p>"
                      + pressed + _table(["Asked", "Why", "By", "State"], rows, "Not started yet."))
         return _page("Fleet runs", body or "<p>No state repository declares a fleet run.</p>")
 

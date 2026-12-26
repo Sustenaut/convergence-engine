@@ -98,7 +98,7 @@ def _package(row: Any, release: Any) -> dict[str, Any]:
     if row.state == "dropped":
         state, said = "stopped", f"left out: {DROPPED.get(row.reason, row.reason)}"
     elif release is not None:  # an engine restarted since knows the wave, not its releases
-        state, said = PACKAGE_STATES[release.state], release.reason or release.state
+        state, said = PACKAGE_STATES.get(release.state, "running"), release.reason or release.state
     if row.found and state != "failed":
         out = row.found["found"]
         state, said = ("done", "released") if out else ("stopped", "not confirmed on its registry")
