@@ -178,6 +178,13 @@ Feature: Services, checks, heals and requests at the console
       Then the newest run is by "schryer (GitHub run of Sustenaut/notifier)"
       And its steps are "k8s.secret:a failed, k8s.secret:b done"
 
+    Scenario: A request kept since the engine's first days is listed with the rest
+      Given the journal holds a request of before each need's detail was kept
+      When the engine reads its journal back
+      Then the newest run is by "schryer (GitHub run of Sustenaut/notifier)"
+      And the run is "Heal notifier", "failed": "Failed"
+      And its step "k8s.secret:a" is "failed", saying "missing"
+
     Scenario: A gate for a group shows to its members alone, who decide it
       When a GitHub run asks for a gate "Sign the terms" for "docs-reviewers"
       Then there is no run in the list

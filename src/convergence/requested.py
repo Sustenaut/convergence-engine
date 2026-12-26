@@ -87,8 +87,10 @@ def plan_of(ask: Ask, run: Any) -> dict[str, Any] | None:
 def _steps(ask: Ask, run: Any) -> list[dict[str, Any]]:
     """Each need, where it is: a live run's as it moves, else as the end left it."""
     if run is None:
+        # The journal still holds requests of before a need's detail was kept.
         return [{"name": n["need"], "state": NEED_STATES.get(n["state"], "stopped"), "at": "",
-                 "said": n["detail"] if n["state"] == "ready" else f"{n['state']}: {n['detail']}"} for n in ask.needs]
+                 "said": ": ".join(filter(None, [n["state"] if n["state"] != "ready" else "", n.get("detail")]))}
+                for n in ask.needs]
     found = {n["need"]: n["state"] for n in ask.plan or []}
     out = []
     for need in run.needs.values():
