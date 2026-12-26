@@ -37,6 +37,47 @@ Feature: The packages, and what waits to be released
     Then "base" is in no wave
     And "shop" is in no wave
 
+  Scenario: Internal changes alone are nothing to release, and are shown apart
+    Given "base" has the change "internal: Moved to newer tools"
+    And "tool" has the change "internal: Moved too"
+    And "tool" has the change "fixed: One bug less"
+    When the engine looks again
+    And the console reads the packages
+    Then "base" has the internal changes "Moved to newer tools"
+    And "base" is in no wave
+    And "tool" waits with "fixed: One bug less"
+    And "tool" has the internal changes "Moved too"
+    And "tool" is in wave 1, after ""
+
+  Scenario: The packages of one repository are released by hand, each with its own tags
+    Given "base" releases "cli" by v, and "core", with 99 other tags
+    And "base" can publish its wheel
+    And in "base", "core" has the change "added: Four"
+    And "tool" has the change "added: Two"
+    When the engine looks again
+    And the console reads the packages
+    Then the packages are "cli, core, shop, tool"
+    And "cli" is at "1.2.0", and is released by hand
+    And "core" is at "0.10.0", and is released by hand
+    And "core" waits with "added: Four"
+    And "core" is in no wave
+    And "tool" is in wave 1, after ""
+    And "cli" offers "repository.publish-wheel" of "Sustenaut/base"
+    And "core" offers no job
+
+  Scenario: A repository no wave reads is not named, whatever is wrong with it
+    Given "tool" is private
+    And "base" is not governed
+    And "shop" has the change "added: Carts"
+    And the engine has looked at the repositories
+    And GitHub leaves files out of the tree of "tool"
+    And "base" has a release.json of "[]"
+    When the engine looks again
+    And the console reads the packages
+    Then the packages are "shop"
+    And nothing is said to be wrong
+    And "shop" is in wave 1, after ""
+
   Scenario: A private repository releases no package, and one without release.json has none
     Given "tool" is private
     And "base" has no release.json
@@ -57,6 +98,7 @@ Feature: The packages, and what waits to be released
       | "tool" has a release.json of "[]"      | Sustenaut/tool: release.json can't be used.             |
       | "tool" has a change row of "{}"        | Sustenaut/tool: 1.json is no change row.                |
       | "tool" has a pyproject.toml of "["     | Sustenaut/tool: pyproject.toml could not be parsed      |
+      | GitHub leaves files out of the tree of "tool" | Sustenaut/tool could not be read (RuntimeError). |
       | GitHub refuses "tool"                  | Sustenaut/tool could not be read (RuntimeError).        |
 
   Scenario: A package offers the jobs of its releases

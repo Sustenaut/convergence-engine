@@ -2,9 +2,14 @@
 
     GET /console/releases    every package: its version, what waits, and the wave that would take it
 
-A package is a public repository with a release.json on main (a wave releases no private one). What
-waits is its change rows there, `CORPUS/publets/PACKAGE/unreleased/*.json`: each says what changed,
-and a release takes them all. The texts come from repositories.py's looks; nothing is read here.
+The repositories are the ones a wave reads: governed in state.json, public, with a release.json on
+main; no other is named here. What waits is a package's change rows on main,
+`CORPUS/publets/PACKAGE/unreleased/*.json`: each says what changed, and a release takes them all. As
+pubrel has it, a package whose rows are all `internal` has nothing to release. The texts come from
+repositories.py's looks; nothing is read here, and a repository that can't be read is said.
+
+A repository whose release.json lists several `packages` is released by hand: each has its own tags
+(NAME-vX.Y.Z, or its `tag-prefix`), and no wave takes them.
 
 The forecast is pubfleet's own arithmetic, the wave workflow's: the graph of what each package needs
 (`pubfleet.cycles`), and the next wave (`pubfleet.waves`) taken again and again, each time without
@@ -32,14 +37,24 @@ FORMAT = "packages/1"
 PATH = "/console/releases"
 RELEASE = "release.json"
 WAVE = WORKFLOW.rpartition("/")[2]  # the workflow a wave is a run of
+INTERNAL = "internal"  # the category of a change that nothing users run shows
 AREA = "releases"  # the area of the jobs a package offers here
 
 
 @dataclass(frozen=True)
 class Package:
-    """What one repository releases, as its main says."""
+    """One package, as its repository's main says it."""
     name: str
+    prefix: str = "v"  # its tags are this and the version
     waits: list[dict[str, str]] = field(default_factory=list)  # category and change, oldest first
+    internal: list[dict[str, str]] = field(default_factory=list)  # the rows that never release alone
+
+
+@dataclass(frozen=True)
+class Releases:
+    """What one repository releases."""
+    packages: list[Package]
+    alone: bool = True  # one package, which a wave can take; several are released by hand
     needs: cycles.Repo | None = None
     problems: list[str] = field(default_factory=list)
 
@@ -54,34 +69,54 @@ class _Files:
         return Fact(self.texts[path]) if path in self.texts else Fact(None, note=f"no {path}")
 
 
-def read(slug: str, paths: set[str], text: Callable[[str], str]) -> Package | None:
-    """The package of a repository whose main holds `paths`, each read with `text`; None when it
-    releases none."""
+def _rows(folder: str, paths: set[str], text: Callable[[str], str]) -> tuple[list[dict[str, str]], list[str]]:
+    """The change rows in a folder, oldest first (their names begin with the time), and what is wrong."""
+    rows, problems = [], []
+    for path in sorted(p for p in paths if re.fullmatch(rf"{re.escape(folder)}[^/]+\.json", p)):
+        try:
+            row = json.loads(text(path))
+            rows.append({"category": str(row["category"]), "change": str(row["change"])})
+        except (ValueError, KeyError, TypeError):
+            problems.append(f"{path.rpartition('/')[2]} is no change row")
+    return rows, problems
+
+
+def read(slug: str, paths: set[str], text: Callable[[str], str]) -> Releases | None:
+    """What a repository releases whose main holds `paths`, each read with `text`; None when nothing."""
     if RELEASE not in paths:
         return None
     try:
         release = json.loads(text(RELEASE))
-        name, folder = str(release["name"]), f"{release['corpus']}/publets/{release['package']}/unreleased/"
-    except (ValueError, KeyError, TypeError):
-        return Package(slug.split("/")[1], problems=["release.json can't be used"])
-    waits, problems = [], []
-    for path in sorted(p for p in paths if re.fullmatch(rf"{re.escape(folder)}[^/]+\.json", p)):
-        try:
-            row = json.loads(text(path))
-            waits.append({"category": str(row["category"]), "change": str(row["change"])})
-        except (ValueError, KeyError, TypeError):
-            problems.append(f"{path.rpartition('/')[2]} is no change row")
+        listed = release.get("packages")
+        entries = [release] if listed is None else listed
+        found = [(str(e["name"]), str(e.get("tag-prefix") or ("v" if listed is None else f"{e['name']}-v")),
+                  f"{release['corpus']}/publets/{e['package']}/unreleased/") for e in entries]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return Releases([Package(slug.split("/")[1])], problems=["release.json can't be used"])
+    packages, problems = [], []
+    for name, prefix, folder in found:
+        rows, wrong = _rows(folder, paths, text)
+        packages.append(Package(name, prefix, [r for r in rows if r["category"] != INTERNAL],
+                                [r for r in rows if r["category"] == INTERNAL]))
+        problems += wrong
     needs = cycles.read(_Files({p: text(p) for p in cycles.FILES if p in paths}), slug)
-    return Package(name, waits, needs, problems + [p.removeprefix(f"{slug}: ") for p in needs.problems])
+    return Releases(packages, listed is None, needs, problems + [p.removeprefix(f"{slug}: ") for p in needs.problems])
 
 
-def forecast(packages: Mapping[str, Package]) -> tuple[dict[str, int], dict[str, list[str]]]:
-    """The wave that would take each package that waits (1 is the next one), and the packages that
-    must go before it. One in a cycle with another that waits is in no wave."""
-    graph = cycles.graph([p.needs for p in packages.values() if p.needs is not None])
-    left = {slug: {"repository": slug} for slug, p in packages.items() if p.waits}
-    after = {slug: sorted(packages[other].name for other in waves.below(graph, slug) if other in left and other != slug)
-             for slug in left}
+def newest(tags: list[str], prefix: str) -> str:
+    """The newest version among the tags of one package, "" when it has none."""
+    found = [m[1] for tag in tags if (m := re.fullmatch(rf"{re.escape(prefix)}(\d+\.\d+\.\d+)", tag))]
+    return max(found, key=lambda version: [int(n) for n in version.split(".")], default="")
+
+
+def forecast(releases: Mapping[str, Releases]) -> tuple[dict[str, int], dict[str, list[str]]]:
+    """The wave that would take the package of each repository that has one to release (1 is the next
+    one), and the packages that must go before it. One in a cycle with another is in no wave."""
+    graph = cycles.graph([r.needs for r in releases.values() if r.needs is not None])
+    names = {slug: r.packages[0].name for slug, r in releases.items() if r.alone and r.packages[0].waits}
+    left = {slug: {"repository": slug} for slug in names}
+    after = {slug: sorted(names[other] for other in waves.below(graph, slug) if other in names and other != slug)
+             for slug in names}
     taken: dict[str, int] = {}
     number = 1
     while wave := waves.next_wave(graph, left)[0]:
@@ -95,15 +130,25 @@ def forecast(packages: Mapping[str, Package]) -> tuple[dict[str, int], dict[str,
 def document(repositories: Any, jobs: Any, starts: list[str]) -> dict[str, Any]:
     """What the console shows, from the last looks (repositories.py) and the repositories' jobs
     (repojobs.py). `starts` are the ids of the jobs that release more than one."""
-    seen = {slug: s for slug, s in repositories.seen.items() if s.package is not None}
-    packages = {slug: s.package for slug, s in seen.items()}
-    said = [f"{slug}: {line}." for slug, p in sorted(packages.items()) for line in p.problems]
-    said += [f"{slug} could not be read ({why})." for slug, why in sorted(repositories.unread.items())]
-    taken, after = ({}, {}) if said else forecast(packages)
-    return {"format": FORMAT, "problem": " ".join(said), "jobs": starts, "packages": [
-        {"name": p.name, "repository": slug, "version": seen[slug].versions[0] if seen[slug].versions else "",
-         "waits": p.waits, "wave": taken.get(slug), "after": after.get(slug, []), "jobs": jobs.of(slug, AREA)}
-        for slug, p in sorted(packages.items(), key=lambda found: found[1].name)]}
+    of_waves = repositories.waves
+    seen = {slug: s for slug, s in repositories.seen.items() if slug in of_waves and s.releases is not None}
+    releases = {slug: s.releases for slug, s in seen.items()}
+    said = [f"{slug}: {line}." for slug, r in sorted(releases.items()) for line in r.problems]
+    said += [f"{slug} could not be read ({why})." for slug, why in sorted(repositories.unread.items())
+             if slug in of_waves or "/" not in slug]
+    taken, after = ({}, {}) if said else forecast(releases)
+    rows = []
+    for slug, r in releases.items():
+        for p in r.packages:
+            versions = seen[slug].versions
+            rows.append({
+                "name": p.name, "repository": slug, "by_hand": not r.alone, "waits": p.waits, "internal": p.internal,
+                "version": (versions[0] if versions else "") if r.alone else newest(seen[slug].tags, p.prefix),
+                "wave": taken.get(slug), "after": after.get(slug, []),
+                # The versions a job offers are the vX.Y.Z ones, so of several packages it is that one's.
+                "jobs": jobs.of(slug, AREA) if p.prefix == "v" else []})
+    return {"format": FORMAT, "problem": " ".join(said), "jobs": starts,
+            "packages": sorted(rows, key=lambda row: (row["name"], row["repository"]))}
 
 
 def add(app: FastAPI, sources: Any, headers: dict[str, str]) -> None:

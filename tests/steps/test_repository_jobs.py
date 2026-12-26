@@ -46,7 +46,7 @@ class GitHub:
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
-            config=config, workflows=workflows, files={}, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
+            config=config, workflows=workflows, files={}, tags=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
             releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
 
     def files(self, slug: str) -> dict[str, str]:
@@ -71,13 +71,16 @@ class GitHub:
         if rest == "commits/main":
             return {"sha": found.commit, "commit": {"message": f"{found.subject}\n\nWhy."}}
         if rest.startswith("git/trees/"):
-            return {"tree": [{"path": ".github", "type": "tree", "sha": "t"},
+            return {"truncated": found.truncated, "tree": [{"path": ".github", "type": "tree", "sha": "t"},
                              *({"path": p, "type": "blob", "sha": hashlib.sha1(text.encode()).hexdigest()}
                                for p, text in self.files(slug).items())]}
         if rest.startswith("git/blobs/"):
             return {"content": base64.b64encode(blobs[rest.rpartition("/")[2]].encode()).decode()}
         if rest.startswith("releases/tags/"):
             return next((r for r in found.releases if r["tag_name"] == rest.rpartition("/")[2]), None)
+        if rest.startswith("tags?per_page=100&page="):
+            page = int(rest.rpartition("=")[2])
+            return [{"name": tag} for tag in found.tags[(page - 1) * 100:page * 100]]
         assert rest == "releases?per_page=30", path
         return found.releases[::-1]
 
@@ -119,8 +122,8 @@ def _start(world: SimpleNamespace) -> None:
     world.runner.start()
 
 
-def _name(world: SimpleNamespace, name: str) -> None:
-    world.named[name] = {}
+def _name(world: SimpleNamespace, name: str, *, govern: bool = False) -> None:
+    world.named[name] = {"govern": govern}
     world.state.write_text(json.dumps({"owner": OWNER, "repos": world.named}))
 
 
@@ -443,7 +446,7 @@ def _needing(name: str, needs: list[str]) -> str:
 @given("these repositories release a package")
 def releasing(world: SimpleNamespace, datatable: list[list[str]]) -> None:
     for repository, package, released, needs in datatable[1:]:
-        _name(world, repository)
+        _name(world, repository, govern=True)
         world.github.add(repository, "{}", {}, [released] if released else [])
         world.github.repositories[f"{OWNER}/{repository}"].files = {
             "release.json": json.dumps({"name": package, "package": f"pkg.{package}", "corpus": "corpus"}),
@@ -476,6 +479,30 @@ def no_release(world: SimpleNamespace, name: str) -> None:
 def holds(world: SimpleNamespace, name: str, file: str, text: str) -> None:
     path = f"corpus/publets/pkg.{name}/unreleased/1.json" if file == "change row" else file
     _of(world, name).files[path] = text
+
+
+@given(parsers.parse('"{name}" is not governed'))
+def not_governed(world: SimpleNamespace, name: str) -> None:
+    _name(world, name)
+
+
+@given(parsers.parse('GitHub leaves files out of the tree of "{name}"'))
+def truncated(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).truncated = True
+
+
+@given(parsers.parse('"{name}" releases "{root}" by v, and "{crate}", with {count:d} other tags'))
+def several(world: SimpleNamespace, name: str, root: str, crate: str, count: int) -> None:
+    found = _of(world, name)
+    found.files["release.json"] = json.dumps({"corpus": "corpus", "packages": [
+        {"name": root, "package": f"pkg.{root}", "tag-prefix": "v"}, {"name": crate, "package": f"pkg.{crate}"}]})
+    found.tags = [f"other-v0.0.{n}" for n in range(count)] + [f"{crate}-v0.9.0", f"{crate}-v0.10.0", "v1.2.0"]
+
+
+@given(parsers.parse('in "{repository}", "{name}" has the change "{category}: {change}"'))
+def changed_in(world: SimpleNamespace, repository: str, name: str, category: str, change: str) -> None:
+    _of(world, repository).files[f"corpus/publets/pkg.{name}/unreleased/1.json"] = json.dumps(
+        {"category": category, "change": change})
 
 
 @given(parsers.parse('"{name}" can publish its wheel'))
@@ -515,6 +542,16 @@ def nothing_waits(world: SimpleNamespace) -> None:
 @then(parsers.parse('"{name}" waits with "{changes}"'))
 def waits_with(world: SimpleNamespace, name: str, changes: str) -> None:
     assert ", ".join(f"{w['category']}: {w['change']}" for w in world.packages[name]["waits"]) == changes
+
+
+@then(parsers.re(r'"(?P<name>[^"]+)" has the internal changes "(?P<changes>[^"]*)"'))
+def internal(world: SimpleNamespace, name: str, changes: str) -> None:
+    assert ", ".join(w["change"] for w in world.packages[name]["internal"]) == changes
+
+
+@then(parsers.parse('"{name}" is at "{version}", and is released by hand'))
+def by_hand(world: SimpleNamespace, name: str, version: str) -> None:
+    assert (world.packages[name]["version"], world.packages[name]["by_hand"]) == (version, True)
 
 
 @then(parsers.re(r'"(?P<name>[^"]+)" is in wave (?P<wave>\d+), after "(?P<after>[^"]*)"'))
