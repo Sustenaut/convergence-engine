@@ -116,14 +116,26 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                         Ledger(plane, head=UPGRADES, name="upgrade-check.json"), site=s.site)
     upgrades.start()
     threading.Thread(target=upgrades.loop, args=(stop,), daemon=True, name="upgrade checks").start()
-    from .fleetruns import HEAD as FLEET_RUNS, TENANT as FLEET_FACTS, FleetRuns, GitHub as FleetGitHub
+    from .dispatches import GitHub as DispatchGitHub
+    from .fleetruns import HEAD as FLEET_RUNS, TENANT as FLEET_FACTS, FleetRuns
     # Fleet runs: the fleet-wide workflows a state repository's fleet-runs.json asks to start on time.
-    fleet_runs = FleetRuns(engine, FleetGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read, tokens.dispatch),
+    dispatching = DispatchGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read, tokens.dispatch)
+    fleet_runs = FleetRuns(engine, dispatching,
                            Ledger(plane, head=FLEET_RUNS, name="fleet-run.json"),
                            app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"), site=s.site,
                            buffer=plane.for_tenant(FLEET_FACTS))
     fleet_runs.start()
     threading.Thread(target=fleet_runs.loop, args=(stop,), daemon=True, name="fleet runs").start()
+    from .repojobs import HEAD as REPOSITORY_JOBS, RepositoryJobs
+    from .repositories import Repositories
+    # The jobs pub* packages declare for each repository: read from GitHub, started as fleet runs are.
+    repositories = Repositories(engine, lambda path: dispatching.github.call(tokens.read(), "GET", path))
+    threading.Thread(target=repositories.loop, args=(stop,), daemon=True, name="repositories").start()
+    repository_jobs = RepositoryJobs(repositories, dispatching,
+                                     Ledger(plane, head=REPOSITORY_JOBS, name="repository-job.json"),
+                                     app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"))
+    repository_jobs.start()
+    threading.Thread(target=repository_jobs.loop, args=(stop,), daemon=True, name="repository jobs").start()
     from .audits import HEAD as AUDITS, AuditCommits
     from .workflows import GitHubReads, Workflows
     # Audit commits: a labelled pull request's report, for pubrules' audit workflow's run.
@@ -170,7 +182,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     return create_app(engine, walks, approvals, callers, site=s.site, console=s.console, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
-                      freezes=freezes, waves=waves)
+                      freezes=freezes, waves=waves, repository_jobs=repository_jobs)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

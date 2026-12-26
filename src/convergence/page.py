@@ -336,7 +336,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
-               waves: Any = None) -> FastAPI:
+               waves: Any = None, repository_jobs: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -364,7 +364,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                                             '<a href="/access">Team access</a> is open to every team member.</p>', 403)
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
-    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades)
+    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, repository_jobs)
 
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()

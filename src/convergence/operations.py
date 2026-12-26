@@ -18,7 +18,7 @@ its standing means for others while it stands. `can` is what a person
 may do with it now: each is a button, pressed at /console/jobs/runs/ID/DO (catalogue.py).
 `journal` is where it is shown and acted on: a path of the engine, or a run's page on GitHub.
 The kinds are freezes and admin windows (freezes.py), fleet runs (fleetruns.py), release waves
-(waves.py), and the engine's requests: checks, heals, gates and operations (requested.py). Each is
+(waves.py), the jobs of repositories (repojobs.py), and the engine's requests: checks, heals, gates and operations (requested.py). Each is
 read from the journal it already keeps. Newest first.
 
 A request has more: `can` may carry `send`, which the press sends back, and a `question` to ask
@@ -40,7 +40,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from . import fleetruns, requested
+from . import requested
+from .dispatches import OPEN, parts
+from .repojobs import KIND as REPOSITORY_JOB
 
 FORMAT = "operations/1"
 STATES = ("asked", "waiting", "running", "done", "failed", "stopped")
@@ -133,24 +135,36 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
             "journal": "/freezes"}
 
 
-def start_id(row: dict[str, Any]) -> str:
-    return f"fleet-run:{row['run']}-{row['at'].replace('-', '').replace(':', '')}"
+def start_id(row: dict[str, Any], kind: str = "fleet-run") -> str:
+    return f"{kind}:{row['run']}-{row['at'].replace('-', '').replace(':', '')}"
+
+
+def _of_dispatch(row: dict[str, Any], kind: str, latest: bool, now: float, again: str) -> dict[str, Any]:
+    """What dispatches.py's row says, whatever asked for it. `latest` is false when a later one followed."""
+    said = row["state"]
+    state, step = START_STATES.get(said, ("failed", "Failed"))
+    why = row.get("why", "") or (f"GitHub says: {said}" if said not in START_STATES else "")
+    offered = state == "failed" and latest and now - calendar.timegm(time.strptime(row["at"], ISO)) < AGAIN
+    return {"id": start_id(row, kind), "kind": kind, "about": [parts(row["workflow"])[0]],
+            "can": [{"do": "again", "title": again}] if offered else [], "note": "", "state": state, "step": step,
+            "steps": [], "since": row["at"], "expected_end": None,
+            "ended_at": None if said in OPEN else row.get("ended_at") or row["at"], "why": why}
 
 
 def of_start(row: dict[str, Any], latest: bool, now: float) -> dict[str, Any]:
-    """One start of a fleet run, from FleetRuns.rows. `latest` is false when a later one followed."""
-    name, said = row["run"], row["state"]
-    state, step = START_STATES.get(said, ("failed", "Failed"))
-    why = row.get("why", "") or (f"GitHub says: {said}" if said not in START_STATES else "")
-    again = state == "failed" and latest and now - calendar.timegm(time.strptime(row["at"], ISO)) < AGAIN
-    return {"id": start_id(row), "kind": "fleet-run", "area": AREA, "permission": PERMISSION,
-            "about": [fleetruns.parts(row["workflow"])[0]], "action": f"fleet-run.{name}",
-            "can": [{"do": "again", "title": f"Run {name} again"}] if again else [],
-            "note": "", "title": f"Fleet run {name}", "state": state, "step": step, "steps": [],
+    """One start of a fleet run, from FleetRuns.rows."""
+    name = row["run"]
+    return {**_of_dispatch(row, "fleet-run", latest, now, f"Run {name} again"), "area": AREA,
+            "permission": PERMISSION, "action": f"fleet-run.{name}", "title": f"Fleet run {name}",
             "by": "the schedule" if row["by"] == "schedule" else row["by"], "reason": START_WHY[row["kind"]],
-            "since": row["at"], "expected_end": None,
-            "ended_at": None if said in fleetruns.OPEN else row.get("ended_at") or row["at"],
-            "why": why, "journal": row["url"] or "/fleet-runs"}
+            "journal": row["url"] or "/fleet-runs"}
+
+
+def of_repository_job(row: dict[str, Any], latest: bool, now: float) -> dict[str, Any]:
+    """One start of a repository's job, from RepositoryJobs.rows."""
+    return {**_of_dispatch(row, REPOSITORY_JOB, latest, now, "Try it again"), "area": row["area"],
+            "permission": row["permission"], "action": row["job"], "title": row["title"], "by": row["by"],
+            "reason": "", "journal": row["url"] or f"https://github.com/{parts(row['workflow'])[0]}/actions"}
 
 
 def _package(row: Any, release: Any) -> dict[str, Any]:
@@ -191,7 +205,7 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
         state, ended = "failed" if failed else "done", moved.get("done")
         step = f"Ended: {out} of {len(packages)} released"
         why = f"Not released: {', '.join(failed)}" if failed else ""
-    if state in ("waiting", "running") and start is not None and start["state"] not in fleetruns.OPEN:
+    if state in ("waiting", "running") and start is not None and start["state"] not in OPEN:
         state, step = "stopped", f"Its run on GitHub ended before the wave did: {start['state']}"
         ended = start.get("ended_at")
     count = len(packages)
@@ -213,6 +227,7 @@ class Sources:
     fleet_runs: Any = None
     approvals: Any = None
     upgrades: Any = None
+    repository_jobs: Any = None
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
@@ -230,6 +245,11 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
     told = {w.run_url for w in planned}
     newest = {row["run"]: row for row in starts}
     found += [of_start(row, newest[row["run"]] is row, now) for row in starts if row["url"] not in told]
+    if of.repository_jobs is not None:
+        with of.repository_jobs.lock:
+            asked = [dict(row) for row in of.repository_jobs.rows[-STARTS:]]
+        last = {row["run"]: row for row in asked}
+        found += [of_repository_job(row, last[row["run"]] is row, now) for row in asked]
     if of.approvals is not None:
         found += requested.runs(of.approvals, groups, now)
     return {"format": FORMAT, "operations": sorted(found, key=lambda o: o["since"], reverse=True)}

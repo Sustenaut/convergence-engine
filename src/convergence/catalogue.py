@@ -19,7 +19,8 @@ server passes on; page.py's gate has checked it, and that they hold the role `co
 
 The list is closed: what is not on it can't be started, and a value that is not one a job asks for
 is refused here, whatever the console showed. A choice's option may lower another field's `max`
-(`{"value", "label", "max": {"minutes": 30}}`). `{name}` in a question stands for the value given,
+(`{"value", "label", "max": {"minutes": 30}}`), and one with `of` (`{"repository": "Sustenaut/ui"}`)
+stands only while that field has that value. `{name}` in a question stands for the value given,
 as its option's label. A question with no `title` is not asked: the job starts at once.
 
 - `care`: "reads" changes nothing; "changes" asks first; "danger" stops something for others too.
@@ -41,8 +42,9 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, operations, requested, services
+from . import callers, operations, repojobs, requested, services
 from .approvals import REASONS
+from .dispatches import OPEN
 from .freezes import Refused
 from .runs import Refusal
 
@@ -120,7 +122,7 @@ def _when(run: dict[str, Any]) -> str:
 
 def _of_fleet_run(run: dict[str, Any]) -> dict[str, Any]:
     name = run["name"]
-    going = any(row["state"] in operations.fleetruns.OPEN for row in run["rows"])
+    going = any(row["state"] in OPEN for row in run["rows"])
     return {"id": f"fleet-run.{name}", "title": f"Run {name} now", "help": run["description"], "words": ["fleet run"],
             "area": operations.AREA, "permission": operations.PERMISSION, "care": "changes", "cancel": "none",
             "when": _when(run), "next": run["next"], "asks": [],
@@ -167,6 +169,10 @@ def document(of: operations.Sources) -> dict[str, Any]:
         wrong.append(fleet_runs.problem)
     if of.approvals is not None and of.approvals.runs is not None:
         jobs += _of_needs(of.approvals)
+    if of.repository_jobs is not None:
+        theirs, said = of.repository_jobs.view()
+        jobs += theirs
+        wrong.append(said)
     return {"format": FORMAT, "jobs": jobs, "problem": " ".join(w for w in wrong if w)}
 
 
@@ -182,9 +188,10 @@ def problem(asks: list[dict[str, Any]], values: Any) -> str:
         given = values.get(ask["name"])
         label = ask["label"]
         if ask["kind"] == "choice":
-            option = next((o for o in ask["options"] if o["value"] == given), None)
+            fits = [o for o in ask["options"] if all(values.get(k) == v for k, v in o.get("of", {}).items())]
+            option = next((o for o in fits if o["value"] == given), None)
             if option is None:
-                return f"{label}: choose one of {', '.join(o['label'] for o in ask['options'])}"
+                return f"{label}: choose one of {', '.join(o['label'] for o in fits)}"
             most.update(option["max"])
         elif ask["kind"] == "number":
             top = min(ask["max"], most.get(ask["name"], ask["max"]))
@@ -235,6 +242,10 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             raise Refused(refused)
         with fleet_runs.lock:
             return operations.start_id([row for row in fleet_runs.rows if row["run"] == name][-1])
+
+    def repository_job(id_: str, values: dict[str, Any], by: str) -> str:
+        """One of a repository's jobs, by a person: the id of its run."""
+        return operations.start_id(sources.repository_jobs.begin(id_, values, by), repojobs.KIND)
 
     def look(job: str, repository: str, unit: str, by: str) -> str:
         """A check or a heal of a unit's needs, by a person: the id of its run."""
@@ -299,6 +310,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return begun(look(id_, *values["unit"].split(" ", 1), by), request)
             if id_.startswith("fleet-run."):
                 return begun(fleet(id_.removeprefix("fleet-run."), by), request)
+            if id_.startswith(repojobs.PREFIX):
+                return begun(repository_job(id_, values, by), request)
             ask = freezes.open_window if id_ == "window.open" else freezes.freeze
             made = ask(values["repository"], values["minutes"], values["reason"], by)
         except Refused as e:
@@ -318,6 +331,10 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         try:
             if kind in requested.KINDS.values():
                 return begun(press(run, do, body, request), request)
+            if kind == repojobs.KIND:
+                with sources.repository_jobs.lock:
+                    row = next(r for r in sources.repository_jobs.rows if operations.start_id(r, kind) == id_)
+                return begun(repository_job(row["job"], row["values"], by), request)
             if do == "again":
                 return begun(fleet(run["action"].removeprefix("fleet-run."), by), request)
             if do == "cancel":

@@ -1,0 +1,413 @@
+"""Steps for the jobs of repositories (repository-jobs.feature): GitHub's REST answers and the
+dispatches faked, the journal in memory, the pub* packages' own hooks asked."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pubrules import wheel
+from pytest_bdd import given, parsers, scenarios, then, when
+
+from convergence.dispatches import epoch
+from convergence.page import create_app
+from convergence.repojobs import RepositoryJobs
+from convergence.repositories import Repositories
+
+scenarios("repository-jobs.feature")
+
+APP = "sustenaut-convergence"
+OWNER = "Sustenaut"
+NOW = "2026-12-26T21:00:00Z"
+WHO = "person@example.org"
+DEPLOYS = ("on: {{ workflow_dispatch: {{ inputs: {inputs} }} }}\njobs:\n  deploy:\n"
+           "    uses: Sustenaut/pubdeploy/.github/workflows/{workflow}@" + "0" * 40 + " # v1.0.0\n"
+           "    with:\n      deploys: k8s {unit}\n")
+STAGES = "on: {{ workflow_dispatch: {{ inputs: {{ stage: {{ type: choice, options: [{stages}] }} }} }} }}\njobs: {{}}\n"
+
+
+class GitHub:
+    """GitHub's REST API as repositories.py asks it, and the dispatches as dispatches.py does."""
+
+    def __init__(self) -> None:
+        self.repositories: dict[str, SimpleNamespace] = {}
+        self.asked: list[str] = []
+        self.silent, self.refused, self.no_dispatch = False, "", False
+        self.dispatched: list[tuple[str, str, str, dict[str, str]]] = []
+        self.runs_: list[dict[str, Any]] = []
+
+    def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
+        self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
+            config=config, workflows=workflows, archived=False, pushed=NOW, commit="c" * 8, subject="Start",
+            releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
+
+    def files(self, slug: str) -> dict[str, str]:
+        found = self.repositories[slug]
+        files = {f".github/workflows/{name}": text for name, text in found.workflows.items()}
+        return files | ({"pubrules.json": found.config} if found.config else {}) | {"README.md": "# It"}
+
+    def get(self, path: str) -> Any:
+        self.asked.append(path)
+        if self.silent or (self.refused and path.startswith(f"/repos/{self.refused}/")):
+            raise RuntimeError("GitHub said 502")
+        if path.startswith("/installation/repositories"):
+            page = int(path.rpartition("=")[2])
+            some = [{"full_name": slug, "default_branch": "main", "pushed_at": r.pushed, "archived": r.archived}
+                    for slug, r in self.repositories.items()]
+            return {"repositories": some[(page - 1) * 100:page * 100]}
+        _, _, owner, name, rest = path.split("/", 4)
+        slug = f"{owner}/{name}"
+        found = self.repositories[slug]
+        blobs = {hashlib.sha1(text.encode()).hexdigest(): text for text in self.files(slug).values()}
+        if rest == "commits/main":
+            return {"sha": found.commit, "commit": {"message": f"{found.subject}\n\nWhy."}}
+        if rest.startswith("git/trees/"):
+            return {"tree": [{"path": ".github", "type": "tree", "sha": "t"},
+                             *({"path": p, "type": "blob", "sha": hashlib.sha1(text.encode()).hexdigest()}
+                               for p, text in self.files(slug).items())]}
+        if rest.startswith("git/blobs/"):
+            return {"content": base64.b64encode(blobs[rest.rpartition("/")[2]].encode()).decode()}
+        if rest.startswith("releases/tags/"):
+            return next((r for r in found.releases if r["tag_name"] == rest.rpartition("/")[2]), None)
+        assert rest == "releases?per_page=30", path
+        return found.releases[::-1]
+
+    def runs(self, repository: str, file: str) -> list[dict[str, Any]]:
+        return self.runs_
+
+    def dispatch(self, repository: str, file: str, ref: str, inputs: dict[str, str]) -> None:
+        if self.no_dispatch:
+            self.no_dispatch = False
+            raise RuntimeError("GitHub said 422")
+        self.dispatched.append((repository, file, ref, inputs))
+
+
+class Ledger:
+    def __init__(self) -> None:
+        self.documents: list[str] = []
+
+    def load(self) -> dict[str, Any] | None:
+        return json.loads(self.documents[-1]) if self.documents else None
+
+    def append(self, document: dict[str, Any]) -> None:
+        self.documents.append(json.dumps(document))
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> SimpleNamespace:
+    engine = SimpleNamespace(settings=SimpleNamespace(states=[f"{OWNER}/release-state"]),
+                             clones=SimpleNamespace(path=lambda slug: tmp_path))
+    world = SimpleNamespace(github=GitHub(), ledger=Ledger(), engine=engine, state=tmp_path / "state.json",
+                            named={}, lines=[], now=epoch(NOW), jobs={}, problem="", response=None, run="")
+    world.repositories = Repositories(engine, world.github.get, log=world.lines.append, clock=lambda: world.now)
+    _start(world)
+    return world
+
+
+def _start(world: SimpleNamespace) -> None:
+    world.runner = RepositoryJobs(world.repositories, world.github, world.ledger, app=APP, log=world.lines.append,
+                                  clock=lambda: world.now)
+    world.runner.start()
+
+
+def _name(world: SimpleNamespace, name: str) -> None:
+    world.named[name] = {}
+    world.state.write_text(json.dumps({"owner": OWNER, "repos": world.named}))
+
+
+def _of(world: SimpleNamespace, name: str) -> SimpleNamespace:
+    """The repository, as someone just pushed to it."""
+    found = world.github.repositories[f"{OWNER}/{name}"]
+    found.pushed, found.commit = "2026-12-26T21:01:00Z", "d" * 8
+    return found
+
+
+def _asks(world: SimpleNamespace, method: str, path: str, **sent: Any) -> Any:
+    passed_on = SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=WHO, groups=("convergence",)))
+    client = TestClient(create_app(world.engine, None, SimpleNamespace(asks={}, runs=None), passed_on,
+                                   clock=lambda: world.now, repository_jobs=world.runner))
+    world.response = client.request(method, f"/console/jobs{path}", **sent)
+    return world.response.json()
+
+
+# --- What there is
+
+
+@given('state.json names "shop", "tool" and "data"')
+def named(world: SimpleNamespace) -> None:
+    for name in ("shop", "tool", "data"):
+        _name(world, name)
+
+
+@given(parsers.parse('"{name}" deploys its unit "{unit}" by deploy.yml, at commit "{commit}" "{subject}"'))
+def deploys(world: SimpleNamespace, name: str, unit: str, commit: str, subject: str) -> None:
+    world.github.add(name, json.dumps({"deploy": {"version": 2, "namespace": unit}}),
+                     {"deploy.yml": DEPLOYS.format(inputs="{}", workflow="k8s-deploy.yml", unit=unit)}, [])
+    moves(world, name, commit, subject)
+    world.github.repositories[f"{OWNER}/{name}"].pushed = NOW
+
+
+@given(parsers.parse('"{name}" publishes its wheel, and has released "{versions}"'))
+def publishes(world: SimpleNamespace, name: str, versions: str) -> None:
+    world.github.add(name, json.dumps({"kind": "python"}), {"wheel.yml": wheel.render({"pypi": True}, [])},
+                     versions.split(", "))
+
+
+@given(parsers.parse('"{name}" is named too, publishes its wheel, and has released "{versions}"'))
+def another(world: SimpleNamespace, name: str, versions: str) -> None:
+    _name(world, name)
+    publishes(world, name, versions)
+
+
+@given(parsers.parse('"{name}" declares its own job "{job}", with the stages "{stages}"'))
+def declares(world: SimpleNamespace, name: str, job: str, stages: str) -> None:
+    world.github.add(name, json.dumps({"jobs": {job: {
+        "workflow": f".github/workflows/{job}.yml", "title": f"Run the {job}", "help": "Fetches what is new.",
+        "care": "changes", "inputs": {"stage": {"values": "options", "label": "First stage"}}}}}),
+        {f"{job}.yml": STAGES.format(stages=stages)}, [])
+
+
+@given(parsers.parse('"{name}" deploys released versions to its unit "{unit}" by deploy-live.yml'))
+def deploys_live(world: SimpleNamespace, name: str, unit: str) -> None:
+    found = _of(world, name)
+    found.config = json.dumps({"deploy": {"version": 2, "namespace": unit, "from": "release"}})
+    found.workflows["deploy-live.yml"] = DEPLOYS.format(
+        inputs="{ version: { type: string, required: true } }", workflow="k8s-deploy-release.yml", unit=unit)
+
+
+@given(parsers.parse('"{name}" has released nothing'))
+def none_released(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).releases = []
+
+
+@given(parsers.parse('"{name}" has only a draft and a tag of its own'))
+def draft(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).releases = [{"tag_name": "v2.0.0", "draft": True}, {"tag_name": "nightly", "draft": False}]
+
+
+@given(parsers.parse('"{name}" has no wheel workflow on main'))
+def no_workflow(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).workflows = {}
+
+
+@given(parsers.parse('"{name}" is archived'))
+@when(parsers.parse('"{name}" is archived'))
+def archived(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).archived = True
+
+
+@given(parsers.parse('"{name}" is in state.json no more'))
+def unnamed(world: SimpleNamespace, name: str) -> None:
+    del world.named[name]
+    _name(world, "shop")
+
+
+@given(parsers.parse('"{name}" has no pubrules.json'))
+def no_config(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).config = ""
+
+
+@given(parsers.parse("the pubrules.json of \"{name}\" is now '{settings}'"))
+def settings(world: SimpleNamespace, name: str, settings: str) -> None:
+    found = _of(world, name)
+    found.config = settings
+    found.workflows = {} if settings.startswith("{") else found.workflows
+
+
+@given("state.json is not there yet")
+def no_state(world: SimpleNamespace) -> None:
+    world.state.unlink()
+
+
+@given(parsers.parse('a package declares a job of "{name}" that takes the permission "{permission}"'))
+def unknown_permission(world: SimpleNamespace, name: str, permission: str) -> None:
+    seen = world.repositories.seen[f"{OWNER}/{name}"]
+    seen.jobs.append({**seen.jobs[0], "id": "end-world", "permission": permission})
+
+
+@given(parsers.parse('"{name}" moves to commit "{commit}" "{subject}"'))
+def moves(world: SimpleNamespace, name: str, commit: str, subject: str) -> None:
+    found = _of(world, name)
+    found.commit, found.subject = commit, subject
+
+
+@given("an hour passed since anyone pushed")
+def hour(world: SimpleNamespace) -> None:
+    world.now += 3700
+    world.github.asked.clear()
+
+
+@given(parsers.parse('GitHub refuses "{name}"'))
+def refuses(world: SimpleNamespace, name: str) -> None:
+    world.github.refused = f"{OWNER}/{name}"
+
+
+@given("GitHub answers nothing")
+def silent(world: SimpleNamespace) -> None:
+    world.github.silent = True
+
+
+@given("GitHub answers again")
+def answers(world: SimpleNamespace) -> None:
+    world.github.silent = False
+
+
+@given("GitHub refuses the dispatch")
+def no_dispatch(world: SimpleNamespace) -> None:
+    world.github.no_dispatch = True
+
+
+@given(parsers.parse("the App sees {count:d} more repositories"))
+def many(world: SimpleNamespace, count: int) -> None:
+    for n in range(count):
+        world.github.add(f"more-{n}", "", {}, [])
+    world.github.asked.clear()
+
+
+@given("the engine has looked at the repositories")
+@when("the engine looks again")
+def looks(world: SimpleNamespace) -> None:
+    world.repositories.tick()
+
+
+@when("the console lists the jobs of repositories")
+def lists(world: SimpleNamespace) -> None:
+    read = _asks(world, "GET", "")
+    world.jobs, world.problem = {job["id"]: job for job in read["jobs"]}, read["problem"]
+
+
+@then(parsers.parse('they are "{names}"'))
+@then(parsers.re(r'they are "(?P<names>)"'))
+def they_are(world: SimpleNamespace, names: str) -> None:
+    assert ", ".join(world.jobs) == names
+
+
+@then(parsers.parse('"{job}" asks "{names}"'))
+def asks(world: SimpleNamespace, job: str, names: str) -> None:
+    assert ", ".join(ask["name"] for ask in world.jobs[job]["asks"]) == names
+
+
+def _offered(job: dict[str, Any], field: str, of: str | None = None) -> str:
+    options = next(ask["options"] for ask in job["asks"] if ask["name"] == field)
+    return ", ".join(o["label"] for o in options if of is None or o["of"] == {"repository": of})
+
+
+@then(parsers.parse('"{job}" offers "{labels}" for "{field}"'))
+def offers(world: SimpleNamespace, job: str, labels: str, field: str) -> None:
+    world.job = world.jobs[job]
+    assert _offered(world.job, field) == labels
+
+
+@then(parsers.parse('of "{repository}" it offers "{labels}" for "{field}"'))
+def offers_of(world: SimpleNamespace, repository: str, labels: str, field: str) -> None:
+    assert _offered(world.job, field, repository) == labels
+
+
+@then("nothing is said to be wrong")
+def nothing_wrong(world: SimpleNamespace) -> None:
+    assert world.problem == ""
+
+
+@then(parsers.parse('it is said that "{words}"'))
+def said(world: SimpleNamespace, words: str) -> None:
+    assert words in world.problem
+
+
+@then(parsers.parse("GitHub was asked {count:d} time"))
+def asked_times(world: SimpleNamespace, count: int) -> None:
+    assert len(world.github.asked) == count, world.github.asked
+
+
+@then(parsers.parse("GitHub was asked for {count:d} pages of repositories"))
+def pages(world: SimpleNamespace, count: int) -> None:
+    assert sum(path.startswith("/installation/") for path in world.github.asked) == count
+
+
+@then("no workflow was read twice")
+def read_once(world: SimpleNamespace) -> None:
+    assert max(Counter(path for path in world.github.asked if "/git/blobs/" in path).values()) == 1
+
+
+# --- A start, and its run
+
+
+@when(parsers.parse('the console starts "{job}" with "{values}"'))
+def starts(world: SimpleNamespace, job: str, values: str) -> None:
+    given_values = dict(pair.split("=", 1) for pair in values.split(", "))
+    _begun(world, _asks(world, "POST", f"/{job}/start", json={"values": given_values}))
+
+
+def _begun(world: SimpleNamespace, answer: dict[str, Any]) -> None:
+    if world.response.status_code == 200:
+        world.run = answer["run"]["id"]
+
+
+@when(parsers.parse('the console asks that run "{do}"'))
+def asks_run(world: SimpleNamespace, do: str) -> None:
+    world.now += 60
+    _begun(world, _asks(world, "POST", f"/runs/{world.run}/{do}"))
+
+
+@when("the engine restarts")
+def restarts(world: SimpleNamespace) -> None:
+    _start(world)
+
+
+@when("the engine follows its runs")
+def follows(world: SimpleNamespace) -> None:
+    world.now += 30
+    world.runner.tick()
+
+
+@when(parsers.re(r'GitHub\'s run of it (?P<how>is|ended) "(?P<state>[^"]*)"'))
+def github_run(world: SimpleNamespace, how: str, state: str) -> None:
+    ended = how == "ended"
+    world.github.runs_ = [{"id": 7, "status": "completed" if ended else state, "conclusion": state if ended else "",
+                           "created_at": NOW, "event": "workflow_dispatch", "actor": f"{APP}[bot]",
+                           "url": "https://github.com/Sustenaut/tool/actions/runs/7"}]
+    follows(world)
+
+
+@then(parsers.parse('the run is "{title}", "{state}": "{step}"'))
+def run_is(world: SimpleNamespace, title: str, state: str, step: str) -> None:
+    run = _asks(world, "GET", f"/runs/{world.run}")["run"]
+    assert (run["title"], run["state"], run["step"]) == (title, state, step), run
+    assert run["by"] == WHO
+
+
+@then(parsers.parse('it is of the area "{area}", and takes "{permission}"'))
+def run_of_area(world: SimpleNamespace, area: str, permission: str) -> None:
+    run = _asks(world, "GET", f"/runs/{world.run}")["run"]
+    assert (run["area"], run["permission"]) == (area, permission)
+
+
+@then("its journal is GitHub's page of the run")
+def run_journal(world: SimpleNamespace) -> None:
+    assert _asks(world, "GET", f"/runs/{world.run}")["run"]["journal"].endswith("/actions/runs/7")
+
+
+@then(parsers.parse('GitHub started "{file}" of "{repository}" on "{ref}" with \'{inputs}\''))
+def started(world: SimpleNamespace, file: str, repository: str, ref: str, inputs: str) -> None:
+    assert world.github.dispatched == [(repository, file, ref, json.loads(inputs))]
+
+
+@then("GitHub started nothing")
+def started_nothing(world: SimpleNamespace) -> None:
+    assert world.github.dispatched == []
+
+
+@then(parsers.parse('it is refused: "{why}"'))
+def refused(world: SimpleNamespace, why: str) -> None:
+    assert world.response.status_code == 409 and world.response.json()["refused"] == why, world.response.text
+
+
+@then(parsers.parse("the journal was written {count:d} times"))
+def written(world: SimpleNamespace, count: int) -> None:
+    assert len(world.ledger.documents) == count
