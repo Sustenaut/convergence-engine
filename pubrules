@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.73.0: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.75.0: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pubrules: the version its managed files and
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 if ! command -v uvx >/dev/null 2>&1; then
-  echo "pubrules: ./pubrules runs pubrules 0.73.0 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+  echo "pubrules: ./pubrules runs pubrules 0.75.0 with uv, which is not installed: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
   exit 127
 fi
 
@@ -48,14 +48,14 @@ provider() {
   fetch "$1" "$2" providers deploy.providers
   with+=(--with "$fetched")
 }
-provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.2/pubdeploy-0.20.2-py3-none-any.whl fb01c6b519a15fd5d6b4c3c2847487fcb4fcc8dfc366c07fe0cf13c329a8eb85
+provider https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.3/pubdeploy-0.20.3-py3-none-any.whl fbd616b4c442552d00ad60680e9a8766ba4c5eff0a5ae05de541f714955c5a5a
 provider https://github.com/Sustenaut/pubsec/releases/download/v0.9.1/pubsec-0.9.1-py3-none-any.whl c299a472994c285224ad76cbd9a9e0ab6ded48e9e95a6b982d0c4059354b08c7
 
 # pubrules' own wheel, by the sha256 tests/requirements.lock pins, from the mirror when GitHub fails.
-from="pubrules==0.73.0"
-pin=$(sed -n "/^pubrules==0.73.0 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
+from="pubrules==0.75.0"
+pin=$(sed -n "/^pubrules==0.75.0 /,/--hash=sha256:/s/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p" tests/requirements.lock 2>/dev/null | head -n 1)
 if [ -n "$pin" ]; then
-  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.73.0/pubrules-0.73.0-py3-none-any.whl" "$pin" wheels tests/requirements.lock
+  fetch "https://github.com/Sustenaut/pubrules/releases/download/v0.75.0/pubrules-0.75.0-py3-none-any.whl" "$pin" wheels tests/requirements.lock
   from="$fetched"
 fi
 exec uvx --from "$from" "${with[@]}" pubrules "$@"
