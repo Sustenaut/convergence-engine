@@ -3,24 +3,29 @@ beside the button that started it, on its landing page and behind its bell. `GET
 it to a signed-in person, and `GET /console/operations` to the console's server.
 
     {"format": "operations/1", "operations": [{
-        "id": "window:20261223104500", "kind": "window", "area": "maintenance",
+        "id": "window:20261223104500", "kind": "window", "area": "jobs", "about": ["Sustenaut/auth"],
         "action": "window.open", "title": "Admin window of auth", "permission": "maintenance-operate",
         "state": "running", "step": "Container started: its pod is Pending",
         "steps": [{"name": "Open: Job made", "state": "done", "at": "..."}, ...],
         "by": "...", "reason": "...", "since": "...", "expected_end": "...", "ended_at": null,
-        "why": "", "journal": "/freezes", "retry": null}]}
+        "why": "", "journal": "/freezes", "retry": null,
+        "note": "", "can": [{"do": "cancel", "title": "Cancel"}]}]}
 
 `id` stays the same from one read to the next. `state` is one of STATES, and so is each step's
 (a step not come to yet is "waiting"). `action` names what started it, and `retry` what tries a
 failed one again. `ended_at` is null while it goes, and for one that ended before the engine
-kept that time.
+kept that time. `about` names the repositories or packages it works on, and `note` says what
+its standing means for others while it stands. `can` is what a person
+may do with it now: each is a button, pressed at /console/jobs/runs/ID/DO (catalogue.py).
 `journal` is where it is shown and acted on: a path of the engine, or a run's page on GitHub.
-Freezes and admin windows (freezes.py) and release waves (waves.py) are the kinds so far; each
-later kind (runs, fleet runs, cuts) is one more function here, over the journal it already keeps.
+Freezes and admin windows (freezes.py), fleet runs (fleetruns.py) and release waves (waves.py) are
+the kinds so far; each later kind (runs, cuts) is one more function here, over the journal it
+already keeps. Newest first.
 
 A wave is `waiting` until a squad member approves it, on its run's page on GitHub. The engine is
 not told of a run that was cancelled there, so a wave that a later one followed, and one with no
-news for its time (WAVE_WAITS, WAVE_ENDS), is `stopped`.
+news for its time (WAVE_WAITS, WAVE_ENDS), is `stopped`. A wave that a fleet run began is given
+once, as the wave: with the person who pressed Run now, and stopped as soon as that run ended.
 """
 
 from __future__ import annotations
@@ -29,9 +34,11 @@ import calendar
 import time
 from typing import Any
 
+from . import fleetruns
+
 FORMAT = "operations/1"
 STATES = ("asked", "waiting", "running", "done", "failed", "stopped")
-AREA = "maintenance"
+AREA = "jobs"
 PERMISSION = "maintenance-operate"
 
 # freezes.py's states: the operation's, and what to say when no Job is under way.
@@ -42,12 +49,27 @@ FREEZE_STATES = {"freezing": ("running", "Freezing"), "frozen": ("running", "Fro
                  "ended": ("done", "Ended"), "failed": ("failed", "Failed"),
                  "cancelled": ("stopped", "Cancelled")}
 RETRY = {"close-failed": ("window.close", "close"), "unfreeze-failed": ("freeze.end", "unfreeze")}
+ENDS = {"open": "close", "close-failed": "close", "frozen": "unfreeze", "unfreeze-failed": "unfreeze"}
 ACTIONS = {"window": "window.open", "freeze": "freeze.start"}
 JOBS = {"window": "Open", "close": "Close", "freeze": "Freeze", "unfreeze": "Unfreeze"}
 # A freeze's own steps, before its Jobs and after them; its Jobs' steps are their stages.
 BEFORE = {"lock": "Hold access changes", "workflow": "Turn the deploy workflow off"}
 AFTER = {"unworkflow": "Turn the deploy workflow on", "dispatch": "Deploy what waited"}
 STEP_STATES = {"done": "done", "undone": "done", "started": "running", "failed": "failed"}
+
+# A fleet run's row (fleetruns.py): the engine's own states, then GitHub's of the run it started.
+START_STATES = {"dispatching": ("asked", "Asking GitHub to start it"), "dispatched": ("asked", "GitHub was asked to start it"),
+                "queued": ("asked", "Queued on GitHub"), "requested": ("asked", "Queued on GitHub"),
+                "pending": ("asked", "Queued on GitHub"), "waiting": ("waiting", "Waits for a person on GitHub"),
+                "in_progress": ("running", "Running on GitHub"), "success": ("done", "Done"),
+                "cancelled": ("stopped", "Cancelled on GitHub"), "skipped": ("stopped", "Skipped"),
+                "not-started": ("failed", "Not started"), "lost": ("failed", "Lost")}
+NOTES = {"open": "The admin tunnel is open. The engine closes it at its end.",
+         "frozen": "Accounts, clients and permissions can't change. It does not end by itself: someone unfreezes it."}
+START_WHY = {"time": "Its time came", "skip": "Its time came", "change": "A file it watches changed",
+             "person": "Run now"}
+STARTS = 30  # the latest starts given
+AGAIN = 7 * 24 * 3600  # for so long a failed start, with none after it, is offered again
 
 WAVE_WAITS = 24 * 3600  # for its approval: a restarted engine forgets an older wave too
 WAVE_ENDS = 3 * 3600  # from its approval to its done job's word, which waits 45 minutes for the registries
@@ -73,6 +95,19 @@ def _job(job: str) -> str:
     return JOBS[kind] if attempt == "1" else f"{JOBS[kind]} ({attempt})"
 
 
+def cancellable(c: dict[str, Any]) -> bool:
+    return c["state"] in ("opening", "freezing") and not c["cancelled"]
+
+
+def _can(c: dict[str, Any]) -> list[dict[str, str]]:
+    """What a person may do now with a freeze or an admin window."""
+    end = ENDS.get(c["state"])
+    if end:
+        whole = "Close the admin window" if end == "close" else f"Unfreeze {c['what']}"
+        return [{"do": end, "title": f"{end.capitalize()} again" if c["state"] in RETRY else whole}]
+    return [{"do": "cancel", "title": "Cancel"}] if cancellable(c) else []
+
+
 def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
     """A freeze or an admin window, from Freezes.view_one."""
     window = c["kind"] == "window"
@@ -87,12 +122,33 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
         step = f"Cancelling: {step}"
     retry = RETRY.get(c["state"])
     return {"id": f"{c['kind']}:{c['id']}", "kind": c["kind"], "area": AREA, "permission": PERMISSION,
-            "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",
+            "about": [c["repository"]], "can": _can(c), "note": NOTES.get(c["state"], ""), "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",
             "state": state, "step": step,
             "steps": _steps(c, BEFORE) + stages + _steps(c, AFTER), "by": c["by"], "reason": c["reason"],
             "since": c["at"], "expected_end": c["until"], "ended_at": c.get("ended_at"), "why": c.get("why", ""),
             "journal": "/freezes",
             "retry": {"action": retry[0], "href": f"/console/maintenance/{c['kind']}s/{c['id']}/{retry[1]}"} if retry else None}
+
+
+def start_id(row: dict[str, Any]) -> str:
+    return f"fleet-run:{row['run']}-{row['at'].replace('-', '').replace(':', '')}"
+
+
+def of_start(row: dict[str, Any], latest: bool, now: float) -> dict[str, Any]:
+    """One start of a fleet run, from FleetRuns.rows. `latest` is false when a later one followed."""
+    name, said = row["run"], row["state"]
+    state, step = START_STATES.get(said, ("failed", "Failed"))
+    why = row.get("why", "") or (f"GitHub says: {said}" if said not in START_STATES else "")
+    again = state == "failed" and latest and now - calendar.timegm(time.strptime(row["at"], ISO)) < AGAIN
+    return {"id": start_id(row), "kind": "fleet-run", "area": AREA, "permission": PERMISSION,
+            "about": [fleetruns.parts(row["workflow"])[0]], "action": f"fleet-run.{name}",
+            "can": [{"do": "again", "title": f"Run {name} again"}] if again else [],
+            "note": "", "title": f"Fleet run {name}", "state": state, "step": step, "steps": [],
+            "by": "the schedule" if row["by"] == "schedule" else row["by"], "reason": START_WHY[row["kind"]],
+            "since": row["at"], "expected_end": None,
+            "ended_at": None if said in fleetruns.OPEN else row.get("ended_at") or row["at"],
+            "why": why, "journal": row["url"] or "/fleet-runs",
+            "retry": {"action": f"fleet-run.{name}", "href": f"/console/maintenance/fleet-runs/{name}/run"} if again else None}
 
 
 def _package(row: Any, release: Any) -> dict[str, Any]:
@@ -108,8 +164,9 @@ def _package(row: Any, release: Any) -> dict[str, Any]:
     return {"name": f"{row.package} {row.version}", "state": state, "at": "", "said": said}
 
 
-def of_wave(wave: Any, releases: Any, latest: bool, now: float) -> dict[str, Any]:
-    """A release wave, from Waves.waves. `latest` is false for one that a later wave followed."""
+def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A release wave, from Waves.waves. `latest` is false for one that a later wave followed;
+    `start` is the fleet run that began it, if one did."""
     packages = [_package(row, releases.get(row.release) if row.release else None) for row in wave.rows]
     moved = {c["state"]: c["at"] for c in wave.changes}
     why, ended = "", None
@@ -132,18 +189,31 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float) -> dict[str, Any
         state, ended = "failed" if failed else "done", moved.get("done")
         step = f"Ended: {out} of {len(packages)} released"
         why = f"Not released: {', '.join(failed)}" if failed else ""
+    if state in ("waiting", "running") and start is not None and start["state"] not in fleetruns.OPEN:
+        state, step = "stopped", f"Its run on GitHub ended before the wave did: {start['state']}"
+        ended = start.get("ended_at")
     count = len(packages)
     return {"id": f"wave:{wave.id}", "kind": "wave", "area": "releases", "permission": "release",
             "action": "wave.start", "title": f"Release wave of {count} package{'' if count == 1 else 's'}",
-            "state": state, "step": step, "steps": packages, "by": wave.requester.actor, "reason": "",
+            "state": state, "step": step, "steps": packages, "reason": "",
+            "by": wave.requester.actor if start is None else of_start(start, False, now)["by"],
+            "about": [row.package for row in wave.rows], "can": [], "note": "",
             "since": time.strftime(ISO, time.gmtime(wave.at)), "expected_end": None,
             "ended_at": ended, "why": why, "journal": wave.run_url, "retry": None}
 
 
-def document(freezes: Any, waves: Any, now: float) -> dict[str, Any]:
-    """Everything current, then what lately ended, newest first; the waves after the freezes."""
+def document(freezes: Any, waves: Any, fleet_runs: Any, now: float) -> dict[str, Any]:
+    """Everything current and what lately ended, newest first."""
     view = freezes.view() if freezes is not None else {"current": None, "ended": []}
-    found = ([view["current"]] if view["current"] else []) + view["ended"]
+    found = [of_freeze(c) for c in ([view["current"]] if view["current"] else []) + view["ended"]]
+    starts: list[dict[str, Any]] = []
+    if fleet_runs is not None:
+        with fleet_runs.lock:
+            starts = [dict(row) for row in fleet_runs.rows[-STARTS:]]
     planned = list(waves.waves.values())[::-1] if waves is not None else []  # kept oldest first
-    return {"format": FORMAT, "operations": [of_freeze(c) for c in found] + [
-        of_wave(w, waves.releases, w is planned[0], now) for w in planned]}
+    began = {row["url"]: row for row in starts if row["url"]}
+    found += [of_wave(w, waves.releases, w is planned[0], now, began.get(w.run_url)) for w in planned]
+    told = {w.run_url for w in planned}
+    newest = {row["run"]: row for row in starts}
+    found += [of_start(row, newest[row["run"]] is row, now) for row in starts if row["url"] not in told]
+    return {"format": FORMAT, "operations": sorted(found, key=lambda o: o["since"], reverse=True)}

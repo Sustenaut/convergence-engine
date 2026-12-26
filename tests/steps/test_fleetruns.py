@@ -322,7 +322,7 @@ def restarts(fleet: SimpleNamespace) -> None:
 
 
 def _client(fleet: SimpleNamespace, runner: Any = True, callers: Any = None) -> TestClient:
-    return TestClient(create_app(fleet.engine, None, None, callers, site=SITE, key=b"k" * 32, clock=lambda: fleet.now,
+    return TestClient(create_app(fleet.engine, None, SimpleNamespace(asks={}), callers, site=SITE, key=b"k" * 32, clock=lambda: fleet.now,
                                  fleet_runs=fleet.runner if runner is True else runner))
 
 
@@ -530,3 +530,64 @@ def console_shown(fleet: SimpleNamespace, name: str, moment: str, state: str, by
     (run,) = seen["runs"]
     assert (seen["problem"], run["name"], run["next"]) == ("", name, moment)
     assert (run["rows"][0]["state"], run["rows"][0]["by"]) == (state, by)
+
+
+# --- The console's jobs and their runs (catalogue.py)
+
+def _jobs(fleet: SimpleNamespace, email: str, method: str, path: str = "") -> None:
+    passed_on = SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=email, groups=("convergence",)))
+    sent = {"json": {"values": {}}} if method == "POST" else {}
+    fleet.response = _client(fleet, True, passed_on).request(method, f"/console/jobs{path}", **sent)
+
+
+@given(parsers.parse("the clock says {moment}"))
+def clock_says(fleet: SimpleNamespace, moment: str) -> None:
+    fleet.now = _at(moment)
+
+
+@when(parsers.parse('"{email}" at the console lists the {what}'))
+def lists(fleet: SimpleNamespace, email: str, what: str) -> None:
+    _jobs(fleet, email, "GET", "" if what == "jobs" else "/runs")
+
+
+@when(parsers.parse('"{email}" at the console starts the job "{job}"'))
+def starts_job(fleet: SimpleNamespace, email: str, job: str) -> None:
+    _jobs(fleet, email, "POST", f"/{job}/start")
+
+
+@when(parsers.parse('"{email}" at the console asks "{do}" of the newest run'))
+def asks_newest(fleet: SimpleNamespace, email: str, do: str) -> None:
+    _jobs(fleet, email, "POST", f"/runs/{fleet.response.json()['operations'][0]['id']}/{do}")
+
+
+@then(parsers.re(r'the job "(?P<id_>[^"]*)" runs "(?P<when_>[^"]*)", next at "(?P<next_>[^"]*)", blocked: "(?P<blocked>[^"]*)"'))
+def job_runs(fleet: SimpleNamespace, id_: str, when_: str, next_: str, blocked: str) -> None:
+    job = next(j for j in fleet.response.json()["jobs"] if j["id"] == id_)
+    assert (job["when"], job["next"], job["blocked"], job["asks"]) == (when_, next_, blocked, [])
+
+
+@then(parsers.re(r'the run given is "(?P<state>[^"]*)" at "(?P<step>[^"]*)", by "(?P<by>[^"]*)" because "(?P<reason>[^"]*)", '
+                 r'and may be asked "(?P<title>[^"]*)"'))
+def run_given(fleet: SimpleNamespace, state: str, step: str, by: str, reason: str, title: str) -> None:
+    run = fleet.response.json()["run"]
+    assert (run["state"], run["step"], run["by"], run["reason"]) == (state, step, by, reason)
+    assert ", ".join(c["title"] for c in run["can"]) == title
+
+
+@then(parsers.parse('the newest run is "{state}" at "{step}", and may be asked "{title}"'))
+def newest_run(fleet: SimpleNamespace, state: str, step: str, title: str) -> None:
+    run = fleet.response.json()["operations"][0]
+    assert (run["state"], run["step"], [c["title"] for c in run["can"]]) == (state, step, [title]), run
+
+
+@then("2 runs are listed, the older one with nothing to ask")
+def two_runs(fleet: SimpleNamespace) -> None:
+    newest, older = fleet.response.json()["operations"]
+    assert newest["since"] > older["since"] and older["can"] == [] and older["retry"] is None
+
+
+@then(parsers.re(r'the run of "(?P<name>[^"]*)" ended "(?P<state>[^"]*)" at "(?P<step>[^"]*)", at (?P<ended>[^,]*), because "(?P<why>[^"]*)"'))
+def run_of_ended(fleet: SimpleNamespace, name: str, state: str, step: str, ended: str, why: str) -> None:
+    run = next(o for o in fleet.response.json()["operations"] if o["action"] == f"fleet-run.{name}")
+    assert (run["state"], run["step"], run["ended_at"], run["why"], run["journal"]) == (
+        state, step, ended, why, "https://gh/runs/501")

@@ -363,3 +363,14 @@ Feature: The night's releases in waves, one approval per wave
     When the engine restarts
     Then the engine holds no wave
     And the engine's log says earlier waves are forgotten
+
+  Scenario Outline: A wave that a fleet run began is shown once, by the person who pressed Run now: <run>
+    Given the plan job posted the wave of pubrel and pubfleet
+    And "ops@example.eu" pressed Run now for its run, which is "<run>"
+    When a person asks what runs
+    Then it is shown once, "<state>" at "<step>", by "ops@example.eu", ended: "<ended>"
+
+    Examples:
+      | run         | state   | step                                                | ended                |
+      | in_progress | waiting | Waits for approval on GitHub                        |                      |
+      | cancelled   | stopped | Its run on GitHub ended before the wave did: cancelled | 2026-12-26T10:00:00Z |

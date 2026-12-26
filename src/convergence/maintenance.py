@@ -16,7 +16,8 @@ steps does for both; `ref` is its id here, and `end` what ends it now ("close" o
 or "" while nothing may; `cancel` is true while it opens or freezes and may still be cancelled. With
 them comes `holds`: what is open now, as /busy says it (busy.py),
 which the engine's own deploy waits for. A button's answer is the page's data after it. What the
-engine will not do is 409 with `refused`, in words a person can act on.
+engine will not do is 409 with `refused`, in words a person can act on. The console's Jobs area asks
+catalogue.py instead; this goes once that is live.
 """
 
 from __future__ import annotations
@@ -33,7 +34,6 @@ from .freezes import Refused
 
 PREFIX = "/console/maintenance"
 ASKED_BYTES = 16384
-ENDS = {"open": "close", "close-failed": "close", "frozen": "unfreeze", "unfreeze-failed": "unfreeze"}
 
 
 async def asked(request: Request) -> dict[str, Any]:
@@ -52,8 +52,8 @@ async def asked(request: Request) -> dict[str, Any]:
 
 def _one(c: dict[str, Any]) -> dict[str, Any]:
     return {**operations.of_freeze(c), "ref": c["id"], "repository": c["repository"], "what": c["what"],
-            "end": ENDS.get(c["state"], ""),
-            "cancel": c["state"] in ("opening", "freezing") and not c["cancelled"], "past": c["past"]}
+            "end": operations.ENDS.get(c["state"], ""),
+            "cancel": operations.cancellable(c), "past": c["past"]}
 
 
 def _freezes(freezes: Any, holds: Callable[[], list[dict[str, str]]]) -> dict[str, Any]:

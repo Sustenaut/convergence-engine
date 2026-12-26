@@ -1009,3 +1009,90 @@ def console_current(world: World, title: str, state: str, step: str, end: str) -
 def console_whose(world: World, by: str, reason: str, step: str) -> None:
     c = world.answer.json()["current"]
     assert (c["by"], c["reason"], c["steps"][-1]["name"]) == (by, reason, step)
+
+
+# --- The console's jobs and their runs (catalogue.py)
+
+def _jobs(world: World, method: str, path: str = "", **sent: Any) -> Any:
+    return _client_of(world).request(method, f"/console/jobs{path}", **sent)
+
+
+@when("the console asks for the jobs")
+def asks_jobs(world: World) -> None:
+    world.answer = _jobs(world, "GET")
+
+
+def _job_of(world: World, id_: str) -> dict[str, Any]:
+    return next(j for j in world.answer.json()["jobs"] if j["id"] == id_)
+
+
+@then(parsers.parse('the job "{id_}" asks for "{names}" and is not blocked'))
+def job_asks(world: World, id_: str, names: str) -> None:
+    job = _job_of(world, id_)
+    assert (", ".join(a["name"] for a in job["asks"]), job["blocked"], job["care"]) == (names, "", "danger")
+
+
+@then(parsers.parse('the job "{id_}" is blocked: "{why}"'))
+def job_blocked(world: World, id_: str, why: str) -> None:
+    assert _job_of(world, id_)["blocked"] == why
+
+
+@when(parsers.re(r'the console starts "(?P<id_>[^"]*)" with (?P<values>.*)'))
+def starts_job(world: World, id_: str, values: str) -> None:
+    world.answer = _jobs(world, "POST", f"/{id_}/start", json={"values": json.loads(values)})
+    world.freezes.wait()
+
+
+@when(parsers.re(r'the console asks "(?P<do>[a-z]+)" of the run "(?P<id_>[^"]*)"'))
+def asks_run(world: World, do: str, id_: str) -> None:
+    world.answer = _jobs(world, "POST", f"/runs/{id_}/{do}", json={})
+    if do != "cancel":
+        world.freezes.wait()
+
+
+@when(parsers.parse('the console asks "unfreeze" of the run "{id_}", as another person\'s Unfreeze has just begun'))
+def asks_run_late(world: World, id_: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    unfreeze = world.freezes.unfreeze
+
+    def late(ref: str, by: str) -> dict[str, Any]:
+        world.freezes.current["state"] = "unfreezing"
+        return unfreeze(ref, by)
+
+    monkeypatch.setattr(world.freezes, "unfreeze", late)
+    world.answer = _jobs(world, "POST", f"/runs/{id_}/unfreeze", json={})
+
+
+@then(parsers.parse('the answer is the run "{id_}"'))
+def answered_run(world: World, id_: str) -> None:
+    assert (world.answer.status_code, world.answer.json()["run"]["id"]) == (200, id_)
+
+
+def _run_of(world: World, id_: str) -> dict[str, Any]:
+    seen = _jobs(world, "GET", "/runs").json()
+    assert seen["format"] == "operations/1" and isinstance(seen["holds"], list)
+    assert all(bool(o["note"]) == o["step"].startswith(("Open until", "Frozen until")) for o in seen["operations"])
+    return next(o for o in seen["operations"] if o["id"] == id_)
+
+
+@then(parsers.re(r'the run "(?P<id_>[^"]*)" is "(?P<state>[a-z]+)" at "(?P<step>[^"]*)", and may be asked "(?P<title>[^"]*)"'))
+def run_is(world: World, id_: str, state: str, step: str, title: str) -> None:
+    def read() -> tuple[str, str, str]:
+        run = _run_of(world, id_)
+        return run["state"], run["step"], ", ".join(c["title"] for c in run["can"])
+
+    _soon(read, (state, step, title))
+
+
+@then(parsers.re(r'the run "(?P<id_>[^"]*)" may be asked "(?P<title>[^"]*)"'))
+def run_may(world: World, id_: str, title: str) -> None:
+    assert [c["title"] for c in _run_of(world, id_)["can"]] == [title]
+
+
+@then(parsers.re(r'the answer is (?P<status>\d+), refused: "(?P<why>.*)"'))
+def job_refused(world: World, status: str, why: str) -> None:
+    assert (world.answer.status_code, world.answer.json()) == (int(status), {"refused": why})
+
+
+@then(parsers.parse('the answer is 409, refused beginning "{why}"'))
+def job_refused_beginning(world: World, why: str) -> None:
+    assert world.answer.status_code == 409 and world.answer.json()["refused"].startswith(why)
