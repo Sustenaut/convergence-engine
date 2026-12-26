@@ -39,7 +39,8 @@ FREEZE_STATES = {"freezing": ("running", "Freezing"), "frozen": ("running", "Fro
                  "unfreezing": ("running", "Unfreezing"), "unfreeze-failed": ("failed", "Not unfrozen"),
                  "opening": ("running", "Opening"), "open": ("running", "Open until {until}"),
                  "closing": ("running", "Closing"), "close-failed": ("failed", "Not closed"),
-                 "ended": ("done", "Ended"), "failed": ("failed", "Failed")}
+                 "ended": ("done", "Ended"), "failed": ("failed", "Failed"),
+                 "cancelled": ("stopped", "Cancelled")}
 RETRY = {"close-failed": ("window.close", "close"), "unfreeze-failed": ("freeze.end", "unfreeze")}
 ACTIONS = {"window": "window.open", "freeze": "freeze.start"}
 JOBS = {"window": "Open", "close": "Close", "freeze": "Freeze", "unfreeze": "Unfreeze"}
@@ -82,6 +83,8 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
     now = next((s for s in stages if s["state"] == "running"), None) if c["working"] else None
     if now is not None:
         step = now["name"] + (f" ({now['said']})" if now.get("said") else "")
+    if c["cancelled"] and c["working"]:
+        step = f"Cancelling: {step}"
     retry = RETRY.get(c["state"])
     return {"id": f"{c['kind']}:{c['id']}", "kind": c["kind"], "area": AREA, "permission": PERMISSION,
             "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",

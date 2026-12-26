@@ -58,6 +58,12 @@ nothing: access changes and runs go on. A window that cannot be closed stays cur
 "close-failed" with Close again, and turns the unit red; so does the tunnel found open with no
 window current. A failed open is closed again before it ends "failed".
 
+Cancel, while one of them is being opened or frozen, is a person changing their mind. The engine may
+not delete a Job there, and a Job left alone could open the tunnel after it was closed. So a Job not
+made yet is never made, one under way is let end, and then what it did is undone the usual way: the
+close Job, or the whole unfreeze. It ends "cancelled". A cancel that comes just after the window
+opened or the freeze took hold ends it all the same.
+
 Each Job is followed closely enough to watch: its stages (STAGES) are kept on the freeze under
 `jobs`, with what its pod says while it waits and freeze.py's newest step line while it runs.
 They are written to the journal with the next step, not one row each: a restarted engine reads
@@ -416,6 +422,27 @@ class Freezes:
         self._spawn(self._close)
         return self.view_one(c)
 
+    def cancel(self, kind: str, id_: str, by: str) -> None:
+        """A person's change of mind while it opens or freezes. The thread that follows its Job sees
+        it, and undoes what was done; pressed twice, or as it ends anyway, it changes nothing."""
+        with self.lock:
+            c = self.current
+            if c is None or c["id"] != id_ or c.get("kind", "freeze") != kind:
+                if any(e["id"] == id_ and e.get("kind", "freeze") == kind for e in self.ended):
+                    return
+                raise Refused(f"that {'admin window' if kind == 'window' else 'freeze'} is not current")
+            if c["state"].endswith("-failed"):
+                raise Refused(f"it is {c['state']}: end it again instead")
+            if c.get("cancelled_by") or c["state"] in ("closing", "unfreezing"):
+                return
+            c["cancelled_by"] = by
+            self._write()
+            self.log(f"convergence: {kind} {id_}: cancelled by {by}")
+            if c["state"] == "open":
+                self.close_window(id_, by)
+            elif c["state"] == "frozen":
+                self.unfreeze(id_, by)
+
     def _closing(self, c: dict[str, Any], by: str) -> None:
         c.update(state="closing", closed_by=by, closes=c["closes"] + 1)
         c["steps"].pop("close", None)
@@ -431,16 +458,19 @@ class Freezes:
         except Exception as e:  # noqa: BLE001 - closed again, below
             ok, said = False, f"{type(e).__name__}: {e}"
         self._step("job", "done" if ok else "failed", said)
-        if ok:
-            with self.lock:
+        with self.lock:
+            cancelled = c.get("cancelled_by")
+            opened = ok and not cancelled
+            if opened:
                 c["state"] = "open"
                 self._write()
+            else:  # the tunnel may be open, or part way: closed again before the window ends
+                if not cancelled:
+                    c["why"] = f"not opened: {said}"
+                self._closing(c, cancelled or "engine")
+        if opened:
             self.log(f"convergence: admin window {c['id']}: open until {c['until']}")
             return
-        # The tunnel may be open part way: closed again before the window ends.
-        with self.lock:
-            c["why"] = f"not opened: {said}"
-            self._closing(c, "engine")
         self._close(end="failed")
 
     def _close(self, end: str = "ended") -> None:
@@ -458,11 +488,11 @@ class Freezes:
             self.log(f"convergence: admin window {c['id']}: not closed: {said}")
             return
         with self.lock:
-            c.update(state=end, ended_at=_iso(self.clock()))
+            c.update(state="cancelled" if c.get("cancelled_by") else end, ended_at=_iso(self.clock()))
             self.ended.append(c)
             self.current = None
             self._write()
-        self.log(f"convergence: admin window {c['id']}: {end}")
+        self.log(f"convergence: admin window {c['id']}: {c['state']}")
 
     @staticmethod
     def _busy(c: dict[str, Any]) -> str:
@@ -487,7 +517,7 @@ class Freezes:
                 self._step("job", "started")
             ok, said = self._job(f"freeze-{c['id']}", ["freeze", "--until", c["until"]], "frozen")
             self._step("job", "done" if ok else "failed", said)
-            if not ok:
+            if not ok and not c.get("cancelled_by"):
                 raise RuntimeError(f"the freeze Job: {said}")
         except Exception as e:  # noqa: BLE001 - said on the freeze, and undone
             why = f"{type(e).__name__}: {e}"
@@ -497,8 +527,15 @@ class Freezes:
             self._back(c, why)
             return
         with self.lock:
-            c["state"] = "frozen"
+            cancelled = c.get("cancelled_by")
+            if cancelled:
+                c.update(state="unfreezing", unfrozen_by=cancelled, unfreezes=c["unfreezes"] + 1)
+            else:
+                c["state"] = "frozen"
             self._write()
+        if cancelled:
+            self._unfreeze()
+            return
         self.log(f"convergence: freeze {c['id']}: frozen until {c['until']}")
 
     def _undo(self, c: dict[str, Any], why: str) -> bool:
@@ -559,12 +596,13 @@ class Freezes:
 
     def _end(self, c: dict[str, Any], state: str, why: str) -> None:
         with self.lock:
-            c.update(state=state, ended_at=_iso(self.clock()), **({"why": why} if why else {}))
+            c.update(state="cancelled" if c.get("cancelled_by") else state, ended_at=_iso(self.clock()),
+                     **({"why": why} if why else {}))
             self.ended.append(c)
             self.current = None
             self._write()
             self.changes.release_hold()
-        self.log(f"convergence: freeze {c['id']}: {state}")
+        self.log(f"convergence: freeze {c['id']}: {c['state']}")
 
     def _job(self, name: str, args: list[str], wanted: str) -> tuple[bool, str]:
         """The Job made (unless a restart finds it made), followed to its end: whether its last
@@ -630,6 +668,8 @@ class Freezes:
 
     def _followed(self, c: dict[str, Any], name: str, args: list[str], wanted: str) -> tuple[bool, str]:
         if self.kube.job(c["namespace"], name) is None:
+            if c.get("cancelled_by") and c["state"] in ("opening", "freezing"):
+                return False, "cancelled before its Job was made"
             secret_name, key, env = c["secret"]
             self.kube.create(command_manifest(
                 name, c["namespace"], c["account"], c["image"], ["python", SCRIPT, *args],
@@ -730,7 +770,8 @@ class Freezes:
         return {k: c[k] for k in ("id", "repository", "unit", "what", "by", "reason", "at", "until", "ended_at", "state",
                                    "steps", "image") if k in c} | {"kind": c.get("kind", "freeze"),
             "lines": dict(c.get("lines", {})), "jobs": {j: [dict(s) for s in stages] for j, stages in c.get("jobs", {}).items()},
-            "working": c.get("state") in WORKING, **({"why": c["why"]} if c.get("why") else {}),
+            "working": c.get("state") in WORKING, "cancelled": bool(c.get("cancelled_by")),
+            **({"why": c["why"]} if c.get("why") else {}),
             "past": c.get("state") == "frozen" and self.clock() > c.get("until_at", 0)}
 
     def view(self) -> dict[str, Any]:

@@ -7,12 +7,14 @@ server passes on. page.py's gate has checked it, and that they hold the role `co
     POST /console/maintenance/windows                   the same: an admin window
     POST /console/maintenance/freezes/ID/unfreeze
     POST /console/maintenance/windows/ID/close
+    POST /console/maintenance/freezes/ID/cancel         while it freezes; the same for a window that opens
     GET  /console/maintenance/fleet-runs                each declared run and its latest starts
     POST /console/maintenance/fleet-runs/NAME/run       Run now
 
 A freeze or a window is given as /operations gives it (operations.py), so one drawing of its
 steps does for both; `ref` is its id here, and `end` what ends it now ("close" or "unfreeze"),
-or "" while nothing may. With them comes `holds`: what is open now, as /busy says it (busy.py),
+or "" while nothing may; `cancel` is true while it opens or freezes and may still be cancelled. With
+them comes `holds`: what is open now, as /busy says it (busy.py),
 which the engine's own deploy waits for. A button's answer is the page's data after it. What the
 engine will not do is 409 with `refused`, in words a person can act on.
 """
@@ -50,7 +52,8 @@ async def asked(request: Request) -> dict[str, Any]:
 
 def _one(c: dict[str, Any]) -> dict[str, Any]:
     return {**operations.of_freeze(c), "ref": c["id"], "repository": c["repository"], "what": c["what"],
-            "end": ENDS.get(c["state"], ""), "past": c["past"]}
+            "end": ENDS.get(c["state"], ""),
+            "cancel": c["state"] in ("opening", "freezing") and not c["cancelled"], "past": c["past"]}
 
 
 def _freezes(freezes: Any, holds: Callable[[], list[dict[str, str]]]) -> dict[str, Any]:
@@ -104,6 +107,14 @@ def add(app: FastAPI, freezes: Any, fleet_runs: Any, address_of: Callable[[Reque
     @app.post(f"{PREFIX}/windows/{{id_}}/close")
     def close(id_: str, request: Request) -> JSONResponse:
         return frozen(lambda: freezes.close_window(id_, address_of(request)))
+
+    @app.post(f"{PREFIX}/freezes/{{id_}}/cancel")
+    def cancel_freeze(id_: str, request: Request) -> JSONResponse:
+        return frozen(lambda: freezes.cancel("freeze", id_, address_of(request)))
+
+    @app.post(f"{PREFIX}/windows/{{id_}}/cancel")
+    def cancel_window(id_: str, request: Request) -> JSONResponse:
+        return frozen(lambda: freezes.cancel("window", id_, address_of(request)))
 
     def runs(refused: str = "") -> JSONResponse:
         if fleet_runs is None:
