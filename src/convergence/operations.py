@@ -17,9 +17,13 @@ kept that time. `about` names the repositories or packages it works on, and `not
 its standing means for others while it stands. `can` is what a person
 may do with it now: each is a button, pressed at /console/jobs/runs/ID/DO (catalogue.py).
 `journal` is where it is shown and acted on: a path of the engine, or a run's page on GitHub.
-Freezes and admin windows (freezes.py), fleet runs (fleetruns.py) and release waves (waves.py) are
-the kinds so far; each later kind (runs, cuts) is one more function here, over the journal it
-already keeps. Newest first.
+The kinds are freezes and admin windows (freezes.py), fleet runs (fleetruns.py), release waves
+(waves.py), and the engine's requests: checks, heals, gates and operations (requested.py). Each is
+read from the journal it already keeps. Newest first.
+
+A request has more: `can` may carry `send`, which the press sends back, and a `question` to ask
+first (`{title, lines, confirm, type}`; a `type` that is not empty is typed to confirm). `plan` is
+what a person decides on while it waits, and `decided` who did, how and when.
 
 A wave is `waiting` until a squad member approves it, on its run's page on GitHub. The engine is
 not told of a run that was cancelled there, so a wave that a later one followed, and one with no
@@ -31,9 +35,10 @@ from __future__ import annotations
 
 import calendar
 import time
+from dataclasses import dataclass
 from typing import Any
 
-from . import fleetruns
+from . import fleetruns, requested
 
 FORMAT = "operations/1"
 STATES = ("asked", "waiting", "running", "done", "failed", "stopped")
@@ -197,8 +202,19 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
             "ended_at": ended, "why": why, "journal": wave.run_url}
 
 
-def document(freezes: Any, waves: Any, fleet_runs: Any, now: float) -> dict[str, Any]:
-    """Everything current and what lately ended, newest first."""
+@dataclass(frozen=True)
+class Sources:
+    """What runs are read from; None for what this engine does not have."""
+    freezes: Any = None
+    waves: Any = None
+    fleet_runs: Any = None
+    approvals: Any = None
+    upgrades: Any = None
+
+
+def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
+    """Everything current and what lately ended, newest first, as a person in `groups` may see it."""
+    freezes, waves, fleet_runs = of.freezes, of.waves, of.fleet_runs
     view = freezes.view() if freezes is not None else {"current": None, "ended": []}
     found = [of_freeze(c) for c in ([view["current"]] if view["current"] else []) + view["ended"]]
     starts: list[dict[str, Any]] = []
@@ -211,4 +227,6 @@ def document(freezes: Any, waves: Any, fleet_runs: Any, now: float) -> dict[str,
     told = {w.run_url for w in planned}
     newest = {row["run"]: row for row in starts}
     found += [of_start(row, newest[row["run"]] is row, now) for row in starts if row["url"] not in told]
+    if of.approvals is not None:
+        found += requested.runs(of.approvals, groups, now)
     return {"format": FORMAT, "operations": sorted(found, key=lambda o: o["since"], reverse=True)}

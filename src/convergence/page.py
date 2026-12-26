@@ -83,7 +83,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import busy, catalogue, operations
+from . import busy, catalogue, operations, services
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -224,12 +224,8 @@ def _todo(need: dict[str, Any], unit: str) -> str:
 
 def _found(need: dict[str, Any]) -> str:
     """What the walk found: its summary, then each detail it named (names, never a value)."""
-    details = [escape(str(d)) for d in need.get("details") or [] if str(d).strip()]
-    allowed = need.get("check_seconds")
-    if isinstance(allowed, (int, float)) and not isinstance(allowed, bool):
-        # A need whose check is expected to be slow says so in its deploy block; shown, so a long check is no surprise.
-        details = [f"its check may take {allowed:g} s (check_seconds in the deploy block)", *details]
-    return escape(need.get("summary") or "") + "".join(f"<br><span class=why>{d}</span>" for d in details[:10])
+    return escape(need.get("summary") or "") + "".join(
+        f"<br><span class=why>{escape(d)}</span>" for d in services.found_of(need))
 
 
 def _needs(document: dict[str, Any]) -> str:
@@ -368,6 +364,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                                             '<a href="/access">Team access</a> is open to every team member.</p>', 403)
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
+    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades)
 
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
@@ -394,9 +391,17 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return {g.strip() for line in request.headers.getlist("x-forwarded-groups") for g in line.split(",")
                 if g.strip()}
 
+    def roles_of(request: Request) -> set[str]:
+        """What the console's asker holds, from their token alone (which gates they see); elsewhere
+        as `groups_of`."""
+        return set(who.groups) if (who := asker(request)) is not None else groups_of(request)
+
     def subject_of(request: Request) -> str:
-        """The signed-in person's realm subject id: the `sub` of the access token oauth2-proxy
-        passes, which only the proxy can set (the proxy checked its signature), or ""."""
+        """The signed-in person's realm subject id: the console's asker's, else the `sub` of the
+        access token oauth2-proxy passes, which only the proxy can set (the proxy checked its
+        signature), or ""."""
+        if (who := asker(request)) is not None:
+            return who.subject
         parts = request.headers.get("x-forwarded-access-token", "").split(".")
         if len(parts) != 3:
             return ""
@@ -717,14 +722,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     @app.get("/services/{owner}/{name}/walks/{hash_}")
     def journal(owner: str, name: str, hash_: str) -> HTMLResponse:
         s = service(owner, name)
-        try:
-            document = journals.journal(hash_)
-        except Exception as e:  # noqa: BLE001 - not a hash, not stored, or storage refused
-            missing = isinstance(e, ValueError) or type(e).__name__ == "NotFound"
-            raise HTTPException(404 if missing else 502, "no such walk" if missing else "storage did not answer") \
-                from None
-        if document.get("service", {}).get("repository") != s.repository:
-            raise HTTPException(404, "no such walk")
+        document = services.walked(journals, s.repository, hash_)
         return _page(f"{s.repository}, unit {document['service']['unit']}", _needs(document))
 
     @app.post("/services/{owner}/{name}/fulfil")
@@ -965,13 +963,15 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
     def running(request: Request) -> Response:
         """What runs or lately ended (operations.py), for the console: JSON, and 304 with no body
         while nothing changed since the ETag the caller has."""
-        body = json.dumps(operations.document(freezes, waves, fleet_runs, clock()), sort_keys=True).encode()
+        body = json.dumps(operations.document(sources, clock(), roles_of(request)), sort_keys=True).encode()
         tag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
         if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})
         return Response(body, media_type="application/json", headers={**HEADERS, "ETag": tag})
 
-    catalogue.add(app, freezes, waves, fleet_runs, address_of, HEADERS, lambda: open_now()["open"], clock)
+    catalogue.add(app, sources, catalogue.Asker(address_of, roles_of, subject_of), HEADERS,
+                  lambda: open_now()["open"], clock)
+    services.add(app, engine, journals, approvals, service, HEADERS)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")
     async def cancel_need(id_: str, name: str, request: Request) -> JSONResponse:

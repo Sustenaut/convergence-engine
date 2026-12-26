@@ -72,7 +72,7 @@ AUTOMATIC = frozenset({"upgrade-check"})
 REASONS = {"not-walked": "that service has not been walked yet",
            "no-such-unit": "that service has no such unit",
            "fulfils-nothing": "this engine fulfils nothing: it has no installation token that may write",
-           "frozen": "that unit is frozen while it is being updated: see /freezes"}
+           "frozen": "that unit is frozen while it is being updated. See Jobs in the console"}
 
 
 class Storage(Protocol):
@@ -558,6 +558,7 @@ class Approvals:
         if isinstance(journal, str):
             self._end(ask, "failed", "engine", error=journal)
             return
+        self.engine.saw(journal)
         if ask.mode == "live":  # need by need, as a run: its machine, its plan and its approval
             self.runs.planned(ask, journal)
             return

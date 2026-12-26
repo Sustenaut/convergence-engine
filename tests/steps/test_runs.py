@@ -28,10 +28,12 @@ from convergence.page import create_app
 from convergence.runs import HEAD, Runs
 
 from .fakes import Storage, journal
+from .needs_steps import *  # noqa: F403 - console-needs.feature's steps, on this module's live world
 from .upgrade_steps import *  # noqa: F403 - upgrades.feature's steps, on this module's live world
 from .world import REPOSITORY, SITE, WHO, World, answered, person
 
 scenarios("runs.feature")
+scenarios("console-needs.feature")
 scenarios("runpage.feature")
 scenarios("jobs.feature")
 scenarios("removals.feature")
