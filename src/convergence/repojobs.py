@@ -81,7 +81,7 @@ class RepositoryJobs(Dispatches):
     def _job(self, id_: str, places: dict[str, tuple[str, dict[str, Any]]]) -> dict[str, Any]:
         first = next(iter(places.values()))[1]
         shared = first["permission"] != OWN
-        asks = [{"name": "repository", "kind": "choice", "label": "Repository", "help": "",
+        asks = [{"name": "repository", "kind": "choice", "label": "Of", "help": "",
                  "options": [{"value": place, "label": _name(slug, job), "max": {}}
                              for place, (slug, job) in places.items()]}] if shared else []
         for asked in first["inputs"]:
