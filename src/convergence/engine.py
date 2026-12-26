@@ -24,6 +24,7 @@ import dataclasses
 import json
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -296,6 +297,27 @@ class Engine:
         self.log(f"convergence: {repository} {unit}: fulfil by {actor} ended"
                  f"{': ' + result.error if result.error else ''}")
         return result
+
+    def saw(self, document: dict[str, Any]) -> None:
+        """A request's own look at one unit: what the pages show of it is now this."""
+        of = document["service"]
+        service = self.status.services.get(of["repository"])
+        if service is not None and service.last is not None:
+            service.last = dataclasses.replace(service.last, documents=[
+                document if d["service"]["unit"] == of["unit"] else d for d in service.last.documents])
+
+    def healed(self, repository: str, unit: str, ready: dict[str, tuple[str, str]], commit: str) -> None:
+        """The needs a live run left ready, each with when and what it said: shown so from now on,
+        not only after the next round, and the unit as looked at when the last of them was."""
+        service = self.status.services.get(repository)
+        shown = service.last.documents if service is not None and service.last is not None else []
+        for d in [d for d in shown if d["service"]["unit"] == unit]:
+            needs = [{**n, "state": "ready", "checked_at": ready[n["id"]][0], "summary": ready[n["id"]][1],
+                      "details": []} if n["id"] in ready else n for n in d["needs"]]
+            walk = {**d["walk"], "started_at": max((at for at, _ in ready.values()), default=d["walk"]["started_at"])}
+            of = {**d["service"], "commit": commit or d["service"]["commit"]}
+            self.saw({**d, "walk": walk, "service": of, "needs": needs,
+                      "summary": dict(Counter(n["state"] for n in needs))})
 
     def machine(self, repository: str, unit: str, mode: str, modes: Mapping[str, str], by: str) -> dict | str:
         """The unit's need machine, as the service's own pubdeploy compiles it (`pubdeploy machine`):

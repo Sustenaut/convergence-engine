@@ -602,6 +602,9 @@ class Runs:
             listed = needs_of(needs)
         for document in run.documents:
             self.engine._publish(document)  # noqa: SLF001 - the need-states facts, as a round's
+        if not run.operation:
+            self.engine.healed(run.repository, run.unit, {n.name: (n.since, public(n.result))
+                                                          for n in run.needs.values() if n.state == "ready"}, run.commit)
         if ask is not None and not ask.ended:
             failed = state in ("failed", "stopped")
             self.approvals._end(ask, state, "engine", needs=listed, plan=run.plan,  # noqa: SLF001

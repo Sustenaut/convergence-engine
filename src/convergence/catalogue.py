@@ -5,7 +5,8 @@ server passes on; page.py's gate has checked it, and that they hold the role `co
     GET  /console/jobs                    every job, and what it asks
     POST /console/jobs/ID/start           {"values": {...}}: its run
     GET  /console/jobs/runs               every run, as /operations gives them (operations.py)
-    POST /console/jobs/runs/ID/DO         one of the run's `can`: cancel, close, unfreeze, again
+    GET  /console/jobs/runs/ID            {"run": ...}: one run, with all there is about it
+    POST /console/jobs/runs/ID/DO         one of the run's `can`, with what it says to `send`
 
     {"format": "jobs/1", "problem": "", "jobs": [{
         "id": "window.open", "title": "Open an admin window", "help": "...", "words": ["tunnel"],
@@ -19,7 +20,7 @@ server passes on; page.py's gate has checked it, and that they hold the role `co
 The list is closed: what is not on it can't be started, and a value that is not one a job asks for
 is refused here, whatever the console showed. A choice's option may lower another field's `max`
 (`{"value", "label", "max": {"minutes": 30}}`). `{name}` in a question stands for the value given,
-as its option's label.
+as its option's label. A question with no `title` is not asked: the job starts at once.
 
 - `care`: "reads" changes nothing; "changes" asks first; "danger" stops something for others too.
 - `cancel`: "undoes" ends what is under way, then undoes it; "none" can't be stopped from here.
@@ -34,13 +35,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import operations
+from . import callers, operations, requested, services
+from .approvals import REASONS
 from .freezes import Refused
+from .runs import Refusal
 
 FORMAT = "jobs/1"
 PREFIX = "/console/jobs"
@@ -126,8 +130,33 @@ def _of_fleet_run(run: dict[str, Any]) -> dict[str, Any]:
                                    "is, and the journal says that you started it."]}}
 
 
-def document(freezes: Any, fleet_runs: Any) -> dict[str, Any]:
+def _of_needs(approvals: Any) -> list[dict[str, Any]]:
+    """Check and heal: of any one unit of a service that was walked."""
+    walked = [(s.repository, d["service"]["unit"]) for s in approvals.engine.status.services.values()
+              for d in (s.last.documents if s.last else [])]
+    asks = [{"name": "unit", "kind": "choice", "label": "Of", "help": "",
+             "options": [{"value": services.value(repository, unit), "max": {},
+                          "label": requested.unit_name(repository, unit)}
+                         for repository, unit in sorted(walked)]}]
+    none = "" if walked else "No service has been looked at yet. The first look comes soon after the engine starts."
+    writes = "" if approvals.engine.fulfil_token is not None else REASONS["fulfils-nothing"].capitalize()
+    both = {"area": "services", "cancel": "none", "when": "", "next": "", "asks": asks}
+    return [
+        {**both, "id": requested.CHECK, "title": "Check a service's needs", "permission": "needs-check",
+         "help": "Looks at each thing the service needs, such as its secrets and its database, and says what is "
+                 "missing or has drifted. It changes nothing.",
+         "words": ["walk", "drift", "state", "health"], "care": "reads", "blocked": none,
+         "question": {"title": "", "lines": [], "note": "", "confirm": "Check it"}},
+        {**both, "id": requested.HEAL, "title": "Heal a service's needs", "permission": "needs-heal",
+         "help": "Makes what is missing or has drifted. It first shows its plan, and nothing changes until "
+                 "someone approves it.",
+         "words": ["fulfil", "walk", "fix", "drift", "repair"], "care": "changes", "blocked": none or writes,
+         "question": {"title": "", "lines": [], "note": "", "confirm": "Show the plan"}}]
+
+
+def document(of: operations.Sources) -> dict[str, Any]:
     """Every job this engine can start now, and what is wrong with the files that declare them."""
+    freezes, fleet_runs = of.freezes, of.fleet_runs
     jobs, wrong = [], []
     if freezes is not None:
         view = freezes.view()
@@ -136,6 +165,8 @@ def document(freezes: Any, fleet_runs: Any) -> dict[str, Any]:
     if fleet_runs is not None:
         jobs += [_of_fleet_run(run) for run in fleet_runs.view()]  # reads the files: their problem is this look's
         wrong.append(fleet_runs.problem)
+    if of.approvals is not None and of.approvals.runs is not None:
+        jobs += _of_needs(of.approvals)
     return {"format": FORMAT, "jobs": jobs, "problem": " ".join(w for w in wrong if w)}
 
 
@@ -164,18 +195,38 @@ def problem(asks: list[dict[str, Any]], values: Any) -> str:
     return ""
 
 
-def add(app: FastAPI, freezes: Any, waves: Any, fleet_runs: Any, address_of: Callable[[Request], str],
-        headers: dict[str, str], holds: Callable[[], list[dict[str, str]]], clock: Callable[[], float]) -> None:
+@dataclass(frozen=True)
+class Asker:
+    """How the page reads who asks: their address, what they hold, and their realm subject id."""
+    address: Callable[[Request], str]
+    groups: Callable[[Request], set[str]]
+    subject: Callable[[Request], str]
+
+
+async def sent(request: Request) -> dict[str, Any]:
+    """What a press sends with it: often nothing."""
+    return await asked(request) if await request.body() else {}
+
+
+def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str, str],
+        holds: Callable[[], list[dict[str, str]]], clock: Callable[[], float]) -> None:
     """The catalogue's paths, added to the engine's own; `holds` gives /busy's open work."""
+    freezes, fleet_runs, approvals = sources.freezes, sources.fleet_runs, sources.approvals
 
     def answer(body: dict[str, Any], status: int = 200) -> JSONResponse:
         return JSONResponse(body, status_code=status, headers=headers)
 
-    def runs() -> list[dict[str, Any]]:
-        return operations.document(freezes, waves, fleet_runs, clock())["operations"]
+    def runs(request: Request) -> list[dict[str, Any]]:
+        return operations.document(sources, clock(), who.groups(request))["operations"]
 
-    def begun(run: str) -> JSONResponse:
-        return answer({"run": next(o for o in runs() if o["id"] == run)})
+    def run_of(id_: str, request: Request) -> dict[str, Any] | None:
+        """One run, with all there is about it; one of a kind that has no more is as in the list."""
+        if approvals is not None and id_.partition(":")[0] in requested.KINDS.values():
+            return requested.whole(approvals, id_, who.groups(request), clock())
+        return next((o for o in runs(request) if o["id"] == id_), None)
+
+    def begun(run: str, request: Request) -> JSONResponse:
+        return answer({"run": run_of(run, request)})
 
     def fleet(name: str, by: str) -> str:
         """Run now of a fleet run: the id of its run."""
@@ -185,50 +236,94 @@ def add(app: FastAPI, freezes: Any, waves: Any, fleet_runs: Any, address_of: Cal
         with fleet_runs.lock:
             return operations.start_id([row for row in fleet_runs.rows if row["run"] == name][-1])
 
+    def look(job: str, repository: str, unit: str, by: str) -> str:
+        """A check or a heal of a unit's needs, by a person: the id of its run."""
+        why = requested.blocked(approvals, job, repository, unit)
+        if why:
+            raise Refused(why)
+        try:
+            return requested.run_id(approvals.person_run(
+                by, repository, unit, "check" if job == requested.CHECK else "fulfil", {}))
+        except callers.Refused as e:
+            raise Refused("The journal refused it: nothing was started" if e.reason == "journal-refused"
+                          else REASONS.get(e.reason, e.reason)) from None
+
+    def press(run: dict[str, Any], do: str, body: dict[str, Any], request: Request) -> str:
+        """One of a request's buttons: the id of the run to show now."""
+        by, ask = who.address(request), approvals.asks[run["id"].partition(":")[2]]
+        refused = ""
+        if do in ("approve", "decline"):
+            if body.get("plan") != ask.plan_sha256:
+                raise Refused("The plan is not the one you were shown. Look at it again.")
+            refused = approvals.decide(ask.id, by, do == "approve", subject=who.subject(request),
+                                       group=ask.group if ask.group in who.groups(request) else "convergence")
+        elif do == "stop":
+            refused = approvals.runs.stop(approvals.runs.runs[ask.id], by)
+        elif do == "break-off":
+            name = str(body.get("need"))
+            approvals.runs.cancel(approvals.runs.runs[ask.id], name, {"confirm": name}, by)
+        elif ask.operation:
+            refused = sources.upgrades.again(ask.id) if sources.upgrades is not None else \
+                "This engine runs no upgrade checks"
+        else:
+            return look(requested.HEAL if do == "heal" else run["action"], ask.repository, ask.unit, by)
+        if refused:
+            raise Refused(refused[0].upper() + refused[1:])
+        return run["id"]
+
     @app.get(PREFIX)
     def listed() -> JSONResponse:
-        return answer(document(freezes, fleet_runs))
+        return answer(document(sources))
 
     @app.get(f"{PREFIX}/runs")
-    def ran() -> JSONResponse:
-        return answer({"format": operations.FORMAT, "operations": runs(), "holds": holds()})
+    def ran(request: Request) -> JSONResponse:
+        return answer({"format": operations.FORMAT, "operations": runs(request), "holds": holds()})
+
+    @app.get(f"{PREFIX}/runs/{{id_}}")
+    def one(id_: str, request: Request) -> JSONResponse:
+        run = run_of(id_, request)
+        return answer({"run": run}) if run else answer({"refused": f"There is no run {id_}"}, 404)
 
     @app.post(f"{PREFIX}/{{id_}}/start")
     def start(id_: str, request: Request, body: dict[str, Any] = Depends(asked)) -> JSONResponse:
-        job = next((j for j in document(freezes, fleet_runs)["jobs"] if j["id"] == id_), None)
+        job = next((j for j in document(sources)["jobs"] if j["id"] == id_), None)
         if job is None:
             return answer({"refused": f"There is no job {id_}"}, 404)
         values = body.get("values")
         refused = job["blocked"] or problem(job["asks"], values)
         if refused:
             return answer({"refused": refused}, 409)
-        by = address_of(request)
+        by = who.address(request)
         try:
+            if id_ in requested.JOBS.values():
+                return begun(look(id_, *values["unit"].split(" ", 1), by), request)
             if id_.startswith("fleet-run."):
-                return begun(fleet(id_.removeprefix("fleet-run."), by))
+                return begun(fleet(id_.removeprefix("fleet-run."), by), request)
             ask = freezes.open_window if id_ == "window.open" else freezes.freeze
             made = ask(values["repository"], values["minutes"], values["reason"], by)
         except Refused as e:
             return answer({"refused": str(e)}, 409)
-        return begun(f"{made['kind']}:{made['id']}")
+        return begun(f"{made['kind']}:{made['id']}", request)
 
     @app.post(f"{PREFIX}/runs/{{id_}}/{{do}}")
-    def act(id_: str, do: str, request: Request) -> JSONResponse:
-        run = next((o for o in runs() if o["id"] == id_), None)
+    def act(id_: str, do: str, request: Request, body: dict[str, Any] = Depends(sent)) -> JSONResponse:
+        run = run_of(id_, request)
         if run is None:
             return answer({"refused": f"There is no run {id_}"}, 404)
         # A Cancel pressed as the window opens, or the freeze takes hold, undoes that too: cancel() knows.
         late = do == "cancel" and run["kind"] in ("window", "freeze")
         if not late and do not in [c["do"] for c in run["can"]]:
             return answer({"refused": f"{run['title']} can't be asked that now. It is: {run['step']}"}, 409)
-        by, kind, ref = address_of(request), run["kind"], id_.split(":", 1)[1]
+        by, kind, ref = who.address(request), run["kind"], id_.split(":", 1)[1]
         try:
+            if kind in requested.KINDS.values():
+                return begun(press(run, do, body, request), request)
             if do == "again":
-                return begun(fleet(run["action"].removeprefix("fleet-run."), by))
+                return begun(fleet(run["action"].removeprefix("fleet-run."), by), request)
             if do == "cancel":
                 freezes.cancel(kind, ref, by)
             else:
                 (freezes.close_window if do == "close" else freezes.unfreeze)(ref, by)
-        except Refused as e:
+        except (Refused, Refusal) as e:
             return answer({"refused": str(e)}, 409)
-        return begun(id_)
+        return begun(id_, request)

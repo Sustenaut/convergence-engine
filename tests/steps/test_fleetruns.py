@@ -328,7 +328,7 @@ def restarts(fleet: SimpleNamespace) -> None:
 
 
 def _client(fleet: SimpleNamespace, runner: Any = True, callers: Any = None) -> TestClient:
-    return TestClient(create_app(fleet.engine, None, SimpleNamespace(asks={}), callers, site=SITE, key=b"k" * 32, clock=lambda: fleet.now,
+    return TestClient(create_app(fleet.engine, None, SimpleNamespace(asks={}, runs=None), callers, site=SITE, key=b"k" * 32, clock=lambda: fleet.now,
                                  fleet_runs=fleet.runner if runner is True else runner))
 
 
