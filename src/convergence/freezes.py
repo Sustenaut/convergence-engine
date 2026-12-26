@@ -428,9 +428,7 @@ class Freezes:
         with self.lock:
             c = self.current
             if c is None or c["id"] != id_ or c.get("kind", "freeze") != kind:
-                if any(e["id"] == id_ and e.get("kind", "freeze") == kind for e in self.ended):
-                    return
-                raise Refused(f"that {'admin window' if kind == 'window' else 'freeze'} is not current")
+                return  # it has ended
             if c["state"].endswith("-failed"):
                 raise Refused(f"it is {c['state']}: end it again instead")
             if c.get("cancelled_by") or c["state"] in ("closing", "unfreezing"):

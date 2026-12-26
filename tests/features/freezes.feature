@@ -408,16 +408,16 @@ Feature: The admin freeze: a unit closed to changes while it is updated
 
   Rule: The freezes page moved to the console
 
-    Scenario Outline: An old address leads to the console's tab
+    Scenario Outline: An old address leads to the console's runs: <old>
       Given I am signed in with the role convergence
       When I open <old>
       Then the answer is 302
-      And it leads to "https://console.example/maintenance?tab=<tab>"
+      And it leads to "https://console.example/jobs?tab=runs"
 
       Examples:
-        | old         | tab   |
-        | /freezes    | state |
-        | /fleet-runs | runs  |
+        | old         |
+        | /freezes    |
+        | /fleet-runs |
 
     Scenario: Its forms are gone
       Given I am signed in with the role convergence
@@ -443,7 +443,6 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       And the operation's "id" is "window:f1"
       And the operation's "action" is "window.open"
       And the operation's "by" is "owner@example.eu"
-      And the operation's "retry" is null
       And asked again with its ETag, the engine says nothing changed; once it did, it answers whole
 
     Scenario: A pod that cannot start says why while the Job waits
@@ -457,9 +456,9 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the operation is "failed" at "Not closed"
       And the operation's step "Open: Container started" says "its Job failed (BackoffLimitExceeded)"
       And the operation's step "Close: Verdict read" says "not closed: the API server said 403"
-      And the operation's "retry" is {"action": "window.close", "href": "/console/maintenance/windows/f1/close"}
+      And the operation's "can" is [{"do": "close", "title": "Close again"}]
       Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
-      When the console sends close of the window "f1"
+      When the console asks "close" of the run "window:f1"
       Then the operation is "done" at "Ended"
       And the operation's step "Close (2): Verdict read" says "closed"
       And no two of the operation's steps have the same name
@@ -514,25 +513,25 @@ Feature: The admin freeze: a unit closed to changes while it is updated
 
     Scenario: A window cancelled while its Job runs is closed again, once that Job has ended
       When the console opens an admin window, and its Job "window-f1" is running
-      And the console sends cancel of the window "f1"
+      And the console asks "cancel" of the run "window:f1"
       Then the answer is 200
-      And at the console "Admin window of auth" is "running", its step begins "Cancelling: Open: ", and it can't be cancelled again
+      And the run given is "running", its step begins "Cancelling: Open: ", and nothing can be asked of it
       And the Job "close-f1-1" is not made
-      When the console sends cancel of the window "f1"
+      When the console asks "cancel" of the run "window:f1"
       Then the answer is 200
       Given the Job "close-f1-1" will end "Complete" saying "verdict: closed"
       And the Job "window-f1" will end "Complete" saying "verdict: open"
       Then no freeze is current, the last ended "cancelled"
       And the window was never open
-      When the console sends cancel of the window "f1"
+      When the console asks "cancel" of the run "window:f1"
       Then the answer is 200
-      And nothing is current at the console, and "Admin window of auth" was cancelled
+      And the run "window:f1" is "stopped" at "Cancelled", and may be asked ""
 
     Scenario: A window cancelled just after it opened is closed
       Given the Job "window-f1" will end "Complete" saying "verdict: open"
       And the Job "close-f1-1" will end "Complete" saying "verdict: closed"
-      When the console opens an admin window for 10 minutes because "fix a client"
-      And the console sends cancel of the window "f1"
+      When the console starts "window.open" with {"repository": "Sustenaut/auth", "minutes": 10, "reason": "fix a client"}
+      And the console asks "cancel" of the run "window:f1"
       Then no freeze is current, the last ended "cancelled"
 
     Scenario: A window cancelled before its Job was made never makes it
@@ -545,14 +544,14 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     Scenario: A cancelled window that cannot be closed stays, with Close again
       Given the Job "close-f1-1" will end "Failed" saying "verdict: not closed: the API server said 403"
       When the console opens an admin window, and its Job "window-f1" is running
-      And the console sends cancel of the window "f1"
+      And the console asks "cancel" of the run "window:f1"
       Given the Job "window-f1" will end "Complete" saying "verdict: open"
       Then the freeze is "close-failed" until "2026-12-21T12:10:00Z"
-      When the console sends cancel of the window "f1"
+      When the console asks "cancel" of the run "window:f1"
       Then the answer is 409
       And the answer says "it is close-failed: end it again instead"
       Given the Job "close-f1-2" will end "Complete" saying "verdict: closed"
-      When the console sends close of the window "f1"
+      When the console asks "close" of the run "window:f1"
       Then no freeze is current, the last ended "cancelled"
 
     Scenario Outline: A freeze cancelled <when> is unfrozen, its workflow on and the lock released
@@ -567,70 +566,9 @@ Feature: The admin freeze: a unit closed to changes while it is updated
 
       Examples:
         | when                | first                                                                                   | second                                                                                  |
-        | while its Job runs  | the console sends cancel of the freeze "f1"                                             | the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z" |
-        | once it took hold   | the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z" | the console sends cancel of the freeze "f1", once it is frozen                          |
-        | as its Job fails    | the console sends cancel of the freeze "f1"                                             | the Job "freeze-f1" will end "Failed" saying "verdict: not frozen"                      |
-
-  Rule: The console's Maintenance area does what the page does
-
-    Scenario: At the console, I open an admin window, watch it, and close it
-      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
-      And the Job "window-f1" will end "Complete" saying "verdict: open"
-      When the console asks for the freezes
-      Then the console may freeze "auth" for up to 30 minutes, or open its admin window
-      And nothing is current at the console
-      When the console opens an admin window for 10 minutes because "fix a client"
-      Then the answer is 200
-      When the console asks for the freezes
-      Then at the console "Admin window of auth" is "running" at "Open until 2026-12-21T12:10:00Z", and "close" ends it
-      And at the console it is by "owner@example.eu" because "fix a client", and its steps end with "Open: Verdict read"
-      Given the Job "close-f1-1" will end "Complete" saying "verdict: closed"
-      When the console sends close of the window "f1"
-      Then the answer is 200
-      When the console asks for the freezes
-      Then nothing is current at the console, and "Admin window of auth" ended
-
-    Scenario: At the console, I freeze and unfreeze
-      Given the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
-      When the console freezes for 15 minutes because "switch"
-      And the console asks for the freezes
-      Then at the console "Freeze of auth" is "running" at "Frozen until 2026-12-21T12:15:00Z", and "unfreeze" ends it
-      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
-      When the console sends unfreeze of the freeze "f1"
-      And the console asks for the freezes
-      Then nothing is current at the console, and "Freeze of auth" ended
-
-    Scenario: The console is told what the engine's own deploy waits for
-      When the console asks for the freezes
-      Then nothing holds a deploy at the console
-      Given a release "r1" is being cut
-      When the console asks for the freezes
-      Then at the console a deploy is held by the release "r1", "cutting"
-
-    Scenario Outline: What the engine will not do, it says why: <asked>
-      When the console posts <asked> to <path>
-      Then the answer is <status>
-      And the answer says "<said>"
-
-      Examples:
-        | asked                                                          | path                | status | said                                             |
-        | {"repository": "Sustenaut/auth", "minutes": 31, "reason": "x"}  | freezes             | 409    | a freeze of Sustenaut/auth lasts 1 to 30 minutes |
-        | {"repository": "Sustenaut/auth", "minutes": "5", "reason": "x"} | freezes             | 409    | a freeze of Sustenaut/auth lasts 1 to 30 minutes |
-        | {"repository": "Sustenaut/auth", "minutes": 5}                  | freezes             | 409    | say why                                          |
-        | {"minutes": 5, "reason": "x"}                                  | windows             | 409    | no state repository declares an admin tunnel     |
-        | []                                                             | windows             | 400    | The body is a JSON object                        |
-        | not JSON                                                       | freezes             | 400    | The body is a JSON object                        |
-        | far too much text                                              | freezes             | 413    | too much text                                    |
-        | {}                                                             | freezes/f1/unfreeze | 409    | that freeze is not current                       |
-        | {}                                                             | windows/f1/close    | 409    | that admin window is not current                 |
-        | {}                                                             | windows/f1/cancel   | 409    | that admin window is not current                 |
-        | {}                                                             | freezes/f1/cancel   | 409    | that freeze is not current                       |
-
-    Scenario: An engine that freezes nothing says so to the console
-      Given an engine without freezes, and I am signed in with the role convergence
-      When the console asks for the freezes
-      Then the answer is 503
-      And the answer says "This engine freezes nothing"
+        | while its Job runs  | the console asks "cancel" of the run "freeze:f1"                                             | the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z" |
+        | once it took hold   | the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z" | the console asks "cancel" of the run "freeze:f1", once it is frozen                          |
+        | as its Job fails    | the console asks "cancel" of the run "freeze:f1"                                             | the Job "freeze-f1" will end "Failed" saying "verdict: not frozen"                      |
 
   Rule: The console starts jobs and follows their runs, whatever they are
 
@@ -714,8 +652,30 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Then the answer is 404, refused: "There is no run window:f9"
       Given the Job "freeze-f1" will end "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
       When the console starts "freeze.start" with {"repository": "Sustenaut/auth", "minutes": 15, "reason": "switch"}
-      And the console asks "cancel" of the run "freeze:f1"
+      And the console asks "close" of the run "freeze:f1"
       Then the answer is 409, refused: "Freeze of auth can't be asked that now. It is: Frozen until 2026-12-21T12:15:00Z"
+
+    Scenario Outline: What is no JSON object is refused: <asked>
+      When the console posts <asked> to window.open/start
+      Then the answer is <status>
+      And the answer says "<said>"
+
+      Examples:
+        | asked             | status | said                      |
+        | []                | 400    | The body is a JSON object |
+        | not JSON          | 400    | The body is a JSON object |
+        | far too much text | 413    | too much text             |
+
+    Scenario: The runs come with what the engine's own deploy waits for
+      Given I am signed in with the role convergence
+      And a release "r1" is being cut
+      When the console asks for the runs
+      Then a deploy is held by the release "r1", "cutting"
+
+    Scenario: An engine that freezes nothing has no such job
+      Given an engine without freezes, and I am signed in with the role convergence
+      When the console starts "freeze.start" with {}
+      Then the answer is 404, refused: "There is no job freeze.start"
 
     Scenario: What the freezer itself refuses is said in its words
       Given I am signed in with the role convergence

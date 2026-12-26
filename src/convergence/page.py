@@ -25,7 +25,7 @@ They show what the walks found and change nothing, but for the buttons named her
     /approvals/ID                             one request: its plan, source, changes and output
     POST /approvals/ID                        a person's Approve or Decline
     POST /runs/ID/again                       an upgrade check's head checked again, next night (upgrades.py)
-    /freezes, /fleet-runs                     moved: they lead to the console's Maintenance area
+    /freezes, /fleet-runs                     moved: they lead to the console's Jobs area
     POST /requests                            a caller's request (a bearer token, no sign-in)
     GET /requests/ID                          its state, for the caller that asked
     POST /audit-commits                       an audit report committed to its labelled PR (audits.py)
@@ -37,7 +37,7 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /releases/ID/bundle                  the commit a release's approve job cut on its runner (runner_cuts.py)
     /console/operations                       what runs or lately ended (operations.py), for the console
     /console/access and below                 every /access path above, as JSON, for the console's Access
-    /console/maintenance/                     freezes, admin windows and fleet runs (maintenance.py), for its Maintenance
+    /console/jobs and below                   every job a person can start, and its runs (catalogue.py), for its Jobs
     /healthz                                  open: has a round ended lately
     /busy                                     open: what a restart would break now (busy.py), for the engine's deploy
 
@@ -83,7 +83,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import busy, catalogue, maintenance, operations
+from . import busy, catalogue, operations
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -955,14 +955,10 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse({"again": "on the next round inside its window"}, status_code=202, headers=HEADERS)
 
     @app.get("/freezes")
-    def freezes_page() -> RedirectResponse:
-        """Where freezes and admin windows are now: the console's Maintenance area."""
-        return RedirectResponse(f"{console}/maintenance?tab=state", status_code=302, headers=HEADERS)
-
     @app.get("/fleet-runs")
-    def fleet_runs_page() -> RedirectResponse:
-        """Where the fleet runs are now."""
-        return RedirectResponse(f"{console}/maintenance?tab=runs", status_code=302, headers=HEADERS)
+    def moved() -> RedirectResponse:
+        """Where freezes, admin windows and fleet runs are now: the runs in the console's Jobs area."""
+        return RedirectResponse(f"{console}/jobs?tab=runs", status_code=302, headers=HEADERS)
 
     @app.get("/operations")
     @app.get(f"{CONSOLE}operations")
@@ -975,7 +971,6 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})
         return Response(body, media_type="application/json", headers={**HEADERS, "ETag": tag})
 
-    maintenance.add(app, freezes, fleet_runs, address_of, HEADERS, lambda: open_now()["open"])
     catalogue.add(app, freezes, waves, fleet_runs, address_of, HEADERS, lambda: open_now()["open"], clock)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")

@@ -868,35 +868,13 @@ def etag(world: World) -> None:
     assert changed.status_code == 200 and changed.json()["operations"][0]["state"] == "done"
 
 
-# --- The console's Maintenance area
-
-def _at_console(world: World, method: str, path: str, **sent: Any) -> None:
-    world.answer = _client_of(world).request(method, f"/console/maintenance/{path}", **sent)
-
-
-@when("the console asks for the freezes")
-def console_asks(world: World) -> None:
-    world.freezes.wait()
-    _at_console(world, "GET", "freezes")
-
-
-@when(parsers.re(r'the console (?P<what>freezes|opens an admin window) for (?P<minutes>\d+) minutes because "(?P<reason>.*)"'))
-def console_starts(world: World, what: str, minutes: str, reason: str) -> None:
-    _at_console(world, "POST", "freezes" if what == "freezes" else "windows",
-                json={"repository": AUTH, "minutes": int(minutes), "reason": reason})
-    world.freezes.wait()
-
-
-@when(parsers.re(r'the console sends (?P<verb>close|unfreeze) of the (?P<kind>window|freeze) "(?P<id_>.*)"'))
-def console_ends(world: World, verb: str, kind: str, id_: str) -> None:
-    _at_console(world, "POST", f"{kind}s/{id_}/{verb}", json={})
-    world.freezes.wait()
-
+# --- What the console cancels
 
 @when(parsers.re(r'the console (?P<what>freezes|opens an admin window), and its Job "(?P<name>.*)" is running'))
 def console_starts_slowly(world: World, what: str, name: str) -> None:
-    _at_console(world, "POST", "freezes" if what == "freezes" else "windows",
-                json={"repository": AUTH, "minutes": 15 if what == "freezes" else 10, "reason": "fix a client"})
+    job, minutes = ("freeze.start", 15) if what == "freezes" else ("window.open", 10)
+    world.answer = _jobs(world, "POST", f"/{job}/start", json={
+        "values": {"repository": AUTH, "minutes": minutes, "reason": "fix a client"}})
     _until(lambda: any(m["metadata"]["name"] == name for m in world.kube.made))
 
 
@@ -908,15 +886,10 @@ def _until(true: Callable[[], bool]) -> None:
     raise AssertionError("it did not happen within 4 seconds")
 
 
-@when(parsers.re(r'the console sends cancel of the (?P<kind>window|freeze) "(?P<id_>[^"]*)"'))
-def console_cancels(world: World, kind: str, id_: str) -> None:
-    _at_console(world, "POST", f"{kind}s/{id_}/cancel", json={})
-
-
-@when(parsers.parse('the console sends cancel of the freeze "{id_}", once it is frozen'))
+@when(parsers.parse('the console asks "cancel" of the run "{id_}", once it is frozen'))
 def console_cancels_frozen(world: World, id_: str) -> None:
     _until(lambda: world.freezes.current["state"] == "frozen")
-    console_cancels(world, "freeze", id_)
+    asks_run(world, "cancel", id_)
 
 
 @when("the engine stops before it makes the window's Job, and the window is cancelled")
@@ -947,29 +920,15 @@ def workflow_on(world: World) -> None:
     assert world.github.states["auth.yml"] == "active"
 
 
-@then(parsers.parse('at the console "{title}" is "{state}", its step begins "{step}", and it can\'t be cancelled again'))
-def console_cancelling(world: World, title: str, state: str, step: str) -> None:
-    c = world.answer.json()["current"]
-    assert (c["title"], c["state"], c["cancel"], c["end"]) == (title, state, False, ""), c
-    assert c["step"].startswith(step), c
-
-
-@then(parsers.parse('nothing is current at the console, and "{title}" was cancelled'))
-def console_cancelled(world: World, title: str) -> None:
-    seen = world.answer.json()
-    assert seen["current"] is None
-    assert [(c["title"], c["state"], c["step"], c["cancel"]) for c in seen["ended"]] == [(title, "stopped", "Cancelled", False)]
+@then(parsers.parse('the run given is "{state}", its step begins "{step}", and nothing can be asked of it'))
+def console_cancelling(world: World, state: str, step: str) -> None:
+    run = world.answer.json()["run"]
+    assert (run["state"], run["can"]) == (state, []) and run["step"].startswith(step), run
 
 
 @when(parsers.parse("the console posts {asked} to {path}"))
 def console_posts(world: World, asked: str, path: str) -> None:
-    _at_console(world, "POST", path, content="x" * 20000 if asked == "far too much text" else asked)
-
-
-@then(parsers.parse('the console may freeze "{what}" for up to {most:d} minutes, or open its admin window'))
-def console_declared(world: World, what: str, most: int) -> None:
-    (one,) = world.answer.json()["declared"]
-    assert (one["repository"], one["what"], one["max_minutes"], one["window"]) == (AUTH, what, most, True)
+    world.answer = _jobs(world, "POST", f"/{path}", content="x" * 20000 if asked == "far too much text" else asked)
 
 
 @given(parsers.parse('a release "{id_}" is being cut'))
@@ -977,38 +936,15 @@ def being_cut(world: World, id_: str) -> None:
     world.releases.releases[id_] = SimpleNamespace(id=id_, state="cutting", wave="", at=0.0)
 
 
-@then("nothing holds a deploy at the console")
-def console_free(world: World) -> None:
-    assert world.answer.json()["holds"] == []
+@when("the console asks for the runs")
+def asks_runs(world: World) -> None:
+    world.answer = _jobs(world, "GET", "/runs")
 
 
-@then(parsers.parse('at the console a deploy is held by the release "{id_}", "{state}"'))
+@then(parsers.parse('a deploy is held by the release "{id_}", "{state}"'))
 def console_held(world: World, id_: str, state: str) -> None:
     assert world.answer.json()["holds"] == [
         {"kind": "release", "id": id_, "state": state, "since": "1970-01-01T00:00:00Z"}]
-
-
-@then("nothing is current at the console")
-def console_idle(world: World) -> None:
-    assert world.answer.json()["current"] is None
-
-
-@then(parsers.parse('nothing is current at the console, and "{title}" ended'))
-def console_ended(world: World, title: str) -> None:
-    seen = world.answer.json()
-    assert seen["current"] is None and [(c["title"], c["state"], c["end"]) for c in seen["ended"]] == [(title, "done", "")]
-
-
-@then(parsers.parse('at the console "{title}" is "{state}" at "{step}", and "{end}" ends it'))
-def console_current(world: World, title: str, state: str, step: str, end: str) -> None:
-    c = world.answer.json()["current"]
-    assert (c["title"], c["state"], c["step"], c["end"], c["ref"]) == (title, state, step, end, "f1")
-
-
-@then(parsers.parse('at the console it is by "{by}" because "{reason}", and its steps end with "{step}"'))
-def console_whose(world: World, by: str, reason: str, step: str) -> None:
-    c = world.answer.json()["current"]
-    assert (c["by"], c["reason"], c["steps"][-1]["name"]) == (by, reason, step)
 
 
 # --- The console's jobs and their runs (catalogue.py)
@@ -1040,13 +976,14 @@ def job_blocked(world: World, id_: str, why: str) -> None:
 @when(parsers.re(r'the console starts "(?P<id_>[^"]*)" with (?P<values>.*)'))
 def starts_job(world: World, id_: str, values: str) -> None:
     world.answer = _jobs(world, "POST", f"/{id_}/start", json={"values": json.loads(values)})
-    world.freezes.wait()
+    if world.freezes is not None:
+        world.freezes.wait()
 
 
 @when(parsers.re(r'the console asks "(?P<do>[a-z]+)" of the run "(?P<id_>[^"]*)"'))
 def asks_run(world: World, do: str, id_: str) -> None:
     world.answer = _jobs(world, "POST", f"/runs/{id_}/{do}", json={})
-    if do != "cancel":
+    if do != "cancel":  # a cancelled one is looked at while it still goes
         world.freezes.wait()
 
 

@@ -106,7 +106,7 @@ Feature: Fleet runs, started by the engine at their times
   # --- Run now ---------------------------------------------------------------------------
 
   Scenario: Run now dispatches the declared inputs, journaled with the person
-    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console starts the job "fleet-run.nightly" at 2026-12-18T10:00:00Z
     Then "fleet-nightly.yml" was dispatched 1 time
     And the last fleet row of "nightly" is "dispatched", by "ops@example.com"
 
@@ -115,30 +115,21 @@ Feature: Fleet runs, started by the engine at their times
     When the fleet runner looks at 2026-12-18T01:00:00Z
     Then no workflow was dispatched
     And the last look of "wave" announces no time, late after 0 minutes, at release-state's commit
-    When "ops@example.com" opens the fleet runs at the console at 2026-12-18T01:00:00Z
-    Then the console is shown "wave" of "release-wave.yml", with no time and no next one
-    When "ops@example.com" at the console presses Run wave now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console lists the jobs
+    Then the job "fleet-run.wave" runs "Only when someone runs it", next at "", blocked: ""
+    When "ops@example.com" at the console starts the job "fleet-run.wave" at 2026-12-18T10:00:00Z
     Then "release-wave.yml" was dispatched 1 time
     And the last fleet row of "wave" is "dispatched", by "ops@example.com"
 
   Scenario: Run now is refused while the workflow has a run in flight
     Given GitHub shows a person's run 400 of "fleet-nightly.yml", created at 2026-12-18T09:30:00Z, "in_progress"
-    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console starts the job "fleet-run.nightly" at 2026-12-18T10:00:00Z
     Then the press is refused, saying "queued or in progress"
     And no workflow was dispatched
 
-  Scenario: The console shows the fleet runs, and Run now there is the person's
-    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
-    Then the console is shown "nightly", next at 2026-12-19T02:41:00Z, last "dispatched" by "ops@example.com"
-    And "fleet-nightly.yml" was dispatched 1 time
-    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:01:00Z
-    Then the press is refused, saying "is in flight"
-    When "ops@example.com" opens the fleet runs at the console at 2026-12-18T10:02:00Z
-    Then the console is shown "nightly", next at 2026-12-19T02:41:00Z, last "dispatched" by "ops@example.com"
-
-  Scenario: The console of an engine that starts no fleet runs is told so
-    When "ops@example.com" at the console of an engine that starts none presses Run nightly now
-    Then the press is refused with 503
+  Scenario: An engine that starts no fleet runs has no such job
+    When "ops@example.com" at the console of an engine that starts none starts the job "fleet-run.nightly"
+    Then the press is refused with 404
 
   # --- What can go wrong ----------------------------------------------------------------
 
@@ -229,17 +220,19 @@ Feature: Fleet runs, started by the engine at their times
     Given release-state's fleet run "nightly" runs on "mon,thu"
     And release-state's fleet run "nightly" also starts when "floors.json" changes
     And "Sustenaut/release-state-2" also declares the fleet run "nightly" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml" at "03:41", late after 60 minutes
-    When "ops@example.com" opens the fleet runs at the console at 2026-12-18T01:00:00Z
-    Then the console is shown "nightly" on "mon, thu", when "floors.json" changes, and "declared twice"
+    Given the clock says 2026-12-18T01:00:00Z
+    When "ops@example.com" at the console lists the jobs
+    Then the job "fleet-run.nightly" runs "Mon, Thu at 02:41 UTC. When floors.json changes", next at "2026-12-21T02:41:00Z", blocked: ""
+    And what is wrong with the files is said: "declared twice"
 
   Scenario: Run now of a run nobody declared is refused
-    When "ops@example.com" at the console presses Run weekly now at 2026-12-18T10:00:00Z
-    Then the press is refused, saying "no run weekly is declared"
+    When "ops@example.com" at the console starts the job "fleet-run.weekly" at 2026-12-18T10:00:00Z
+    Then the press is refused with 404
 
   Scenario: Run now while the engine's own start is in flight is refused
     When the fleet runner looks at 2026-12-18T02:42:00Z
-    And "ops@example.com" at the console presses Run nightly now at 2026-12-18T02:45:00Z
-    Then the press is refused, saying "is in flight"
+    And "ops@example.com" at the console starts the job "fleet-run.nightly" at 2026-12-18T02:45:00Z
+    Then the press is refused, saying "A run of nightly is going"
     And "fleet-nightly.yml" was dispatched 1 time
 
   Scenario: A look announces each run's next time every 30 minutes, for observability
@@ -295,7 +288,7 @@ Feature: Fleet runs, started by the engine at their times
     And the last start fact of "nightly" says why "access to Sustenaut/release-controlplane?)"
 
   Scenario: Run now is a person's start fact, with their email in the fact only
-    When "ops@example.com" at the console presses Run nightly now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console starts the job "fleet-run.nightly" at 2026-12-18T10:00:00Z
     Then the last start fact of "nightly" is "dispatched", a person start for no time by "ops@example.com", its GitHub run 0
 
   Scenario: Facts storage refuses are said and dropped; the journal is the record
@@ -335,9 +328,25 @@ Feature: Fleet runs, started by the engine at their times
     When "ops@example.com" at the console lists the runs
     Then 2 runs are listed, the older one with nothing to ask
 
+  Scenario: A failed start of a run that nobody declares any more is not started again
+    Given the clock says 2026-12-18T01:00:00Z
+    And GitHub refuses the next dispatch
+    When "ops@example.com" at the console starts the job "fleet-run.nightly"
+    And "ops@example.com" at the console lists the runs
+    Given release-state no longer declares the fleet run "nightly"
+    When "ops@example.com" at the console asks "again" of the newest run
+    Then the press is refused, saying "no run nightly is declared"
+
+  Scenario: Two fleet runs of one workflow do not go at once
+    Given release-state declares the fleet run "weekend" of "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml", by hand
+    When "ops@example.com" at the console starts the job "fleet-run.nightly" at 2026-12-18T10:00:00Z
+    And "ops@example.com" at the console starts the job "fleet-run.weekend" at 2026-12-18T10:01:00Z
+    Then the press is refused, saying "is in flight"
+    And "fleet-nightly.yml" was dispatched 1 time
+
   Scenario Outline: What GitHub says of a run is said as a person says it: <github>
     Given release-state declares the fleet run "wave" of "Sustenaut/release-controlplane/.github/workflows/release-wave.yml", by hand
-    When "ops@example.com" at the console presses Run wave now at 2026-12-18T10:00:00Z
+    When "ops@example.com" at the console starts the job "fleet-run.wave" at 2026-12-18T10:00:00Z
     Given GitHub shows the engine's run 501 of "release-wave.yml", created at 2026-12-18T10:00:03Z, "in_progress"
     And GitHub's run 501 ended "<github>"
     When the fleet runner looks at 2026-12-18T11:00:00Z
