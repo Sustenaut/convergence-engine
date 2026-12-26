@@ -83,6 +83,27 @@ def stored_walk(live: Any) -> None:
     storage.move_head(_head(_REPOSITORY, "notifier"), stored["id"])
 
 
+@given("the journal holds a request of before each need's detail was kept")
+def oldest_request(live: Any) -> None:
+    """One as the engine journaled it on 2026-11-16, its first day with requests."""
+    at = "2026-11-16T09:00:00Z"
+    kept = {"id": "20261116T090000Z-0a1b2c3d", "kind": "fulfil", "repository": _REPOSITORY, "unit": "notifier",
+            "requester": {"kind": "github", "name": _REPOSITORY, "repository": _REPOSITORY, "repository_id": "1",
+                          "sha": "c0ffee", "workflow_ref": "w", "run_id": "7", "actor": "schryer"},
+            "created_at": 1794819600.0, "expires_at": 1794906000.0, "state": "failed", "text": "",
+            "plan": [{"need": "k8s.secret:a", "name": "a", "type": "k8s.secret", "state": "missing", "grade": "auto",
+                      "change": "the fulfil makes it: a"}],
+            "plan_sha256": "0" * 64, "changes": [{"state": "failed", "at": at, "by": "engine"}], "approver": "",
+            "error": "", "said": [],
+            "needs": [{"need": "k8s.secret:a", "state": "missing"}, {"need": "k8s.secret:b", "state": "ready"}]}
+    live.world.approvals.ledger.load = lambda: {"ended": [kept], "open": []}
+
+
+@when("the engine reads its journal back")
+def reads_back(live: Any) -> None:
+    live.world.approvals.start()
+
+
 @given("storage answers nothing")
 def storage_down(live: Any) -> None:
     def down(*_: Any, **__: Any) -> None:
