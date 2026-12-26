@@ -107,7 +107,7 @@ def world(tmp_path: Path) -> SimpleNamespace:
     engine = SimpleNamespace(settings=SimpleNamespace(states=[f"{OWNER}/release-state"]),
                              clones=SimpleNamespace(path=lambda slug: tmp_path))
     world = SimpleNamespace(github=GitHub(), ledger=Ledger(), engine=engine, state=tmp_path / "state.json",
-                            named={}, lines=[], now=epoch(NOW), jobs={}, problem="", response=None, run="")
+                            named={}, lines=[], now=epoch(NOW), jobs={}, problem="", response=None, run="", fleet_runs=None, starts=[])
     world.repositories = Repositories(engine, world.github.get, log=world.lines.append, clock=lambda: world.now)
     _start(world)
     return world
@@ -134,7 +134,8 @@ def _of(world: SimpleNamespace, name: str) -> SimpleNamespace:
 def _asks(world: SimpleNamespace, method: str, path: str, **sent: Any) -> Any:
     passed_on = SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=WHO, groups=("convergence",)))
     client = TestClient(create_app(world.engine, None, SimpleNamespace(asks={}, runs=None), passed_on,
-                                   clock=lambda: world.now, repository_jobs=world.runner))
+                                   clock=lambda: world.now, repository_jobs=world.runner,
+                                   fleet_runs=world.fleet_runs))
     world.response = client.request(method, path if path.startswith("/console") else f"/console/jobs{path}", **sent)
     return world.response.json()
 
@@ -485,8 +486,9 @@ def can_publish(world: SimpleNamespace, name: str) -> None:
 
 @when("the console reads the packages")
 def reads(world: SimpleNamespace) -> None:
-    read = _asks(world, "GET", "/console/packages")
+    read = _asks(world, "GET", "/console/releases")
     world.packages, world.problem = {p["name"]: p for p in read["packages"]}, read["problem"]
+    world.starts = read["jobs"]
 
 
 @when("a console of an engine without them reads the packages")
@@ -533,3 +535,15 @@ def offers_job(world: SimpleNamespace, name: str, job: str, place: str) -> None:
 @then(parsers.parse('"{name}" offers no job'))
 def offers_none(world: SimpleNamespace, name: str) -> None:
     assert world.packages[name]["jobs"] == []
+
+
+@given(parsers.parse('the fleet runs are "{one}" by {its} and "{other}" by {others}'))
+def fleet_runs(world: SimpleNamespace, one: str, its: str, other: str, others: str) -> None:
+    runs = [{"name": name, "workflow": f"{OWNER}/controlplane/.github/workflows/{file}"}
+            for name, file in ((one, its), (other, others))]
+    world.fleet_runs = SimpleNamespace(view=lambda: runs)
+
+
+@then(parsers.parse('the jobs that release more than one are "{names}"'))
+def starts_are(world: SimpleNamespace, names: str) -> None:
+    assert ", ".join(world.starts) == names

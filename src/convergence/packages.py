@@ -1,6 +1,6 @@
 """The packages of the fleet and what waits to be released, for the console's Releases area.
 
-    GET /console/packages    every package: its version, what waits, and the wave that would take it
+    GET /console/releases    every package: its version, what waits, and the wave that would take it
 
 A package is a public repository with a release.json on main (a wave releases no private one). What
 waits is its change rows there, `CORPUS/publets/PACKAGE/unreleased/*.json`: each says what changed,
@@ -26,9 +26,12 @@ from fastapi.responses import JSONResponse
 from pubfleet import cycles, waves
 from pubfleet.board.connectors.base import Fact
 
+from .waves import WORKFLOW
+
 FORMAT = "packages/1"
-PATH = "/console/packages"
+PATH = "/console/releases"
 RELEASE = "release.json"
+WAVE = WORKFLOW.rpartition("/")[2]  # the workflow a wave is a run of
 AREA = "releases"  # the area of the jobs a package offers here
 
 
@@ -89,24 +92,27 @@ def forecast(packages: Mapping[str, Package]) -> tuple[dict[str, int], dict[str,
     return taken, after
 
 
-def document(repositories: Any, jobs: Any) -> dict[str, Any]:
+def document(repositories: Any, jobs: Any, starts: list[str]) -> dict[str, Any]:
     """What the console shows, from the last looks (repositories.py) and the repositories' jobs
-    (repojobs.py)."""
+    (repojobs.py). `starts` are the ids of the jobs that release more than one."""
     seen = {slug: s for slug, s in repositories.seen.items() if s.package is not None}
     packages = {slug: s.package for slug, s in seen.items()}
     said = [f"{slug}: {line}." for slug, p in sorted(packages.items()) for line in p.problems]
     said += [f"{slug} could not be read ({why})." for slug, why in sorted(repositories.unread.items())]
     taken, after = ({}, {}) if said else forecast(packages)
-    return {"format": FORMAT, "problem": " ".join(said), "packages": [
+    return {"format": FORMAT, "problem": " ".join(said), "jobs": starts, "packages": [
         {"name": p.name, "repository": slug, "version": seen[slug].versions[0] if seen[slug].versions else "",
          "waits": p.waits, "wave": taken.get(slug), "after": after.get(slug, []), "jobs": jobs.of(slug, AREA)}
         for slug, p in sorted(packages.items(), key=lambda found: found[1].name)]}
 
 
-def add(app: FastAPI, jobs: Any, headers: dict[str, str]) -> None:
+def add(app: FastAPI, sources: Any, headers: dict[str, str]) -> None:
     @app.get(PATH)
     def packages() -> JSONResponse:
         """page.py's gate has checked who asks."""
+        jobs, fleet_runs = sources.repository_jobs, sources.fleet_runs
+        starts = [f"fleet-run.{run['name']}" for run in (fleet_runs.view() if fleet_runs is not None else [])
+                  if run["workflow"].endswith(f"/{WAVE}")]
         if jobs is None:
-            return JSONResponse({"format": FORMAT, "problem": "", "packages": []}, headers=headers)
-        return JSONResponse(document(jobs.repositories, jobs), headers=headers)
+            return JSONResponse({"format": FORMAT, "problem": "", "jobs": starts, "packages": []}, headers=headers)
+        return JSONResponse(document(jobs.repositories, jobs, starts), headers=headers)

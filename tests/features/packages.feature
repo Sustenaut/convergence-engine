@@ -1,5 +1,5 @@
 Feature: The packages, and what waits to be released
-  The console's Releases area reads each package of the fleet at /console/packages: its version, the
+  The console's Releases area reads each package of the fleet at /console/releases: its version, the
   changes that wait on main, and the release wave that would take it, by pubfleet's own arithmetic.
 
   Background:
@@ -69,3 +69,8 @@ Feature: The packages, and what waits to be released
   Scenario: An engine that reads no repositories has no packages
     When a console of an engine without them reads the packages
     Then the packages are ""
+
+  Scenario: The next wave is started here too
+    Given the fleet runs are "nightly" by fleet-nightly.yml and "wave" by release-wave.yml
+    When the console reads the packages
+    Then the jobs that release more than one are "fleet-run.wave"
