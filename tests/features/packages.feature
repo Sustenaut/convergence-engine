@@ -101,6 +101,21 @@ Feature: The packages, and what waits to be released
       | GitHub leaves files out of the tree of "tool" | Sustenaut/tool could not be read (RuntimeError). |
       | GitHub refuses "tool"                  | Sustenaut/tool could not be read (RuntimeError).        |
 
+  Scenario: A repository not read yet leaves no forecast
+    Given "base" has the change "added: One"
+    And "shop" has the change "added: Carts"
+    When the engine restarts and has read only "shop"
+    And the console reads the packages
+    Then the packages are "shop"
+    And it is said that "2 of 3 repositories are not read yet."
+    And "shop" is in no wave
+
+  Scenario: Nor is anything said to be released before GitHub's first list
+    When the engine restarts and has read nothing
+    And the console reads the packages
+    Then the packages are ""
+    And it is said that "The repositories are not read yet."
+
   Scenario: A package offers the jobs of its releases
     Given "tool" can publish its wheel
     When the engine looks again

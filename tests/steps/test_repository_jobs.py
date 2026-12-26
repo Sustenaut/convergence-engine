@@ -511,6 +511,19 @@ def can_publish(world: SimpleNamespace, name: str) -> None:
     found.config, found.workflows = json.dumps({"kind": "python"}), {"wheel.yml": wheel.render({"pypi": True}, [])}
 
 
+@when(parsers.parse('the engine restarts and has read only "{name}"'))
+@when("the engine restarts and has read nothing")
+def restarted(world: SimpleNamespace, name: str = "") -> None:
+    """As a request finds it during the first look."""
+    whole = world.repositories
+    world.repositories = Repositories(world.engine, world.github.get, log=world.lines.append, clock=lambda: world.now)
+    if name:
+        slug = f"{OWNER}/{name}"
+        world.repositories.waves = whole.waves
+        world.repositories.look(slug, "main", _of(world, name).pushed, False)
+    _start(world)
+
+
 @when("the console reads the packages")
 def reads(world: SimpleNamespace) -> None:
     read = _asks(world, "GET", "/console/releases")

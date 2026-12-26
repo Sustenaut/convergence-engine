@@ -66,7 +66,8 @@ class Repositories:
         self.engine, self.get, self.log, self.clock = engine, get, log, clock
         self.seen: dict[str, Seen] = {}
         self.unread: dict[str, str] = {}  # what can't be read now -> why
-        self.waves: frozenset[str] = frozenset()  # the ones a release wave reads: governed, and public
+        # The ones a release wave reads: governed, and public. None before GitHub first listed them.
+        self.waves: frozenset[str] | None = None
         self.lock = threading.Lock()  # a look of the loop's, and one a start asks for
 
     def declared(self) -> dict[str, bool]:

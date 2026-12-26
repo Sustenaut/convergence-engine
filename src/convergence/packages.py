@@ -6,7 +6,8 @@ The repositories are the ones a wave reads: governed in state.json, public, with
 main; no other is named here. What waits is a package's change rows on main,
 `CORPUS/publets/PACKAGE/unreleased/*.json`: each says what changed, and a release takes them all. As
 pubrel has it, a package whose rows are all `internal` has nothing to release. The texts come from
-repositories.py's looks; nothing is read here, and a repository that can't be read is said.
+repositories.py's looks; nothing is read here, and a repository that can't be read, or is not read
+yet, is said.
 
 A repository whose release.json lists several `packages` is released by hand: each has its own tags
 (NAME-vX.Y.Z, or its `tag-prefix`), and no wave takes them.
@@ -130,12 +131,16 @@ def forecast(releases: Mapping[str, Releases]) -> tuple[dict[str, int], dict[str
 def document(repositories: Any, jobs: Any, starts: list[str]) -> dict[str, Any]:
     """What the console shows, from the last looks (repositories.py) and the repositories' jobs
     (repojobs.py). `starts` are the ids of the jobs that release more than one."""
-    of_waves = repositories.waves
-    seen = {slug: s for slug, s in repositories.seen.items() if slug in of_waves and s.releases is not None}
+    of_waves, unread, looks = repositories.waves, repositories.unread, repositories.seen
+    seen = {slug: s for slug, s in looks.items() if slug in (of_waves or ()) and s.releases is not None}
     releases = {slug: s.releases for slug, s in seen.items()}
     said = [f"{slug}: {line}." for slug, r in sorted(releases.items()) for line in r.problems]
-    said += [f"{slug} could not be read ({why})." for slug, why in sorted(repositories.unread.items())
-             if slug in of_waves or "/" not in slug]
+    said += [f"{slug} could not be read ({why})." for slug, why in sorted(unread.items())
+             if slug in (of_waves or ()) or "/" not in slug]
+    if of_waves is None:
+        said.append("The repositories are not read yet.")
+    elif missing := sorted(of_waves - looks.keys() - unread.keys()):  # just after a start
+        said.append(f"{len(missing)} of {len(of_waves)} repositories are not read yet.")
     taken, after = ({}, {}) if said else forecast(releases)
     rows = []
     for slug, r in releases.items():
