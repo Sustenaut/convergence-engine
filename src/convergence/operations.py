@@ -8,12 +8,11 @@ it to a signed-in person, and `GET /console/operations` to the console's server.
         "state": "running", "step": "Container started: its pod is Pending",
         "steps": [{"name": "Open: Job made", "state": "done", "at": "..."}, ...],
         "by": "...", "reason": "...", "since": "...", "expected_end": "...", "ended_at": null,
-        "why": "", "journal": "/freezes", "retry": null,
+        "why": "", "journal": "/freezes",
         "note": "", "can": [{"do": "cancel", "title": "Cancel"}]}]}
 
 `id` stays the same from one read to the next. `state` is one of STATES, and so is each step's
-(a step not come to yet is "waiting"). `action` names what started it, and `retry` what tries a
-failed one again. `ended_at` is null while it goes, and for one that ended before the engine
+(a step not come to yet is "waiting"). `action` names what started it. `ended_at` is null while it goes, and for one that ended before the engine
 kept that time. `about` names the repositories or packages it works on, and `note` says what
 its standing means for others while it stands. `can` is what a person
 may do with it now: each is a button, pressed at /console/jobs/runs/ID/DO (catalogue.py).
@@ -48,7 +47,6 @@ FREEZE_STATES = {"freezing": ("running", "Freezing"), "frozen": ("running", "Fro
                  "closing": ("running", "Closing"), "close-failed": ("failed", "Not closed"),
                  "ended": ("done", "Ended"), "failed": ("failed", "Failed"),
                  "cancelled": ("stopped", "Cancelled")}
-RETRY = {"close-failed": ("window.close", "close"), "unfreeze-failed": ("freeze.end", "unfreeze")}
 ENDS = {"open": "close", "close-failed": "close", "frozen": "unfreeze", "unfreeze-failed": "unfreeze"}
 ACTIONS = {"window": "window.open", "freeze": "freeze.start"}
 JOBS = {"window": "Open", "close": "Close", "freeze": "Freeze", "unfreeze": "Unfreeze"}
@@ -104,7 +102,7 @@ def _can(c: dict[str, Any]) -> list[dict[str, str]]:
     end = ENDS.get(c["state"])
     if end:
         whole = "Close the admin window" if end == "close" else f"Unfreeze {c['what']}"
-        return [{"do": end, "title": f"{end.capitalize()} again" if c["state"] in RETRY else whole}]
+        return [{"do": end, "title": f"{end.capitalize()} again" if c["state"].endswith("-failed") else whole}]
     return [{"do": "cancel", "title": "Cancel"}] if cancellable(c) else []
 
 
@@ -120,14 +118,12 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
         step = now["name"] + (f" ({now['said']})" if now.get("said") else "")
     if c["cancelled"] and c["working"]:
         step = f"Cancelling: {step}"
-    retry = RETRY.get(c["state"])
     return {"id": f"{c['kind']}:{c['id']}", "kind": c["kind"], "area": AREA, "permission": PERMISSION,
             "about": [c["repository"]], "can": _can(c), "note": NOTES.get(c["state"], ""), "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",
             "state": state, "step": step,
             "steps": _steps(c, BEFORE) + stages + _steps(c, AFTER), "by": c["by"], "reason": c["reason"],
             "since": c["at"], "expected_end": c["until"], "ended_at": c.get("ended_at"), "why": c.get("why", ""),
-            "journal": "/freezes",
-            "retry": {"action": retry[0], "href": f"/console/maintenance/{c['kind']}s/{c['id']}/{retry[1]}"} if retry else None}
+            "journal": "/freezes"}
 
 
 def start_id(row: dict[str, Any]) -> str:
@@ -147,8 +143,7 @@ def of_start(row: dict[str, Any], latest: bool, now: float) -> dict[str, Any]:
             "by": "the schedule" if row["by"] == "schedule" else row["by"], "reason": START_WHY[row["kind"]],
             "since": row["at"], "expected_end": None,
             "ended_at": None if said in fleetruns.OPEN else row.get("ended_at") or row["at"],
-            "why": why, "journal": row["url"] or "/fleet-runs",
-            "retry": {"action": f"fleet-run.{name}", "href": f"/console/maintenance/fleet-runs/{name}/run"} if again else None}
+            "why": why, "journal": row["url"] or "/fleet-runs"}
 
 
 def _package(row: Any, release: Any) -> dict[str, Any]:
@@ -199,7 +194,7 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
             "by": wave.requester.actor if start is None else of_start(start, False, now)["by"],
             "about": [row.package for row in wave.rows], "can": [], "note": "",
             "since": time.strftime(ISO, time.gmtime(wave.at)), "expected_end": None,
-            "ended_at": ended, "why": why, "journal": wave.run_url, "retry": None}
+            "ended_at": ended, "why": why, "journal": wave.run_url}
 
 
 def document(freezes: Any, waves: Any, fleet_runs: Any, now: float) -> dict[str, Any]:

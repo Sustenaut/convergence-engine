@@ -146,6 +146,12 @@ def declares_by_hand(fleet: SimpleNamespace, name: str, workflow: str) -> None:
     _commit(fleet)
 
 
+@given(parsers.parse('release-state no longer declares the fleet run "{name}"'))
+def no_longer_declares(fleet: SimpleNamespace, name: str) -> None:
+    del fleet.file["runs"][name]
+    _commit(fleet)
+
+
 @given(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
 @when(parsers.parse('release-state declares the fleet run "{name}" of "{workflow}" at "{at}", late after {late:d} minutes'))
 def declares(fleet: SimpleNamespace, name: str, workflow: str, at: str, late: int) -> None:
@@ -485,59 +491,12 @@ def no_facts(fleet: SimpleNamespace) -> None:
     assert fleet.buffer.files == {}
 
 
-# --- The console's Maintenance area
-
-def _at_console(fleet: SimpleNamespace, email: str, method: str, path: str, runner: Any = True) -> None:
-    passed_on = SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=email, groups=("convergence",)))
-    fleet.response = _client(fleet, runner, passed_on).request(method, f"/console/maintenance/fleet-runs{path}")
-
-
-@when(parsers.parse('"{email}" opens the fleet runs at the console at {moment}'))
-def opens_at_console(fleet: SimpleNamespace, email: str, moment: str) -> None:
-    fleet.now = _at(moment)
-    _at_console(fleet, email, "GET", "")
-
-
-@when(parsers.parse('"{email}" at the console presses Run {name} now at {moment}'))
-def presses_at_console(fleet: SimpleNamespace, email: str, name: str, moment: str) -> None:
-    fleet.now = _at(moment)
-    _at_console(fleet, email, "POST", f"/{name}/run")
-
-
-@when(parsers.parse('"{email}" at the console of an engine that starts none presses Run {name} now'))
-def presses_none(fleet: SimpleNamespace, email: str, name: str) -> None:
-    _at_console(fleet, email, "POST", f"/{name}/run", runner=None)
-
-
-@then(parsers.parse('the console is shown "{name}" of "{file}", with no time and no next one'))
-def console_by_hand(fleet: SimpleNamespace, name: str, file: str) -> None:
-    run = next(r for r in fleet.response.json()["runs"] if r["name"] == name)
-    assert run["workflow"].endswith(f"/{file}") and (run["at"], run["next"]) == ([], ""), run
-
-
-@then(parsers.parse('the console is shown "{name}" on "{days}", when "{changed}" changes, and "{problem}"'))
-def console_when(fleet: SimpleNamespace, name: str, days: str, changed: str, problem: str) -> None:
-    seen = fleet.response.json()
-    run = next(r for r in seen["runs"] if r["name"] == name)
-    assert (", ".join(run["days"]), run["changed"]) == (days, [changed]), run
-    assert problem in seen["problem"], seen["problem"]
-
-
-@then(parsers.parse('the console is shown "{name}", next at {moment}, last "{state}" by "{by}"'))
-def console_shown(fleet: SimpleNamespace, name: str, moment: str, state: str, by: str) -> None:
-    assert fleet.response.status_code == 200
-    seen = fleet.response.json()
-    (run,) = seen["runs"]
-    assert (seen["problem"], run["name"], run["next"]) == ("", name, moment)
-    assert (run["rows"][0]["state"], run["rows"][0]["by"]) == (state, by)
-
-
 # --- The console's jobs and their runs (catalogue.py)
 
-def _jobs(fleet: SimpleNamespace, email: str, method: str, path: str = "") -> None:
+def _jobs(fleet: SimpleNamespace, email: str, method: str, path: str = "", runner: Any = True) -> None:
     passed_on = SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=email, groups=("convergence",)))
     sent = {"json": {"values": {}}} if method == "POST" else {}
-    fleet.response = _client(fleet, True, passed_on).request(method, f"/console/jobs{path}", **sent)
+    fleet.response = _client(fleet, runner, passed_on).request(method, f"/console/jobs{path}", **sent)
 
 
 @given(parsers.parse("the clock says {moment}"))
@@ -550,7 +509,23 @@ def lists(fleet: SimpleNamespace, email: str, what: str) -> None:
     _jobs(fleet, email, "GET", "" if what == "jobs" else "/runs")
 
 
-@when(parsers.parse('"{email}" at the console starts the job "{job}"'))
+@when(parsers.re(r'"(?P<email>[^"]*)" at the console starts the job "(?P<job>[^"]*)" at (?P<moment>\S+)'))
+def starts_job_at(fleet: SimpleNamespace, email: str, job: str, moment: str) -> None:
+    fleet.now = _at(moment)
+    starts_job(fleet, email, job)
+
+
+@when(parsers.parse('"{email}" at the console of an engine that starts none starts the job "{job}"'))
+def starts_job_of_none(fleet: SimpleNamespace, email: str, job: str) -> None:
+    _jobs(fleet, email, "POST", f"/{job}/start", runner=None)
+
+
+@then(parsers.parse('what is wrong with the files is said: "{problem}"'))
+def files_wrong(fleet: SimpleNamespace, problem: str) -> None:
+    assert problem in fleet.response.json()["problem"]
+
+
+@when(parsers.re(r'"(?P<email>[^"]*)" at the console starts the job "(?P<job>[^"]*)"'))
 def starts_job(fleet: SimpleNamespace, email: str, job: str) -> None:
     _jobs(fleet, email, "POST", f"/{job}/start")
 
@@ -583,7 +558,7 @@ def newest_run(fleet: SimpleNamespace, state: str, step: str, title: str) -> Non
 @then("2 runs are listed, the older one with nothing to ask")
 def two_runs(fleet: SimpleNamespace) -> None:
     newest, older = fleet.response.json()["operations"]
-    assert newest["since"] > older["since"] and older["can"] == [] and older["retry"] is None
+    assert newest["since"] > older["since"] and older["can"] == []
 
 
 @then(parsers.re(r'the run of "(?P<name>[^"]*)" ended "(?P<state>[^"]*)" at "(?P<step>[^"]*)", at (?P<ended>[^,]*), because "(?P<why>[^"]*)"'))

@@ -32,21 +32,36 @@ comes `holds`: what is open now, as /busy says it (busy.py), which the engine's 
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import operations
 from .freezes import Refused
-from .maintenance import asked
 
 FORMAT = "jobs/1"
 PREFIX = "/console/jobs"
+ASKED_BYTES = 16384
 USUAL = 15  # minutes a freeze or a window is offered with
 REASON = 200  # characters
 WHY = "One line, kept in the journal beside your address, so that the team knows what is going on."
+
+
+async def asked(request: Request) -> dict[str, Any]:
+    """The body, a JSON object."""
+    raw = await request.body()
+    if len(raw) > ASKED_BYTES:
+        raise HTTPException(413, "That is too much text at once")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "The body is a JSON object")
+    return body
 
 
 def _terms(declared: dict[str, Any], minutes: str) -> list[dict[str, Any]]:
@@ -202,7 +217,9 @@ def add(app: FastAPI, freezes: Any, waves: Any, fleet_runs: Any, address_of: Cal
         run = next((o for o in runs() if o["id"] == id_), None)
         if run is None:
             return answer({"refused": f"There is no run {id_}"}, 404)
-        if do not in [c["do"] for c in run["can"]]:
+        # A Cancel pressed as the window opens, or the freeze takes hold, undoes that too: cancel() knows.
+        late = do == "cancel" and run["kind"] in ("window", "freeze")
+        if not late and do not in [c["do"] for c in run["can"]]:
             return answer({"refused": f"{run['title']} can't be asked that now. It is: {run['step']}"}, 409)
         by, kind, ref = address_of(request), run["kind"], id_.split(":", 1)[1]
         try:

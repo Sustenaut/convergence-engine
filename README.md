@@ -104,7 +104,6 @@ Open without the sign-in, for callers with a bearer token (oauth2-proxy's
 | `POST /runs/ID/events` | a remote executor's event, `{seq, need, from, to, result?, at}`, with the run's own bearer token: `seq` is the need's own, one more than its last, and `from` its state (409 otherwise); idempotent on the need and its seq. Its last, `{"executor_exit": CODE, "result": "..."}`, ends the run as its needs are: one it left walking fails and one left waiting stops ("executor lost"); an exit after the run ended changes nothing |
 | `POST /requests` | a caller's request, JSON: `{"kind": "fulfil", "unit": "U"}` (with `"mode": "live"` and maybe `"modes": {NEED: "check"\|"fulfil"}`, a live run), `{"kind": "check", "unit": "U"}` (read-only: the plan walk, then done with each need's state, asking no one) or `{"kind": "gate", "plan": "text"}` (with maybe `"group": "docs-reviewers"`, a team-realm group whose members alone see and decide it, and `"hours": 1..168`, its own expiry); 201 with the request, or 4xx/503 with `{"refused": "<reason>"}` and nothing stored |
 | `/console/access` and below | what every `/access` path answers, as JSON, for the console's server with the signed-in person's token: open to the whole team, and a controller is who the access config names while the realm gives them `convergence` and `access-proposer` too (the token never says `controller`; this is the one permission read from a file and not from the token, until auth writes it into the console's tokens: Sustenaut/auth#75) |
-| `/console/maintenance/freezes`, `/windows`, `/fleet-runs` | freezes, admin windows and fleet runs for the console's Maintenance area, with the signed-in person's token: each with its buttons, Cancel while a freeze or a window starts, and with the freezes what `/busy` says is open (`maintenance.py`) |
 | `GET /console/jobs`, `POST /console/jobs/ID/start` | the jobs a person can start from the console, each with what it asks, its question, how careful to be, what Cancel does and when it runs by itself (`jobs/1`), and its start with checked values: a value a job does not ask for is refused (`catalogue.py`) |
 | `GET /console/jobs/runs`, `POST /console/jobs/runs/ID/DO` | their runs, as `/operations` gives them, with what `/busy` says is open; and what a run may be asked now: `cancel`, `close`, `unfreeze` or `again` |
 | `/freezes`, `/fleet-runs` | moved: they lead to that area of the console (`CONVERGENCE_CONSOLE`) |
@@ -384,7 +383,7 @@ docstring has the rules: a journal row (head `convergence.fleet-runs`) is writte
 engine's App, created at or after the row) and followed to its end; one run in flight per
 workflow, a due time waits and is skipped, and said, once its lateness runs out; a cancelled
 run's time stays open. The dispatch token is minted per dispatch, `actions: write` on that one
-repository. The console's Maintenance area shows each run, its next time and its latest starts,
+repository. The console's Jobs area shows each run, its next time and its latest starts,
 with a Run now for the role convergence (the declared inputs only; refused while one is in flight).
 
 Each look also writes facts for observability's `fleet_run_silent` and `fleet_run_unstarted`
