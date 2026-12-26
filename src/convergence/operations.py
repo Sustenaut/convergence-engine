@@ -28,7 +28,9 @@ what a person decides on while it waits, and `decided` who did, how and when.
 A wave is `waiting` until a squad member approves it, on its run's page on GitHub. The engine is
 not told of a run that was cancelled there, so a wave that a later one followed, and one with no
 news for its time (WAVE_WAITS, WAVE_ENDS), is `stopped`. A wave that a fleet run began is given
-once, as the wave: with the person who pressed Run now, and stopped as soon as that run ended.
+once, as the wave: with the person who pressed Run now, and stopped as soon as that run ended. Its
+`begun_by` is that fleet run's `id` and `action`, null for any other wave, and `find` gives the wave
+for that id too: whoever watched the fleet run start still finds it once its wave is planned.
 """
 
 from __future__ import annotations
@@ -193,8 +195,9 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
         state, step = "stopped", f"Its run on GitHub ended before the wave did: {start['state']}"
         ended = start.get("ended_at")
     count = len(packages)
+    began = None if start is None else {"id": start_id(start), "action": f"fleet-run.{start['run']}"}
     return {"id": f"wave:{wave.id}", "kind": "wave", "area": "releases", "permission": "release",
-            "action": "wave.start", "title": f"Release wave of {count} package{'' if count == 1 else 's'}",
+            "action": "wave.start", "begun_by": began, "title": f"Release wave of {count} package{'' if count == 1 else 's'}",
             "state": state, "step": step, "steps": packages, "reason": "",
             "by": wave.requester.actor if start is None else of_start(start, False, now)["by"],
             "about": [row.package for row in wave.rows], "can": [], "note": "",
@@ -230,3 +233,8 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
     if of.approvals is not None:
         found += requested.runs(of.approvals, groups, now)
     return {"format": FORMAT, "operations": sorted(found, key=lambda o: o["since"], reverse=True)}
+
+
+def find(runs: list[dict[str, Any]], id_: str) -> dict[str, Any] | None:
+    """The run with this id, or the wave that took the place of the fleet run with it."""
+    return next((o for o in runs if id_ in (o["id"], (o.get("begun_by") or {}).get("id"))), None)

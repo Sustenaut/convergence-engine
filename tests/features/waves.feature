@@ -369,6 +369,7 @@ Feature: The night's releases in waves, one approval per wave
     And "ops@example.eu" pressed Run now for its run, which is "<run>"
     When a person asks what runs
     Then it is shown once, "<state>" at "<step>", by "ops@example.eu", ended: "<ended>"
+    And the page of the fleet run that began it shows the wave
 
     Examples:
       | run         | state   | step                                                | ended                |
