@@ -9,12 +9,13 @@ it to a signed-in person, and `GET /console/operations` to the console's server.
         "steps": [{"name": "Open: Job made", "state": "done", "at": "..."}, ...],
         "by": "...", "reason": "...", "since": "...", "expected_end": "...", "ended_at": null,
         "why": "", "journal": "/freezes", "retry": null,
-        "can": [{"do": "cancel", "title": "Cancel"}]}]}
+        "note": "", "can": [{"do": "cancel", "title": "Cancel"}]}]}
 
 `id` stays the same from one read to the next. `state` is one of STATES, and so is each step's
 (a step not come to yet is "waiting"). `action` names what started it, and `retry` what tries a
 failed one again. `ended_at` is null while it goes, and for one that ended before the engine
-kept that time. `about` names the repositories or packages it works on. `can` is what a person
+kept that time. `about` names the repositories or packages it works on, and `note` says what
+its standing means for others while it stands. `can` is what a person
 may do with it now: each is a button, pressed at /console/jobs/runs/ID/DO (catalogue.py).
 `journal` is where it is shown and acted on: a path of the engine, or a run's page on GitHub.
 Freezes and admin windows (freezes.py), fleet runs (fleetruns.py) and release waves (waves.py) are
@@ -63,6 +64,8 @@ START_STATES = {"dispatching": ("asked", "Asking GitHub to start it"), "dispatch
                 "in_progress": ("running", "Running on GitHub"), "success": ("done", "Done"),
                 "cancelled": ("stopped", "Cancelled on GitHub"), "skipped": ("stopped", "Skipped"),
                 "not-started": ("failed", "Not started"), "lost": ("failed", "Lost")}
+NOTES = {"open": "The admin tunnel is open. The engine closes it at its end.",
+         "frozen": "Accounts, clients and permissions can't change. It does not end by itself: someone unfreezes it."}
 START_WHY = {"time": "Its time came", "skip": "Its time came", "change": "A file it watches changed",
              "person": "Run now"}
 STARTS = 30  # the latest starts given
@@ -119,7 +122,7 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
         step = f"Cancelling: {step}"
     retry = RETRY.get(c["state"])
     return {"id": f"{c['kind']}:{c['id']}", "kind": c["kind"], "area": AREA, "permission": PERMISSION,
-            "about": [c["repository"]], "can": _can(c), "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",
+            "about": [c["repository"]], "can": _can(c), "note": NOTES.get(c["state"], ""), "action": ACTIONS[c["kind"]], "title": f"{'Admin window' if window else 'Freeze'} of {c['what']}",
             "state": state, "step": step,
             "steps": _steps(c, BEFORE) + stages + _steps(c, AFTER), "by": c["by"], "reason": c["reason"],
             "since": c["at"], "expected_end": c["until"], "ended_at": c.get("ended_at"), "why": c.get("why", ""),
@@ -140,7 +143,7 @@ def of_start(row: dict[str, Any], latest: bool, now: float) -> dict[str, Any]:
     return {"id": start_id(row), "kind": "fleet-run", "area": AREA, "permission": PERMISSION,
             "about": [fleetruns.parts(row["workflow"])[0]], "action": f"fleet-run.{name}",
             "can": [{"do": "again", "title": f"Run {name} again"}] if again else [],
-            "title": f"Fleet run {name}", "state": state, "step": step, "steps": [],
+            "note": "", "title": f"Fleet run {name}", "state": state, "step": step, "steps": [],
             "by": "the schedule" if row["by"] == "schedule" else row["by"], "reason": START_WHY[row["kind"]],
             "since": row["at"], "expected_end": None,
             "ended_at": None if said in fleetruns.OPEN else row.get("ended_at") or row["at"],
@@ -194,7 +197,7 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
             "action": "wave.start", "title": f"Release wave of {count} package{'' if count == 1 else 's'}",
             "state": state, "step": step, "steps": packages, "reason": "",
             "by": wave.requester.actor if start is None else of_start(start, False, now)["by"],
-            "about": [row.package for row in wave.rows], "can": [],
+            "about": [row.package for row in wave.rows], "can": [], "note": "",
             "since": time.strftime(ISO, time.gmtime(wave.at)), "expected_end": None,
             "ended_at": ended, "why": why, "journal": wave.run_url, "retry": None}
 

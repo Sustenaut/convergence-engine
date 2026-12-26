@@ -1070,6 +1070,7 @@ def answered_run(world: World, id_: str) -> None:
 def _run_of(world: World, id_: str) -> dict[str, Any]:
     seen = _jobs(world, "GET", "/runs").json()
     assert seen["format"] == "operations/1" and isinstance(seen["holds"], list)
+    assert all(bool(o["note"]) == o["step"].startswith(("Open until", "Frozen until")) for o in seen["operations"])
     return next(o for o in seen["operations"] if o["id"] == id_)
 
 
