@@ -3,27 +3,6 @@
   "floors": [
     {
       "ecosystem": "npm",
-      "package": "parse5",
-      "min": "8.1.1",
-      "added": "2026-12-23",
-      "advisories": [
-        {
-          "id": "GHSA-wp8c-jm64-5g84",
-          "affected": [
-            {
-              "introduced": "7.0.0",
-              "fixed": "8.1.1"
-            }
-          ],
-          "aliases": [
-            "CVE-2026-133245"
-          ],
-          "source": "ghsa-reviewed"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
       "package": "semver",
       "min": "7.8.6",
       "added": "2026-12-16",
