@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.approvals import Ledger
+from convergence.callers import CONSOLE_CLIENT
 from convergence.journals import Journals
 from convergence.page import create_app
 from convergence.runner_cuts import RunnerCuts, canonical
@@ -653,3 +654,12 @@ def pressed_run_now(ww: WaveWorld, email: str, state: str) -> None:
 def wave_shown_begun(ww: WaveWorld, shown: dict, state: str, step: str, by: str, ended: str) -> None:
     assert (shown["state"], shown["step"], shown["by"], shown["ended_at"] or "") == (state, step, by, ended)
     assert len(ww.client.get("/operations", headers=person()).json()["operations"]) == 1
+
+
+@then("the page of the fleet run that began it shows the wave")
+def fleet_run_leads_to_wave(ww: WaveWorld, shown: dict) -> None:
+    token = {"Authorization": f"Bearer {ww.rel.base.person_token(['convergence'], azp=CONSOLE_CLIENT)}"}
+    asked = ww.client.get("/console/jobs/runs/fleet-run:wave-20261226T090000Z", headers=token)
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["run"] == shown
+    assert shown["begun_by"] == {"id": "fleet-run:wave-20261226T090000Z", "action": "fleet-run.wave"}

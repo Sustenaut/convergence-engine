@@ -223,7 +223,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         """One run, with all there is about it; one of a kind that has no more is as in the list."""
         if approvals is not None and id_.partition(":")[0] in requested.KINDS.values():
             return requested.whole(approvals, id_, who.groups(request), clock())
-        return next((o for o in runs(request) if o["id"] == id_), None)
+        return operations.find(runs(request), id_)
 
     def begun(run: str, request: Request) -> JSONResponse:
         return answer({"run": run_of(run, request)})
