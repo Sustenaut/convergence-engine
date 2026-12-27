@@ -164,6 +164,11 @@ def six_minutes(ww: WaveWorld) -> None:
     ww.rel.base.now += 360
 
 
+@given("31 minutes passed")
+def half_an_hour(ww: WaveWorld) -> None:
+    ww.rel.base.now += 31 * 60
+
+
 @given("the wave was refused meanwhile")
 def refused_meanwhile(ww: WaveWorld) -> None:
     ww.waves.waves[ww.wave_id].state = "refused"

@@ -180,19 +180,30 @@ Feature: The packages, and what waits to be released
     When the console reads the packages
     Then the jobs that release more than one are "fleet-run.wave"
 
-  Scenario: One package of the next wave is released by itself
+  Scenario: One package is released by itself, in whatever wave it would go
     Given a wave may be asked for one package that is due
     And "base" has the change "added: One"
     And "shop" has the change "added: Carts"
     When the engine looks again
     And the console reads the packages
     Then "base" can be released by itself, by "fleet-run.wave"
-    And "shop" can't be released by itself
+    And "shop" is in wave 2, after "base"
+    And "shop" can be released by itself, by "fleet-run.wave"
+    And "tool" can't be released by itself
     When the console lists the jobs of repositories
-    Then "fleet-run.wave" offers "every package that is due, base" for "package"
+    Then "fleet-run.wave" offers "every package that is due, base, shop" for "package"
     When the console starts "fleet-run.wave" with "package=base"
     Then GitHub started "release-wave.yml" of "Sustenaut/controlplane" on "main" with '{"package": "base"}'
     And the newest run is "Fleet run wave of base"
+
+  Scenario: One package is released by itself while another can't be read
+    Given a wave may be asked for one package that is due
+    And "base" has the change "added: One"
+    And GitHub refuses "tool"
+    When the engine looks again
+    And the console reads the packages
+    Then "base" is in no wave
+    And "base" can be released by itself, by "fleet-run.wave"
 
   Scenario: A wave of every package names none
     Given a wave may be asked for one package that is due

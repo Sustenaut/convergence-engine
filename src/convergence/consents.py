@@ -61,6 +61,7 @@ PATH = "/console/releases/approval"
 GITHUB = "https://github.com"
 GRANTS = f"{GITHUB}/settings/apps/authorizations"
 OPEN_SECONDS = 300.0  # from the press to GitHub's return
+START_SECONDS = 1800.0  # an approved wave whose approve job has not run for so long may be stuck
 KEPT_SECONDS = 3600.0  # a round that ran out, for a code that still comes
 SQUAD_SECONDS = 300.0  # how long the squad's members are taken as read
 COMMENT = "Approved in the console"
@@ -173,11 +174,16 @@ class Consents:
 
     # --- The press
 
-    def approver(self, wave: Wave) -> str:
-        """Who approved it here, as GitHub took it, or "". The wave itself says so only once its approve job
-        runs, which can take minutes."""
+    def taken(self, wave: Wave) -> str:
+        """How a wave stands that was approved here and GitHub took it, or "". The wave itself says so only
+        once its approve job runs, which can take minutes."""
         with self._lock:
-            return next((o.login for o in self.outcomes.values() if o.wave == wave.id and o.state == "approved"), "")
+            found = next((o for o in self.outcomes.values() if o.wave == wave.id and o.state == "approved"), None)
+        if found is None:
+            return ""
+        late = self.clock() - found.at > START_SECONDS
+        return f"Approved by {found.login}: " + (
+            "GitHub has not started the release yet, its run may say why" if late else "GitHub is starting the release")
 
     def offer(self, wave: Wave) -> list[dict[str, Any]]:
         """What a person may do with a wave that waits: approve it here, once they have said so. Nothing
