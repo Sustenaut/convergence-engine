@@ -89,7 +89,7 @@ class RepositoryJobs(Dispatches):
     def published(self, slug: str) -> list[dict[str, str]]:
         """How publishing the newest release of one repository went, by workflow: `running`, `done` or
         `failed`. One run that succeeded is enough, the release's own or one a person started here;
-        else the newest of them says it."""
+        else the newest of them says it. One started by hand on GitHub's own page is not seen."""
         out = []
         for id_, places in sorted(self._found()[0].items()):
             for place, (of, seen, job) in places.items():
