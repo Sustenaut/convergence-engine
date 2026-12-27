@@ -74,6 +74,13 @@ Feature: A release wave approved in the console, by a person as themselves
       Then it can't be approved there
       And it is "running", at "Approved by schryer: GitHub is starting the release"
 
+    Scenario: An approved wave that GitHub does not start says so
+      Given I pressed Approve on the wave
+      And GitHub sent me back
+      And 31 minutes passed
+      When I look at the wave in the console
+      Then it is "running", at "Approved by schryer: GitHub has not started the release yet, its run may say why"
+
     Scenario: A wave is not offered while my approval of it is with the engine
       Given I pressed Approve on the wave
       When GitHub sends me back, and I look at the wave meanwhile
