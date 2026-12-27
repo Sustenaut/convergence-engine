@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from integrations.calls import Refused
+from integrations.calls import Refused, Unavailable
 from pubdeploy import machine as need_machine
 from pytest_bdd import given, parsers, scenarios, then, when
 
@@ -230,11 +230,20 @@ def cannot_make(live: Live, need: str, monkeypatch) -> None:
     monkeypatch.setattr(live.world.engine, "need_command", broken)
 
 
-@given(parsers.parse('GitHub gives no token to fulfil "{need}"'))
-def no_token(live: Live, need: str, monkeypatch) -> None:
-    def refused() -> str:
-        raise Refused("github.app-token", "mint-in-app", "HTTP 422, not granted")
-    monkeypatch.setattr(live.world.engine, "fulfil_token", refused)
+def _no_token(live: Live, monkeypatch, error: Exception) -> None:
+    def mint() -> str:
+        raise error
+    monkeypatch.setattr(live.world.engine, "fulfil_token", mint)
+
+
+@given(parsers.parse('GitHub refuses a token to fulfil "{need}", saying "{said}"'))
+def token_refused(live: Live, need: str, said: str, monkeypatch) -> None:
+    _no_token(live, monkeypatch, Refused("github.app-token", "mint-in-app", said))
+
+
+@given(parsers.parse('GitHub does not answer for a token to fulfil "{need}"'))
+def token_unanswered(live: Live, need: str, monkeypatch) -> None:
+    _no_token(live, monkeypatch, Unavailable("github.app-token", "mint-in-app", "timed out"))
 
 
 @when("a walk of Sustenaut/notifier starts and keeps running")

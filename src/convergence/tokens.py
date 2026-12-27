@@ -58,15 +58,19 @@ def token_reason(error: Exception) -> str:
     where it gave no token; of any other error only its kind, as its text may hold more than a page should."""
     if getattr(error, "plugin", "") != PLUGIN:
         return type(error).__name__
-    return (f"GitHub gave the engine no token for it: {getattr(error, 'detail', '')}. The App's permissions on GitHub"
-            " may be fewer than github-app.json's")
+    detail = str(getattr(error, "detail", ""))
+    said = f"GitHub gave the engine no token for it: {detail}"
+    # A 401 is the App's key or the clock, and no answer, a 5xx or a 429 is GitHub's: neither is about permissions.
+    if detail.startswith(("HTTP 403", "HTTP 422")):
+        said += ". The App's permissions on GitHub may be fewer than github-app.json's"
+    return said
 
 
 def answer(response: Any) -> str:
     """GitHub's refusal of a token: the status, and its message where it gave one."""
     try:
-        said = str(response.json()["message"]).strip().rstrip(".")
-    except (ValueError, KeyError, TypeError):
+        said = " ".join(str(response.json().get("message") or "").split()).rstrip(".")
+    except (ValueError, AttributeError):
         said = ""
     return f"HTTP {response.status}" + (f", {said[:150]}" if said else "")
 
