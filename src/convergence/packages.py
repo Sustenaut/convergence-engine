@@ -151,7 +151,8 @@ def document(repositories: Any, jobs: Any, starts: list[str]) -> dict[str, Any]:
                 "version": (versions[0] if versions else "") if r.alone else newest(seen[slug].tags, p.prefix),
                 "wave": taken.get(slug), "after": after.get(slug, []),
                 # The versions a job offers are the vX.Y.Z ones, so of several packages it is that one's.
-                "jobs": jobs.of(slug, AREA) if p.prefix == "v" else []})
+                "jobs": jobs.of(slug, AREA) if p.prefix == "v" else [],
+                "published": jobs.published(slug) if p.prefix == "v" else []})
     return {"format": FORMAT, "problem": " ".join(said), "jobs": starts,
             "packages": sorted(rows, key=lambda row: (row["name"], row["repository"]))}
 

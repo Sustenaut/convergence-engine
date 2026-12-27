@@ -4,9 +4,13 @@ releases with what waits (packages.py), and its released versions, read from Git
 The repositories are the ones the state repositories' state.json names and the engine's App can see.
 A look (every EVERY seconds) asks GitHub for the App's repositories, in one call a hundred, and reads
 again only one that was pushed to since, or within SETTLES (a release follows its tag), or that it
-could not read last time: main's
+could not read last time, or whose newest release is not published yet: main's
 commit, then at that commit each file it needs whose blob is not known (pubrules.json, the
 workflows, and what packages.py asks for), and the releases where a job or a package has them (the tags, where one repository releases several).
+
+A release starts its publishing workflow by itself, so of each job that publishes a version again a
+look also reads the newest release's own run. One that failed is read at each look, since a person
+may run it again on GitHub.
 
 Which jobs those are is `pubrules.api.repository_jobs`' answer, through the hooks of the pub*
 packages this engine pins (pubrules, pubdeploy). They get texts alone: nothing of a repository's is
@@ -53,6 +57,7 @@ class Seen:
     said: list[str] = field(default_factory=list)  # hooks that failed on it
     releases: packages.Releases | None = None  # what it releases, when it is public
     tags: list[str] = field(default_factory=list)  # every tag, where it releases several packages
+    published: dict[str, dict[str, str]] = field(default_factory=dict)  # by job: the newest release's own run
     texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
 
 
@@ -99,7 +104,8 @@ class Repositories:
             self.unread = {slug: why for slug, why in self.unread.items() if slug in there}
         for slug in sorted(there):
             pushed, before = str(shown[slug].get("pushed_at") or ""), self.seen.get(slug)
-            if before is None or slug in self.unread or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES:
+            if (before is None or slug in self.unread or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES
+                    or any(run["state"] != "success" for run in before.published.values())):
                 self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed, bool(shown[slug].get("private")))
 
     def _shown(self) -> dict[str, dict[str, Any]]:
@@ -146,7 +152,21 @@ class Repositories:
             versions = [m[1] for r in self.get(f"/repos/{slug}/releases?per_page=30") or []
                         if (m := RELEASE.fullmatch(r["tag_name"])) and not r.get("draft") and not r.get("prerelease")]
         tags = self._tags(slug) if releases is not None and not releases.alone else []
-        return Seen(pushed, branch, commit, subject, private, jobs, versions[:VERSIONS], said, releases, tags, texts)
+        return Seen(pushed, branch, commit, subject, private, jobs, versions[:VERSIONS], said, releases, tags,
+                    self._published(slug, jobs, versions[0]) if versions else {}, texts)
+
+    def _published(self, slug: str, jobs: list[dict[str, Any]], version: str) -> dict[str, dict[str, str]]:
+        """The run that this release started of each workflow that publishes one, as GitHub has it."""
+        found = {}
+        for job in jobs:
+            if job["area"] != packages.AREA or not any(asked["values"] == "releases" for asked in job["inputs"]):
+                continue
+            read = self.get(f"/repos/{slug}/actions/workflows/{quote(job['workflow'].rpartition('/')[2])}/runs"
+                            f"?event=release&branch=v{version}&per_page=1") or {}
+            for run in read.get("workflow_runs") or []:
+                found[job["id"]] = {"version": version, "state": str(run.get("conclusion") or run["status"]),
+                                    "url": str(run["html_url"]), "at": str(run.get("run_started_at") or run["created_at"])}
+        return found
 
     def _tags(self, slug: str) -> list[str]:
         found: list[str] = []

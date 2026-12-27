@@ -46,7 +46,7 @@ class GitHub:
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
-            config=config, workflows=workflows, files={}, tags=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
+            config=config, workflows=workflows, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
             releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
 
     def files(self, slug: str) -> dict[str, str]:
@@ -81,6 +81,8 @@ class GitHub:
         if rest.startswith("tags?per_page=100&page="):
             page = int(rest.rpartition("=")[2])
             return [{"name": tag} for tag in found.tags[(page - 1) * 100:page * 100]]
+        if rest.startswith("actions/workflows/wheel.yml/runs?event=release&branch="):
+            return {"workflow_runs": [run for run in found.published if f"&branch={run['head_branch']}&" in rest][:1]}
         assert rest == "releases?per_page=30", path
         return found.releases[::-1]
 
@@ -515,6 +517,27 @@ def changed_in(world: SimpleNamespace, repository: str, name: str, category: str
 def can_publish(world: SimpleNamespace, name: str) -> None:
     found = _of(world, name)
     found.config, found.workflows = json.dumps({"kind": "python"}), {"wheel.yml": wheel.render({"pypi": True}, [])}
+
+
+@given(parsers.parse('the release {version} of "{name}" started its publishing, now "{state}"'))
+@when(parsers.parse('the release {version} of "{name}" started its publishing, now "{state}"'))
+def publishing(world: SimpleNamespace, version: str, name: str, state: str) -> None:
+    ended = state not in ("queued", "in_progress")
+    world.github.repositories[f"{OWNER}/{name}"].published = [
+        {"head_branch": f"v{version}", "status": "completed" if ended else state, "conclusion": state if ended else None,
+         "html_url": f"https://github.com/{OWNER}/{name}/actions/runs/5", "created_at": NOW, "run_started_at": NOW}]
+
+
+@then(parsers.parse('publishing "{name}" is "{state}", at version "{version}", by run {number:d}'))
+def published(world: SimpleNamespace, name: str, state: str, version: str, number: int) -> None:
+    [run] = world.packages[name]["published"]
+    assert (run["state"], run["version"], run["workflow"]) == (state, version, "wheel.yml")
+    assert run["url"].endswith(f"/actions/runs/{number}")
+
+
+@then(parsers.parse('nothing is known of publishing "{name}"'))
+def not_published(world: SimpleNamespace, name: str) -> None:
+    assert world.packages[name]["published"] == []
 
 
 @when(parsers.parse('the engine restarts and has read only "{name}"'))

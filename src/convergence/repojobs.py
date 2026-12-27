@@ -22,8 +22,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .dispatches import Dispatches, iso_of
+from .dispatches import OPEN, Dispatches, iso_of
 from .freezes import Refused
+from .packages import AREA
 from .repositories import Seen
 from .requested import unit_name
 
@@ -84,6 +85,25 @@ class RepositoryJobs(Dispatches):
         """The jobs of one repository in one area: each by its id, and the values that name it."""
         return [{"id": id_, "values": {"repository": place}} for id_, places in sorted(self._found()[0].items())
                 for place, (of, _, job) in places.items() if of == slug and job["area"] == area]
+
+    def published(self, slug: str) -> list[dict[str, str]]:
+        """How publishing the newest release of one repository went, by workflow: `running`, `done` or
+        `failed`. One run that succeeded is enough, the release's own or one a person started here;
+        else the newest of them says it."""
+        out = []
+        for id_, places in sorted(self._found()[0].items()):
+            for place, (of, seen, job) in places.items():
+                if of != slug or job["area"] != AREA or not any(asked["values"] == "releases" for asked in job["inputs"]):
+                    continue
+                version = seen.versions[0]
+                runs = [row for row in reversed(self.rows) if row["job"] == id_ and row["values"].get("repository") == place
+                        and row["values"].get("version") == version and row["state"] not in ("not-started", "lost")]
+                runs += [seen.published[job["id"]]] if job["id"] in seen.published else []
+                if runs:
+                    run = max(runs, key=lambda run: (run["state"] == "success", run["at"]))
+                    out.append({"job": id_, "workflow": job["workflow"].rpartition("/")[2], "version": version,
+                                "state": _went(run["state"]), "url": run["url"], "at": run["at"]})
+        return out
 
     def _job(self, id_: str, places: dict[str, Place]) -> dict[str, Any]:
         first = next(iter(places.values()))[2]
@@ -172,6 +192,11 @@ class RepositoryJobs(Dispatches):
 
 def _name(slug: str, job: dict[str, Any]) -> str:
     return unit_name(slug, job["about"])
+
+
+def _went(state: str) -> str:
+    """GitHub's word for a run, or a row's, in one of three."""
+    return "done" if state == "success" else "running" if state in OPEN else "failed"
 
 
 def _of(said: str) -> str:

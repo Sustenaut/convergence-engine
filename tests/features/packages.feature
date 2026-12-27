@@ -123,6 +123,54 @@ Feature: The packages, and what waits to be released
     Then "tool" offers "repository.publish-wheel" of "Sustenaut/tool"
     And "base" offers no job
 
+  Scenario Outline: A release's own publishing is shown, whoever started nothing
+    Given "tool" can publish its wheel
+    And the release 0.2.0 of "tool" started its publishing, now "<github>"
+    When the engine looks again
+    And the console reads the packages
+    Then publishing "tool" is "<state>", at version "0.2.0", by run 5
+    And nothing is known of publishing "base"
+
+    Examples:
+      | github      | state   |
+      | queued      | running |
+      | in_progress | running |
+      | success     | done    |
+      | failure     | failed  |
+      | cancelled   | failed  |
+
+  Scenario: Publishing that no run is known of
+    Given "tool" can publish its wheel
+    And the release 0.1.0 of "tool" started its publishing, now "failure"
+    When the engine looks again
+    And the console reads the packages
+    Then nothing is known of publishing "tool"
+
+  Scenario: One that failed is done once it was published again from here
+    Given "tool" can publish its wheel
+    And the release 0.2.0 of "tool" started its publishing, now "failure"
+    When the engine looks again
+    And the console starts "repository.publish-wheel" with "repository=Sustenaut/tool, version=0.2.0"
+    And GitHub's run of it is "in_progress"
+    And the console reads the packages
+    Then publishing "tool" is "running", at version "0.2.0", by run 7
+    When GitHub's run of it ended "success"
+    And the console reads the packages
+    Then publishing "tool" is "done", at version "0.2.0", by run 7
+
+  Scenario: One that failed is looked at until it was run again on GitHub, however late
+    Given "tool" can publish its wheel
+    And the release 0.2.0 of "tool" started its publishing, now "failure"
+    When the engine looks again
+    And an hour passed since anyone pushed
+    And the release 0.2.0 of "tool" started its publishing, now "success"
+    And the engine looks again
+    And the console reads the packages
+    Then publishing "tool" is "done", at version "0.2.0", by run 5
+    When an hour passed since anyone pushed
+    And the engine looks again
+    Then GitHub was asked 1 time
+
   Scenario: An engine that reads no repositories has no packages
     When a console of an engine without them reads the packages
     Then the packages are ""
