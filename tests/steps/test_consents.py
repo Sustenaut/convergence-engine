@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -38,7 +39,7 @@ MEMBERS = "/orgs/Sustenaut/teams/package-release-squad/members?per_page=2"
 
 @pytest.fixture
 def me(ww: WaveWorld) -> SimpleNamespace:
-    return SimpleNamespace(consents=None, client=None, answer=None, sha=ww.sha256(), go={}, secret=lambda: SECRET, busy=[],
+    return SimpleNamespace(consents=None, client=None, answer=None, sha=ww.sha256(), go={}, newer={}, secret=lambda: SECRET, busy=[],
                            said=[], verifiers=[])
 
 
@@ -154,6 +155,8 @@ def press(ww: WaveWorld, me: SimpleNamespace) -> None:
     if answer.status_code == 200 and not me.go:  # the first press's address stands for GitHub's answer
         me.go = {k: v[0] for k, v in parse_qs(urlsplit(answer.json()["go"]).query).items()}
         me.verifiers = [r.verifier for r in me.consents.rounds.values()]
+    elif answer.status_code == 200:
+        me.newer = {k: v[0] for k, v in parse_qs(urlsplit(answer.json()["go"]).query).items()}
 
 
 @given("six minutes passed")
@@ -224,6 +227,11 @@ def record_unread(ww: WaveWorld) -> None:
     ww.gh.silent.add(f"{RUN}/approvals")
 
 
+@given("the record of GitHub can't be understood")
+def record_odd(ww: WaveWorld) -> None:
+    ww.gh.then[("POST", PENDING)] = lambda: ww.gh.answer("GET", f"{RUN}/approvals", 200, ["odd"])
+
+
 @given("GitHub's record is late")
 def record_late(ww: WaveWorld) -> None:
     ww.gh.then.clear()
@@ -265,6 +273,30 @@ def back_busy(ww: WaveWorld, me: SimpleNamespace) -> None:
     ww.gh.then[("GET", "/user")] = lambda: me.busy.append(me.client.get("/busy").json())
     back(ww, me)
     me.busy.append(me.client.get("/busy").json())
+
+
+@given("GitHub sent me back from the newer press")
+def back_newer(ww: WaveWorld, me: SimpleNamespace) -> None:
+    ask(ww, me, "POST", "/console/releases/approval", {"code": CODE, "state": me.newer["state"]})
+    assert last(me)["state"] == "approved"
+
+
+@when("GitHub sends me back from the newer press, and meanwhile from the older one")
+def back_both(ww: WaveWorld, me: SimpleNamespace) -> None:
+    found = []
+    older = threading.Thread(target=lambda: found.append(me.consents.finish(CODE, me.go["state"], ME)))
+
+    def meanwhile() -> None:
+        ww.gh.then.pop(("GET", "/user"))
+        older.start()
+        older.join(0.2)
+        assert older.is_alive()  # it waits for its turn
+        me.busy.append(me.client.get("/busy").json())
+    ww.gh.then[("GET", "/user")] = meanwhile
+    back_newer(ww, me)
+    older.join(10)
+    me.busy.append(me.client.get("/busy").json())
+    me.older = found[0]
 
 
 @when(parsers.parse("GitHub's answer comes back {how}"))
@@ -402,6 +434,27 @@ def was_busy(ww: WaveWorld, me: SimpleNamespace) -> None:
     during, after = me.busy
     assert [(o["kind"], o["id"], o["state"]) for o in during["open"]] == [("approval", ww.wave_id, "approving")]
     assert after["busy"] is False
+
+
+@then(parsers.parse('the older press ended after the newer one, as "{state}"'))
+def older_ended(ww: WaveWorld, me: SimpleNamespace, state: str) -> None:
+    assert (me.older.state, me.older.round) == (state, me.go["state"])
+    asked = [c["path"] for c in ww.gh.calls if c["path"] in (TRADE, PENDING, GRANT) and c["method"] != "GET"]
+    assert asked == [TRADE, PENDING, GRANT, TRADE, GRANT]
+
+
+@then("it was busy with both approvals, and is not any more")
+def was_busy_twice(ww: WaveWorld, me: SimpleNamespace) -> None:
+    during, after = me.busy
+    assert [(o["kind"], o["id"]) for o in during["open"]] == [("approval", ww.wave_id)] * 2
+    assert after["busy"] is False
+
+
+@then(parsers.parse('my last approval is the newer press, "{state}" and {how}'))
+def newer_stands(ww: WaveWorld, me: SimpleNamespace, state: str, how: str) -> None:
+    ask(ww, me, "GET", "/console/releases/approval")
+    found = last(me)
+    assert (found["round"], found["state"], found["standing"]) == (me.newer["state"], state, how == "standing")
 
 
 @then(parsers.parse('the engine fails, and the wave\'s approval is "{state}"'))

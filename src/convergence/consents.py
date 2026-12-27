@@ -20,8 +20,11 @@ in no row, log line, answer or error. A round is in memory alone: after a restar
 again. One that ran out or was pressed anew keeps its verifier for an hour, only so that a code that
 comes late is still traded and its grant deleted: a grant left standing would be one nobody ended.
 
-GET /console/releases/approval gives a person their last round, so an answer that was lost on its
-way is still seen. GitHub's own record says whether they approved: it is read again after the
+A person's rounds are finished one after the other, and what came of an older press answers that
+press alone: it never stands in for the outcome of a newer one.
+
+GET /console/releases/approval gives a person the outcome of their latest press, so an answer that
+was lost on its way is still seen. GitHub's own record says whether they approved: it is read again after the
 review, also when the review's answer never came.
 
 Nothing is offered while the App's id or secret is missing, or while the squad has more than one
@@ -76,24 +79,29 @@ class Round:
     url: str
     environment: int
     at: float
+    turn: int  # presses in their order: a later one has more
     verifier: str = field(repr=False)
 
 
 @dataclass
 class Outcome:
-    """How a round went, as the console shows it."""
+    """How a round went, as the console shows it. `round` is the state GitHub sent back, which is
+    used up by then: by it the page knows whether this is what came of its own code."""
+    round: str
+    turn: int
     wave: str
     url: str
     at: float
     state: str = "approving"  # approving, approved, refused, unknown
     said: str = ""
     login: str = ""
-    standing: bool = False  # the person's grant may still stand
+    standing: bool = True  # the person's grant may still stand: until its deletion was answered
     record: list[dict[str, str]] = field(default_factory=list)  # GitHub's own, of the wave's environment
 
     def shown(self) -> dict[str, Any]:
-        return {"wave": self.wave, "url": self.url, "at": self.at, "state": self.state, "said": self.said,
-                "login": self.login, "standing": self.standing, "record": self.record}
+        return {"round": self.round, "wave": self.wave, "url": self.url, "at": self.at, "state": self.state, "said": self.said,
+                "login": self.login, "standing": self.standing and self.state != "approving",
+                "record": self.record}
 
 
 class Consents:
@@ -104,8 +112,10 @@ class Consents:
         self.clock, self.log = clock, log
         self.rounds: dict[str, Round] = {}  # by state
         self.current: dict[str, str] = {}  # each person's own state, that of their last press
-        self.outcomes: dict[str, Outcome] = {}  # each person's last
-        self.finishing: dict[str, float] = {}  # wave ids whose code is with the engine now, for busy.py
+        self.outcomes: dict[str, Outcome] = {}  # each person's, of their latest press that came back
+        self.finishing: dict[str, tuple[str, float]] = {}  # by state: the wave whose code is with the engine now, for busy.py
+        self._turns: dict[str, threading.Lock] = {}  # each person's rounds are finished one at a time
+        self._presses = 0
         self._squad: tuple[int, float] = (0, 0.0)
         self._lock = threading.Lock()
 
@@ -134,11 +144,11 @@ class Consents:
         return self.waves.github.get(f"/repos/{repository}/actions/runs/{quote(run)}/{rest}",
                                      minted(self.waves.actions_token, repository.split("/", 1)[1]))
 
-    def _alone(self, wave: Wave) -> bool:
-        """Whether the release squad has one member, as last read."""
+    def _alone(self, wave: Wave, now: bool = False) -> bool:
+        """Whether the release squad has one member, as last read, or as it is `now`."""
         with self._lock:
             count, until = self._squad
-            if self.clock() >= until:
+            if now or self.clock() >= until:
                 owner = wave.requester.repository.split("/", 1)[0]
                 try:
                     count = len(self.waves.github.get(f"/orgs/{quote(owner)}/teams/{SQUAD}/members?per_page=2",
@@ -178,8 +188,10 @@ class Consents:
         requester = wave.requester
         with self._lock:
             self.rounds = {s: r for s, r in self.rounds.items() if now - r.at < KEPT_SECONDS}
+            self._presses += 1
             self.rounds[state] = Round(by, id_, wave.sha256, requester.repository, requester.repository_id,
-                                       requester.run_id, wave.run_url, int(environment), now, verifier)
+                                       requester.run_id, wave.run_url, int(environment), now, self._presses,
+                                       verifier)
             self.current[by] = state
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         return f"{GITHUB}/login/oauth/authorize?" + urlencode({
@@ -198,19 +210,31 @@ class Consents:
                 raise Refused("There is no approval of yours that waits for this answer. It may be finished already, "
                               f"or the engine started again. If GitHub just asked you, end the authorisation at {GRANTS}.")
             del self.rounds[state]
-            late = "A newer press of yours took the place of this one." if self.current.get(by) != state else \
+            self.finishing[state] = (round_.wave, self.clock())
+            turn = self._turns.setdefault(by, threading.Lock())
+        # The deletion ends every token of the person's grant, so it never comes amid another round.
+        try:
+            with turn:
+                return self._in_turn(round_, code, state)
+        finally:
+            with self._lock:
+                del self.finishing[state]
+
+    def _in_turn(self, round_: Round, code: str, state: str) -> Outcome:
+        with self._lock:
+            late = "A newer press of yours took the place of this one." if self.current.get(round_.by) != state else \
                 "More than five minutes passed since you pressed Approve." \
                 if self.clock() - round_.at > OPEN_SECONDS else ""
-            outcome = self.outcomes[by] = Outcome(round_.wave, round_.url, self.clock())
-            self.finishing[round_.wave] = self.clock()
+            outcome = Outcome(state, round_.turn, round_.wave, round_.url, self.clock())
+            newer = self.outcomes.get(round_.by)
+            if newer is None or newer.turn < round_.turn:
+                newer = self.outcomes[round_.by] = outcome
         try:
             self._finish(round_, code, late, outcome)
         finally:
             if outcome.state == "approving":  # a fault here, not GitHub's word
-                outcome.state, outcome.standing = "unknown", True
-                outcome.said = "Something went wrong here. Look at the run on GitHub."
-            with self._lock:
-                del self.finishing[round_.wave]
+                outcome.state, outcome.said = "unknown", "Something went wrong here. Look at the run on GitHub."
+            newer.standing = outcome.standing  # one grant, whichever press it came from
         self.log(f"convergence: wave {round_.wave}: approval in the console: {outcome.state}, run {round_.run}")
         return outcome
 
@@ -221,14 +245,14 @@ class Consents:
             "redirect_uri": self.back, "repository_id": round_.repository_id}, "dispatch")
         token = traded.get("access_token") if isinstance(traded, dict) else None
         if not isinstance(token, str) or not token:
-            outcome.state, outcome.standing = "refused", True
+            outcome.state = "refused"
             outcome.said = "GitHub did not take its own answer back. Nothing was approved."
             return
         try:
             self._approve(round_, token, late, outcome)
         except (Refused, Unread, JournalRefused) as e:
             outcome.state = "refused"
-            outcome.said = f"{e if isinstance(e, Refused) else 'GitHub or the journal could not be used.'} Nothing was approved."
+            outcome.said = f"{e if isinstance(e, Refused) else 'GitHub or the journal could not be used.'} This press approved nothing."
         finally:
             basic = base64.b64encode(f"{self.client_id}:{secret}".encode()).decode()
             status, _ = self._ask("DELETE", f"{API}/applications/{quote(self.client_id)}/grant", f"Basic {basic}",
@@ -251,6 +275,8 @@ class Consents:
             raise Refused(f"{login} is not in {SQUAD}, whose members approve waves.")
         if strangers := self.waves.not_enrolled(wave, login):
             raise Refused(f"{_and(strangers)} would be left out: no key of {login} is in its release.json.")
+        if not self._alone(wave, now=True):
+            raise Refused(f"{SQUAD} no longer has one member alone. Approve on GitHub.")
         self._journal(round_, outcome)  # before the review: what was asked in their name is never unsaid
         status, _ = self._ask("POST", f"{API}/repos/{round_.repository}/actions/runs/{quote(round_.run)}/pending_deployments",
                               f"Bearer {token}", {"environment_ids": [round_.environment], "state": "approved",
@@ -295,13 +321,12 @@ def add(app: FastAPI, consents: Consents | None, address: Callable[[Request], st
         headers: dict[str, str]) -> None:
     """The return's two paths. page.py's gate has checked who asks."""
 
-    def answer(by: str) -> JSONResponse:
-        last = consents.outcomes.get(by) if consents is not None else None
-        return JSONResponse({"format": FORMAT, "last": last.shown() if last else None}, headers=headers)
+    def answer(outcome: Outcome | None) -> JSONResponse:
+        return JSONResponse({"format": FORMAT, "last": outcome.shown() if outcome else None}, headers=headers)
 
     @app.get(PATH)
     def last(request: Request) -> JSONResponse:
-        return answer(address(request))
+        return answer(consents.outcomes.get(address(request)) if consents is not None else None)
 
     @app.post(PATH)
     def returned(request: Request, said: dict[str, Any] = Depends(body)) -> JSONResponse:
@@ -309,7 +334,7 @@ def add(app: FastAPI, consents: Consents | None, address: Callable[[Request], st
             return JSONResponse({"refused": "This engine takes no approvals"}, status_code=409, headers=headers)
         by = address(request)
         try:
-            consents.finish(said.get("code"), said.get("state"), by)
+            outcome = consents.finish(said.get("code"), said.get("state"), by)
         except Refused as e:
             return JSONResponse({"refused": str(e)}, status_code=409, headers=headers)
-        return answer(by)
+        return answer(outcome)

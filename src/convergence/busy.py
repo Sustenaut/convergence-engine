@@ -59,7 +59,7 @@ def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = No
     found += [_row("run", a.id, a.state, _iso(a.created_at)) for a in list(approvals.asks.values())
               if a.id not in known and a.state in RUN_STATES and not a.ended]
     if consents is not None:
-        found += [_row("approval", wave, "approving", _iso(at)) for wave, at in list(consents.finishing.items())]
+        found += [_row("approval", wave, "approving", _iso(at)) for wave, at in list(consents.finishing.values())]
     current = freezes.current if freezes is not None else None
     if current is not None and current["state"] in WORKING:
         found.append(_row(current.get("kind", "freeze"), current["id"], current["state"], current["at"]))

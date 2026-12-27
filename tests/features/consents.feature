@@ -71,6 +71,28 @@ Feature: A release wave approved in the console, by a person as themselves
       When GitHub sends me back, and the engine is asked meanwhile if it is busy
       Then it was busy with an approval, and is not any more
 
+    Scenario: An older press that comes back amid a newer one waits for it
+      Given I pressed Approve on the wave
+      And I pressed Approve again
+      When GitHub sends me back from the newer press, and meanwhile from the older one
+      Then the older press ended after the newer one, as "refused"
+      And it was busy with both approvals, and is not any more
+      And my last approval is the newer press, "approved" and gone
+
+    Scenario Outline: An older press that comes back after a newer one
+      Given I pressed Approve on the wave
+      And I pressed Approve again
+      And GitHub sent me back from the newer press
+      And <what>
+      When GitHub sends me back
+      Then the wave's approval is "refused", with "A newer press of yours took the place of this one. This press approved nothing."
+      And my last approval is the newer press, "approved" and <grant>
+
+      Examples:
+        | what                               | grant    |
+        | GitHub takes the code of "schryer" | gone     |
+        | GitHub does not delete the grant   | standing |
+
     Scenario Outline: Nothing is approved, and the grant is deleted, when <what>
       Given I pressed Approve on the wave
       And <what>
@@ -88,6 +110,7 @@ Feature: A release wave approved in the console, by a person as themselves
         | GitHub does not say who I am               | GitHub did not say who you are.                              |
         | GitHub says I am "stranger"                | stranger is not in package-release-squad, whose members approve waves. |
         | pubrel's release.json enrols only "other"  | pubrel would be left out: no key of schryer is in its release.json. |
+        | the release squad has two members          | package-release-squad no longer has one member alone. Approve on GitHub. This press approved nothing. |
         | the squad can't be read any more           | GitHub or the journal could not be used.                     |
         | the approvals journal refuses a row        | GitHub or the journal could not be used.                     |
 
@@ -117,6 +140,13 @@ Feature: A release wave approved in the console, by a person as themselves
         | GitHub does not delete the grant                      | approved |                                                                | standing |
         | GitHub refuses the code                               | refused  | GitHub did not take its own answer back. Nothing was approved. | standing |
         | the journal refuses the outcome                       | approved |                                                                | gone     |
+
+    Scenario: A fault after the grant was deleted
+      Given I pressed Approve on the wave
+      And the record of GitHub can't be understood
+      When GitHub sends me back
+      Then the engine fails, and the wave's approval is "unknown"
+      And my grant is said to be gone
 
     Scenario: A fault in the engine leaves no approval that seems under way
       Given I pressed Approve on the wave
