@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,7 +17,7 @@ from convergence.approvals import JournalRefused
 from convergence.changes import Changes, FileTaken
 from convergence.dispatches import epoch, iso_of
 from convergence.page import create_app
-from convergence.repositories import Seen
+from convergence.repositories import Repositories, Seen
 from convergence.settings_changes import SettingsChanges
 
 scenarios("../features/settings-changes.feature")
@@ -39,7 +40,7 @@ class GitHub:
         self.checks: list[dict[str, Any]] = []
         self.applies: list[dict[str, Any]] = []
         self.configs: dict[str, Any] = {}
-        self.silent = self.moves = self.no_config = False
+        self.silent = self.moves = self.no_config = self.closed = False
         self.merged = 0
 
     def read_token(self) -> str:
@@ -54,6 +55,8 @@ class GitHub:
         return self.configs.get(name, {})
 
     def propose(self, repository: str, branch: str, title: str, text: str, body: str, blob: str) -> dict[str, Any]:
+        if self.closed:
+            raise RuntimeError("GitHub said 403")
         if self.moves:
             self.moves = False
             return {"status": "stale"}
@@ -117,7 +120,7 @@ class Ledger:
 def world() -> SimpleNamespace:
     github = GitHub()
     looked: list[str] = []
-    world = SimpleNamespace(github=github, ledger=Ledger(), looked=looked, now=epoch(NOW), run="", answer={}, status=0, shown={})
+    world = SimpleNamespace(github=github, ledger=Ledger(), looked=looked, now=epoch(NOW), run="", answer={}, status=0, shown={}, waiting=[])
     world.repositories = SimpleNamespace(engine=SimpleNamespace(settings=SimpleNamespace(states=[STATE])), seen={},
                                          look_again=looked.extend)
     _start(world)
@@ -126,6 +129,7 @@ def world() -> SimpleNamespace:
 
 def _start(world: SimpleNamespace) -> None:
     world.changes = Changes(None, None, SimpleNamespace(github=world.github), None, Ledger(), log=lambda line: None)
+    world.changes.waiting = list(world.waiting)
     world.settings = SettingsChanges(world.github, world.repositories, world.changes, world.ledger, log=lambda line: None,
                                      clock=lambda: world.now)
     world.settings.start()
@@ -203,7 +207,52 @@ def odd(world: SimpleNamespace) -> None:
 @given('merging "shop" applies Terraform')
 def terraform(world: SimpleNamespace) -> None:
     text = "jobs:\n  apply:\n    uses: Sustenaut/pubhost/.github/workflows/terraform.yml@v1\n"
-    world.repositories.seen["Sustenaut/shop"].texts["blob"] = text
+    world.repositories.seen["Sustenaut/shop"].workflows.append(text)
+
+
+@given('merging "shop" applies Terraform, and it has no pubrules.json')
+def terraform_alone(world: SimpleNamespace) -> None:
+    """As the engine's own look reads such a repository."""
+    text = "jobs:\n  apply:\n    uses: Sustenaut/pubhost/.github/workflows/terraform.yml@v1\n"
+    path = "/repos/Sustenaut/shop"
+    got = {f"{path}/commits/main": {"sha": "c", "commit": {"message": "s"}},
+           f"{path}/git/trees/c?recursive=1": {"tree": [{"path": ".github/workflows/x.yml", "sha": "b", "type": "blob"}]},
+           f"{path}/git/blobs/b": {"content": base64.b64encode(text.encode()).decode()}}
+    real = Repositories(world.repositories.engine, got.__getitem__)
+    real.look("Sustenaut/shop", "main", NOW, private=True)
+    world.repositories.seen["Sustenaut/shop"] = real.seen["Sustenaut/shop"]
+
+
+@given("GitHub opens no pull request")
+def opens_none(world: SimpleNamespace) -> None:
+    world.github.closed = True
+
+
+@given("a removal waits in line for the file")
+def removal_waits(world: SimpleNamespace) -> None:
+    world.waiting = [("remove", "a@example.org", [{"change": "remove", "address": "a@example.org"}], WHO, "")]
+
+
+@when("the access changes take a step")
+def access_step(world: SimpleNamespace) -> None:
+    world.changes.tick()
+
+
+@then("the removal still waits")
+def still_waits(world: SimpleNamespace) -> None:
+    assert world.changes.waiting == world.waiting
+
+
+@given("an access change is being walked")
+def being_walked(world: SimpleNamespace) -> None:
+    held = threading.Thread(target=world.changes.lock.acquire)
+    held.start()
+    held.join()
+
+
+@then(parsers.parse("the journal has {count:d} rows"))
+def journal_has(world: SimpleNamespace, count: int) -> None:
+    assert len(world.ledger.documents) == count
 
 
 @given('the engine has not read "shop"')
@@ -245,6 +294,11 @@ def pushed(world: SimpleNamespace) -> None:
 def check(world: SimpleNamespace, name: str, how: str, state: str) -> None:
     world.github.checks = [{"name": name, "status": "completed", "conclusion": how}]
     world.github.pull["mergeable_state"] = state
+
+
+@given(parsers.parse('the check "{name}" ended "{how}" too'))
+def check_too(world: SimpleNamespace, name: str, how: str) -> None:
+    world.github.checks.append({"name": name, "status": "completed", "conclusion": how})
 
 
 @given("the pull request was closed on GitHub")

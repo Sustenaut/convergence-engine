@@ -46,6 +46,7 @@ Feature: Changing what is switched on for a repository, from the console
         | the file has a key that pubfleet refuses  | shop | board=off           | The file would not be sound: odd             |
         | "tool" has no protect block               | tool | protect=on          | Main can't be protected:                     |
         | merging "shop" applies Terraform          | shop | queue=on            | applies Terraform, which is left to a person |
+        | merging "shop" applies Terraform, and it has no pubrules.json | shop | queue=on | applies Terraform, which is left to a person |
         | the engine has not read "shop"            | shop | queue=on            | What a merge does in shop is not read yet    |
         | GitHub gives no pubrules.json             | tool | protect=on          | GitHub did not give its pubrules.json        |
 
@@ -143,6 +144,18 @@ Feature: Changing what is switched on for a repository, from the console
       Then the run is "failed": "Failed"
       And it says "Nothing was changed: checks failed: state / valid"
 
+    Scenario Outline: Of two runs of the check, a red one counts
+      Given the check "state / valid" ended "<first>" and GitHub shows it clean
+      And the check "state / valid" ended "<second>" too
+      When the engine takes a step
+      Then the run is "failed": "Failed"
+      And nothing was merged
+
+      Examples:
+        | first   | second  |
+        | failure | success |
+        | success | failure |
+
     Scenario: A step GitHub does not answer is taken again
       Given GitHub gives no files
       When the engine takes a step
@@ -160,6 +173,13 @@ Feature: Changing what is switched on for a repository, from the console
       Given the check "state / valid" ended "success" and GitHub shows it clean
       When the engine takes a step
       Then the run is "done": "Changed"
+
+    Scenario: A new engine holds the file, though a removal waits in line for it
+      Given a removal waits in line for the file
+      When the engine starts anew
+      And the access changes take a step
+      Then an access change is refused: "is changing the settings of shop"
+      And the removal still waits
 
   Rule: Cancel
 
@@ -218,6 +238,44 @@ Feature: Changing what is switched on for a repository, from the console
       When the engine takes a step
       Then the run is "running": "Its pull request is open: it merges once its checks pass"
       And an access change is refused: "is changing the settings of shop"
+
+    Scenario: A start does not wait for an access change's walk
+      Given an access change is being walked
+      When a person changes "shop": queue=on
+      Then the run is "asked": "Waits for another change of the same file"
+
+    Scenario: The file is not free for too long
+      Given an access change is under way
+      And a person changed "shop": queue=on
+      And 31 minutes pass
+      And the access change has ended
+      When the engine takes a step
+      Then the run is "stopped": "Cancelled"
+      And it says "The file was not free for 30 minutes. Nothing was changed."
+      And no pull request was opened
+
+    Scenario: The limit of a pull request counts from when it was opened
+      Given an access change is under way
+      And a person changed "shop": queue=on
+      And 29 minutes pass
+      And the access change has ended
+      And the engine takes a step
+      And 29 minutes pass
+      When the engine takes a step
+      Then the run is "running": "Its pull request is open: it merges once its checks pass"
+
+    Scenario: A pull request that can't be opened
+      Given GitHub opens no pull request
+      When a person changes "shop": queue=on
+      Then the run is "asked": "Its pull request is not open yet: it is tried again"
+      And it says "Its pull request could not be opened: GitHub said 403."
+      And an access change may start
+      When the engine takes a step
+      Then the journal has 2 rows
+      Given 31 minutes pass
+      When the engine takes a step
+      Then the run is "failed": "Failed"
+      And it says "GitHub said 403. It was tried for 30 minutes. Nothing was changed."
 
     Scenario: A second repository's change waits for the first
       Given a person changed "shop": queue=on

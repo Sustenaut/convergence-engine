@@ -439,10 +439,12 @@ time: a settings change waits, an access change is refused with who holds the fi
 
 It is done when it is merged. Where main's protection was switched on, it is done once
 release-state's apply workflow has ended well since: until then the rules are not on GitHub. A
-change not merged within 30 minutes is closed, and a person can cancel it until it is merged.
-Each step is a journal row (head `convergence.repository-changes`) before it counts, so a new pod
-goes on with it, and it is not in `/busy`. `queue` can't be switched on where a merge applies
-Terraform: a person merges there for now. `deploy` and `variables` are not changed here.
+change that can't have the file within 30 minutes, or is not merged within 30 minutes of its pull
+request, ends there, and a person can cancel it until it is merged. Each step is a journal row
+(head `convergence.repository-changes`) before it counts, so a new pod goes on with it; only a
+pull request opened just as a pod ends is left open, unfollowed, and never merges by itself. It is
+not in `/busy`. `queue` can't be switched on where a merge applies Terraform: a person merges
+there for now. `deploy` and `variables` are not changed here.
 
 ## The nightly upgrade check
 

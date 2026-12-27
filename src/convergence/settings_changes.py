@@ -17,12 +17,15 @@ approval (David, 2026-12-27: "You see the exact change before you press Start").
    once release-state's apply workflow has ended well since (`applying`): the rules are not on GitHub
    before that. An apply that ended red makes it `failed`, and a later one that ends well `done`.
 
-`withdraw` closes the pull request, until it is merged: `cancelled`. So does LIMIT.
+`withdraw` closes the pull request, until it is merged: `cancelled`. So does LIMIT, and it ends one that
+still waits; one whose pull request could not be opened is `failed` then, saying why.
 
 `deploy` and `variables` are not changed here: the first gives the engine work in a cluster, the
 second starts a deploy. "Put back" is this same job with what an earlier change changed filled in.
 
-Every step is one event of the head HEAD before it counts, so a new pod goes on where this one was.
+Every step is one event of the head HEAD before it counts, so a new pod goes on where this one was. One
+exception: the pull request is opened before the row that names it. A pod that ends in between leaves
+one that nobody follows, which can't merge by itself, and the next opens another.
 """
 
 from __future__ import annotations
@@ -52,7 +55,7 @@ APPLY = "apply.yml"  # its workflow that puts the rules on GitHub
 KEEP = 200  # rows kept in the journal's head document
 EVERY = 10.0  # how often what is open is taken on, in seconds
 LOOKS = {"applying": 30.0, "failed": 600.0}  # and, once merged, how often its apply is looked for
-LIMIT = 30 * 60.0  # from its start to its merge
+LIMIT = 30 * 60.0  # from its start until its pull request is open, and from then to its merge
 APPLIES = 3600.0  # for an apply to end, before it is said that none did
 LATE = 7 * 24 * 3600.0  # for so long a later apply still makes a failed one done
 OPEN = ("waiting", "opened", "applying")
@@ -138,7 +141,7 @@ class SettingsChanges:
         self.rows = list((self.ledger.load() or {}).get("rows") or [])
         for row in self.rows:
             if row["state"] == "opened":
-                self.changes.take_file(_taken(row))
+                self.changes.put_back_file(_taken(row))
 
     def _put(self, row: dict[str, Any], **moved: Any) -> dict[str, Any]:
         """The row as moved on, journaled before it counts."""
@@ -233,7 +236,7 @@ class SettingsChanges:
         seen = self.repositories.seen.get(slug)
         if seen is None:
             raise Refused(f"What a merge does in {slug.split('/')[1]} is not read yet: try again in a few minutes")
-        if any(TERRAFORM.search(text) for text in seen.texts.values()):
+        if any(TERRAFORM.search(text) for text in seen.workflows):
             raise Refused("A merge there applies Terraform, which is left to a person for now")
 
     def _protectable(self, slug: str) -> None:
@@ -263,7 +266,7 @@ class SettingsChanges:
                     raise Refused(f"A change of {plan.name}'s settings is under way: wait for it, or cancel it")
             row = {"id": self.new_id(), "repository": values["repository"], "in": plan.state, "before": plan.before,
                    "after": plan.after, "lines": plan.lines, "reason": " ".join(values["reason"].split()), "by": by,
-                   "at": iso_of(self.clock()), "state": "waiting", "pull": {}, "merged": "", "merged_at": "", "why": "",
+                   "at": iso_of(self.clock()), "state": "waiting", "pull": {}, "merged": "", "merged_at": "", "why": "", "opened_at": "",
                    "cancel": "", "ended_at": None}
             try:
                 row = self._put(row)
@@ -304,7 +307,12 @@ class SettingsChanges:
 
     def _waiting(self, row: dict[str, Any]) -> None:
         if row["cancel"]:
-            self._put(row, state="cancelled")
+            self._put(row, state="cancelled", why="")
+            return
+        if self.clock() - epoch(row["at"]) > LIMIT:
+            said = f"{int(LIMIT // 60)} minutes. Nothing was changed."
+            self._put(row, **({"state": "failed", "why": f"{row['why']} It was tried for {said}"} if row["why"] else
+                              {"state": "cancelled", "why": f"The file was not free for {said}"}))
             return
         with self.lock:
             first = next(r for r in self.rows if r["state"] in ("waiting", "opened"))
@@ -314,10 +322,13 @@ class SettingsChanges:
         try:
             opened = self._open(row)
             self._put(row, **opened)
-        except Exception:
+        except Exception as e:
             if opened and opened.get("pull"):
                 self.pulls.close(row["in"], opened["pull"])  # nothing records it: it must not merge
             self.changes.leave_file()
+            why = f"Its pull request could not be opened: {e}."
+            if opened is None and why != row["why"]:
+                self._put(row, why=why)
             raise
         if opened.get("state") != "opened":
             self.changes.leave_file()
@@ -335,10 +346,10 @@ class SettingsChanges:
                                    blob_sha(text.encode("utf-8")))
         if made.get("status") != "opened":
             return {}  # main moved in between: looked at again
-        return {"state": "opened", "pull": {"number": made["number"], "url": made["url"], "branch": made["branch"]}}
+        return {"state": "opened", "why": "", "opened_at": iso_of(self.clock()), "pull": {"number": made["number"], "url": made["url"], "branch": made["branch"]}}
 
     def _opened(self, row: dict[str, Any]) -> None:
-        if not row["cancel"] and self.clock() - epoch(row["at"]) > LIMIT:
+        if not row["cancel"] and self.clock() - epoch(row["opened_at"]) > LIMIT:
             row = self._put(row, cancel="the engine", why=f"Not merged within {int(LIMIT // 60)} minutes.")
         name = row["repository"].split("/")[1]
 
@@ -412,6 +423,8 @@ RUN = {"waiting": ("asked", "Waits for another change of the same file"),
 def run_of(row: dict[str, Any]) -> dict[str, Any]:
     """One change as the console shows it among the runs."""
     state, step = RUN[row["state"]]
+    if row["state"] == "waiting" and row["why"]:
+        step = "Its pull request is not open yet: it is tried again"
     if row["cancel"] and row["state"] in ("waiting", "opened"):
         step = "Cancelling: its pull request is being closed"
     may = row["state"] in ("waiting", "opened") and not row["cancel"]

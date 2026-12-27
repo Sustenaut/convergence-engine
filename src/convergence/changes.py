@@ -191,7 +191,7 @@ class Changes:
         # puts it back at start.
         self.hold: dict[str, Any] | None = None
         # A settings change (settings_changes.py) edits state.json too: while it has the file, its
-        # words are here and no change starts. It puts them back at its own start.
+        # words are here and no change starts. It puts them back (put_back_file) before the first tick.
         self.file: str = ""
         self.lock = threading.RLock()
 
@@ -363,17 +363,26 @@ class Changes:
 
     def take_file(self, said: str) -> bool:
         """The file, unless a change has it or is next in line for it. A freeze holds no one back
-        here: settings are not accounts."""
-        with self.lock:
+        here: settings are not accounts. A tick may hold the lock for a whole walk, and a person's start
+        doesn't wait for that: then it isn't taken now either."""
+        if not self.lock.acquire(blocking=False):
+            return False
+        try:
             if self.current is not None or (self.waiting and self.hold is None):
                 return False
             self.file = said
             return True
+        finally:
+            self.lock.release()
+
+    def put_back_file(self, said: str) -> None:
+        """At an engine's start, before the first tick: the settings change whose pull request is open
+        has the file still, whatever waits in line for it."""
+        self.file = said
 
     def leave_file(self) -> None:
-        with self.lock:
-            self.file = ""
-            self._next()
+        """The next in line starts at the next tick."""
+        self.file = ""
 
     # --- A freeze's hold (freezes.py)
 

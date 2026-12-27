@@ -6,7 +6,7 @@ exact change and confirmed it, so what is left to check is that this and nothing
 moved, closes one that can't be merged, and merges, as a merge commit and at the head it read, once
 
 - the checks main's rules require have passed, as GitHub's mergeable_state says, and none failed;
-- each check in `must` was seen to have passed on that head, whatever GitHub says of its rules;
+- each check in `must` was seen to have passed on that head, and no run of it to have failed, whatever GitHub says of its rules;
 - it changes state.json alone, and `differs` finds nothing wrong between it and main's.
 """
 
@@ -56,9 +56,10 @@ class OwnPulls:
             return Went()  # the next look reads back what GitHub did
         head = str((found.get("head") or {}).get("sha") or "")
         runs = (self._read(f"/repos/{repository}/commits/{head}/check-runs?per_page=100") or {}).get("check_runs") or []
-        ended = {r.get("name") or "?": r.get("conclusion") for r in runs if r.get("status") == "completed"}
+        # Two runs may have one name: any red one fails it.
+        ended = {(r.get("name") or "?", r.get("conclusion")) for r in runs if r.get("status") == "completed"}
         required = self._required(repository)
-        if failed := sorted(name for name, how in ended.items() if how in BAD and name in required | set(must)):
+        if failed := sorted({name for name, how in ended if how in BAD and name in required | set(must)}):
             return self._give_up(repository, pull, f"checks failed: {', '.join(failed)}; the pull request was closed")
         state = found.get("mergeable_state")
         if state == "behind":
@@ -69,7 +70,7 @@ class OwnPulls:
             return self._give_up(repository, pull, "the pull request conflicts with main; it was closed")
         if state not in ("clean", "unstable"):  # unstable: a check main's rules do not require is red
             return Went()  # required checks still running, or GitHub still computing
-        if any(ended.get(name) != "success" for name in must):
+        if any((name, "success") not in ended for name in must):
             return Went()
         if problem := self._problem(repository, at, head, differs):
             return self._give_up(repository, pull, f"not merged: {problem}; the pull request was closed")

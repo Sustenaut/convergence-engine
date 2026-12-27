@@ -43,7 +43,7 @@ SETTLES = 3600.0  # for so long after a push a repository is read again at each 
 AT_ONCE = 8  # how many are read at a time when some are asked for
 VERSIONS = 10  # the newest released versions offered
 RELEASE = re.compile(r"v(\d+\.\d+\.\d+)")
-HELD = ("jobs", "said", "releases", "ships_only", "state", "texts")  # what of Seen comes from the commit's files alone
+HELD = ("jobs", "said", "releases", "ships_only", "workflows", "state", "texts")  # what of Seen comes from the commit's files alone
 WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
 
 
@@ -62,6 +62,7 @@ class Seen:
     tags: list[str] = field(default_factory=list)  # every tag, where it releases several packages
     published: dict[str, dict[str, str]] = field(default_factory=dict)  # by job: the newest release's own run
     ships_only: bool = False  # it releases a package and deploys nothing, so the nightly merges its update unasked
+    workflows: list[str] = field(default_factory=list)  # their texts
     state: Any = None  # a state repository's state.json
     texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
 
@@ -207,7 +208,8 @@ class Repositories:
                 texts[blob] = known[blob] if blob in known else self._text(slug, blob)
             return texts[blob]
 
-        held: dict[str, Any] = {"jobs": [], "said": [], "ships_only": packages.RELEASE in files, "state": None,
+        workflows = {path: text(path) for path in files if WORKFLOW.fullmatch(path)}
+        held: dict[str, Any] = {"jobs": [], "said": [], "ships_only": packages.RELEASE in files, "state": None, "workflows": list(workflows.values()),
                                 "texts": texts, "releases": None if private else packages.read(slug, set(files), text)}
         if STATE in files and slug in self.engine.settings.states:
             try:
@@ -220,7 +222,7 @@ class Repositories:
             config = json.loads(text("pubrules.json"))
         except ValueError:
             return {**held, "said": ["pubrules.json is not JSON"]}
-        jobs, said = repository_jobs(config, {path: text(path) for path in files if WORKFLOW.fullmatch(path)})
+        jobs, said = repository_jobs(config, workflows)
         # As pubfleet's nightly has it (its lib.sh, deploys_on_merge).
         deploys = isinstance(config, dict) and ("deploy" in config or config.get("kind") == "service")
         return {**held, "jobs": jobs, "said": said, "ships_only": held["ships_only"] and not deploys}
