@@ -32,6 +32,7 @@ from urllib.parse import quote
 PROPOSER = "access-proposer"
 CONTROLLER = "controller"
 PREFIX = "access/"
+SETTINGS = "settings/"  # settings_changes.py's branches
 PLUGIN = "github.edit-pr"
 API = "https://api.github.com"
 FILE = "state.json"
@@ -213,7 +214,7 @@ class GitHub:
         return opened
 
     def tidy(self, repository: str, token: str) -> None:
-        """Delete the branches of closed access proposals (a merged one's GitHub may have deleted):
+        """Delete the branches of closed proposals of the engine (a merged one's GitHub may have deleted):
         one page of the latest closed pull requests, each failure left for the next proposal."""
         from integrations.calls import IntegrationError
         try:
@@ -222,7 +223,7 @@ class GitHub:
             return
         for pull in closed or []:
             ref = ((pull or {}).get("head") or {}).get("ref") or ""
-            if ref.startswith(PREFIX):
+            if ref.startswith((PREFIX, SETTINGS)):
                 try:
                     self.call(token, "DELETE", f"/repos/{repository}/git/refs/heads/{quote(ref, safe='/')}",
                               operation="open-pr")

@@ -34,7 +34,6 @@ it counts, so a new pod picks the change in flight up where it was.
 
 from __future__ import annotations
 
-import json
 import re
 import secrets
 import threading
@@ -42,10 +41,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote
 
 from . import access
 from .approvals import JournalRefused, Ledger
+from .ownpull import OwnPulls
 from .proposals import FILE, PREFIX, Refusal, blob_sha, change_of
 
 HEAD = "convergence.access-changes"
@@ -59,7 +58,6 @@ FINAL = ("applied", "failed", "cancelled", "not-cancelled", "needs-approval")
 KINDS = {"person": ("join", "leave"), "invite": ("add-person",), "set": ("describe", "grant"),
          "remove": ("remove",), "put-back": ("add-person",)}
 PAGE_KINDS = ("person", "invite", "set")
-BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale")
 # An operation line of the access converger's plan (pubdeploy access.plan), without its reason.
 OPERATION = re.compile(r"^(?:make the (?:permission|set) \S+|describe the (?:permission|set) \S+: .*|"
                        r"put \S+ in the set \S+|take \S+ (?:from|out of) the set \S+|make an account for \S+)")
@@ -110,12 +108,30 @@ class Frozen(Busy):
         self.held, self.frozen = None, dict(hold)
 
 
+class FileTaken(Busy):
+    """A settings change has state.json: it takes a minute or two. A removal waits in line."""
+
+    def __init__(self, said: str):
+        Exception.__init__(self, said)
+        self.held, self.frozen = None, None
+
+
 def frozen_said(hold: dict[str, Any]) -> str:
     """The one sentence a freeze's refusals say: "auth is being updated: access changes are
     paused until 13:45 UTC"."""
     until = str(hold.get("until") or "")
     clock = f"{until[11:16]} UTC" if len(until) >= 16 else "it ends"
     return f"{hold.get('what') or 'auth'} is being updated: access changes are paused until {clock}"
+
+
+def _only_access(head: dict[str, Any], main: dict[str, Any], block: dict[str, Any]) -> str:
+    """What is wrong with state.json at the head: it must differ from main's in the access block
+    alone, and hold the block that was confirmed."""
+    if head.get("access") != block:
+        return "its access block is not the one confirmed"
+    if {k: v for k, v in head.items() if k != "access"} != {k: v for k, v in main.items() if k != "access"}:
+        return f"it changes {FILE} outside the access block"
+    return ""
 
 
 @dataclass
@@ -166,6 +182,7 @@ class Changes:
                  new_id: Callable[[], str] = lambda: secrets.token_hex(4), timeout: float = TIMEOUT):
         self.approvals, self.runs, self.proposals, self.engine, self.ledger = approvals, runs, proposals, engine, ledger
         self.log, self.clock, self.new_id, self.timeout = log, clock, new_id, timeout
+        self.pulls = OwnPulls(getattr(proposals, "github", None))
         self.current: Change | None = None
         self.done: list[Change] = []
         self.waiting: list[tuple[str, str, list[dict[str, Any]], str, str]] = []  # removals' turns, with notes
@@ -173,6 +190,9 @@ class Changes:
         # change: it has no pull request, no step, and no timeout; freezes.py journals it and
         # puts it back at start.
         self.hold: dict[str, Any] | None = None
+        # A settings change (settings_changes.py) edits state.json too: while it has the file, its
+        # words are here and no change starts. It puts them back (put_back_file) before the first tick.
+        self.file: str = ""
         self.lock = threading.RLock()
 
     # --- The journal
@@ -238,6 +258,8 @@ class Changes:
                 raise Frozen(self.hold)
             if self.current is not None:
                 raise Busy(self.current)
+            if self.file:
+                raise FileTaken(self.file)
             repository, _, _ = self.where()
             text = self._state_text(repository)
             realm, client = self._target(repository)
@@ -256,7 +278,7 @@ class Changes:
                 self._save()
             except JournalRefused:
                 self.current = None
-                self._close(repository, change)  # nothing records it: it must not merge
+                self.pulls.close(repository, change.pull)  # nothing records it: it must not merge
                 raise Refusal("the journal refused it: the pull request was closed again", status=503) from None
             return change
 
@@ -337,6 +359,31 @@ class Changes:
             if self.current is None:
                 self._next()
 
+    # --- A settings change's turn with state.json (settings_changes.py)
+
+    def take_file(self, said: str) -> bool:
+        """The file, unless a change has it or is next in line for it. A freeze holds no one back
+        here: settings are not accounts. A tick may hold the lock for a whole walk, and a person's start
+        doesn't wait for that: then it isn't taken now either."""
+        if not self.lock.acquire(blocking=False):
+            return False
+        try:
+            if self.current is not None or (self.waiting and self.hold is None):
+                return False
+            self.file = said
+            return True
+        finally:
+            self.lock.release()
+
+    def put_back_file(self, said: str) -> None:
+        """At an engine's start, before the first tick: the settings change whose pull request is open
+        has the file still, whatever waits in line for it."""
+        self.file = said
+
+    def leave_file(self) -> None:
+        """The next in line starts at the next tick."""
+        self.file = ""
+
     # --- A freeze's hold (freezes.py)
 
     def take_hold(self, hold: dict[str, Any]) -> None:
@@ -354,7 +401,7 @@ class Changes:
             self._next()
 
     def _next(self) -> None:
-        while self.waiting and self.current is None and self.hold is None:
+        while self.waiting and self.current is None and self.hold is None and not self.file:
             kind, subject, asked, by, note = self.waiting.pop(0)
             refused = self.queue(kind, subject, asked, by, note)
             if refused:
@@ -365,99 +412,19 @@ class Changes:
                     self.log(f"convergence: access change for {subject}: the journal still lists it ({e})")
 
     def _opened(self, change: Change) -> None:
-        repository, _, _ = self.where()
-        github = self.proposals.github
-        pull = github.call(github.read_token(), "GET", f"/repos/{repository}/pulls/{change.pull['number']}")
-        if pull is None:
-            self._step(change, "failed", "GitHub shows no such pull request")
-            return
-        if pull.get("merged"):
-            if change.cancel:
-                self._step(change, "not-cancelled", "not cancelled: already merged; the next approved Fulfil "
-                                                    "applies it", merged=str(pull.get("merge_commit_sha") or ""))
-                return
-            self._step(change, "merged", "merged", merged=str(pull.get("merge_commit_sha") or ""))
-            return
-        if pull.get("state") == "closed":
+        went = self.pulls.step(self.where()[0], change.pull, lambda head, main: _only_access(head, main, change.block),
+                               cancel=bool(change.cancel))
+        if went.state == "merged" and change.cancel:
+            self._step(change, "not-cancelled", "not cancelled: already merged; the next approved Fulfil "
+                                                "applies it", merged=went.sha)
+        elif went.state == "merged":
+            self._step(change, "merged", "merged", merged=went.sha)
+        elif went.state == "closed":
             self._step(change, "cancelled" if change.cancel else "failed",
                        "cancelled: the pull request is closed and not merged" if change.cancel
                        else "the pull request was closed on GitHub without merging")
-            return
-        if change.cancel:
-            self._close(repository, change)
-            return  # the next tick reads back what GitHub did
-        head = str((pull.get("head") or {}).get("sha") or "")
-        runs = github.call(github.read_token(), "GET", f"/repos/{repository}/commits/{head}/check-runs?per_page=100")
-        required = self._required(repository)
-        failed = sorted({r.get("name") or "?" for r in (runs or {}).get("check_runs") or []
-                         if r.get("status") == "completed" and r.get("conclusion") in BAD
-                         and r.get("name") in required})
-        if failed:
-            self._close(repository, change)
-            self._step(change, "failed", f"checks failed: {', '.join(failed)}; the pull request was closed")
-            return
-        state = pull.get("mergeable_state")
-        if state == "behind":
-            github.call(self._write(repository), "PUT", f"/repos/{repository}/pulls/{change.pull['number']}"
-                                                         "/update-branch", operation="open-pr",
-                        body={"expected_head_sha": head})
-            return
-        if state == "dirty":
-            self._close(repository, change)
-            self._step(change, "failed", "the pull request conflicts with main; it was closed")
-            return
-        if state not in ("clean", "unstable"):  # unstable: a check main's rules do not require is red
-            return  # required checks still running, or GitHub still computing
-        problem = self._only_access(repository, change, head)
-        if problem:
-            self._close(repository, change)
-            self._step(change, "failed", f"not merged: {problem}; the pull request was closed")
-            return
-        merged = github.call(self._write(repository), "PUT", f"/repos/{repository}/pulls/{change.pull['number']}/merge",
-                             operation="open-pr", body={"merge_method": "merge", "sha": head})
-        if merged and merged.get("merged"):
-            self._step(change, "merged", "merged", merged=str(merged.get("sha") or ""))
-
-    def _required(self, repository: str) -> set[str]:
-        """The checks main's rules require: only these fail a change (SonarCloud, say, reports
-        too, and its outage must not close a confirmed change). None known when GitHub will not
-        say: then GitHub's mergeable_state alone holds the merge back."""
-        github = self.proposals.github
-        rules = github.call(github.read_token(), "GET", f"/repos/{repository}/rules/branches/main") or []
-        return {c.get("context") for r in rules if r.get("type") == "required_status_checks"
-                for c in (r.get("parameters") or {}).get("required_status_checks") or []}
-
-    def _only_access(self, repository: str, change: Change, head: str) -> str:
-        """Why the pull request may not merge, or "": it must change state.json alone, and in
-        state.json the access block alone, to the block that was confirmed."""
-        import base64
-        github = self.proposals.github
-        files = github.call(github.read_token(), "GET",
-                            f"/repos/{repository}/pulls/{change.pull['number']}/files?per_page=100") or []
-        names = sorted({str(f.get("filename")) for f in files})
-        if names != [FILE]:
-            return f"it changes {', '.join(names) or 'nothing'}, not {FILE} alone"
-        text = {}
-        for ref in (head, "main"):
-            found = github.call(github.read_token(), "GET", f"/repos/{repository}/contents/{FILE}?ref={quote(ref)}")
-            text[ref] = json.loads(base64.b64decode((found or {}).get("content") or "e30="))
-        if text[head].get("access") != change.block:
-            return "its access block is not the one confirmed"
-        if {k: v for k, v in text[head].items() if k != "access"} != \
-                {k: v for k, v in text["main"].items() if k != "access"}:
-            return f"it changes {FILE} outside the access block"
-        return ""
-
-    def _close(self, repository: str, change: Change) -> None:
-        github = self.proposals.github
-        token = self._write(repository)
-        github.call(token, "PATCH", f"/repos/{repository}/pulls/{change.pull['number']}", operation="open-pr",
-                    body={"state": "closed"})
-        github.call(token, "DELETE", f"/repos/{repository}/git/refs/heads/{quote(change.pull['branch'], safe='/')}",
-                    operation="open-pr")
-
-    def _write(self, repository: str) -> str:
-        return self.proposals.github.propose_token(repository.split("/", 1)[1])
+        elif went.state:
+            self._step(change, "failed", went.said)
 
     def _merged(self, change: Change) -> None:
         if change.cancel:

@@ -105,7 +105,8 @@ Open without the sign-in, for callers with a bearer token (oauth2-proxy's
 | `POST /requests` | a caller's request, JSON: `{"kind": "fulfil", "unit": "U"}` (with `"mode": "live"` and maybe `"modes": {NEED: "check"\|"fulfil"}`, a live run), `{"kind": "check", "unit": "U"}` (read-only: the plan walk, then done with each need's state, asking no one) or `{"kind": "gate", "plan": "text"}` (with maybe `"group": "docs-reviewers"`, a team-realm group whose members alone see and decide it, and `"hours": 1..168`, its own expiry); 201 with the request, or 4xx/503 with `{"refused": "<reason>"}` and nothing stored |
 | `/console/access` and below | what every `/access` path answers, as JSON, for the console's server with the signed-in person's token: open to the whole team, and a controller is who the access config names while the realm gives them `convergence` and `access-proposer` too (the token never says `controller`; this is the one permission read from a file and not from the token, until auth writes it into the console's tokens: Sustenaut/auth#75) |
 | `GET /console/jobs`, `POST /console/jobs/ID/start` | the jobs a person can start from the console, each with what it asks, its question, how careful to be, what Cancel does and when it runs by itself (`jobs/1`), and its start with checked values: a value a job does not ask for is refused (`catalogue.py`) |
-| `GET /console/jobs/runs`, `GET /console/jobs/runs/ID`, `POST /console/jobs/runs/ID/DO` | their runs, as `/operations` gives them, with what `/busy` says is open; one with all there is about it; and what a run may be asked now, each named in its `can` with what to `send`: `cancel`, `close`, `unfreeze`, `again`, and for a check, a heal or a gate `approve`, `decline`, `stop`, `break-off` and `heal`. Approve sends the key of the plan that was shown, and another is refused. A gate for a group shows to its members alone (`requested.py`) |
+| `POST /console/jobs/ID/question` | for a job with `asks_first`, whose question depends on what is there now: the question for these values, naming each thing that would change, and `seen`, which its start sends back. A start after that changed is refused (`settings_changes.py`) |
+| `GET /console/jobs/runs`, `GET /console/jobs/runs/ID`, `POST /console/jobs/runs/ID/DO` | their runs, as `/operations` gives them, with what `/busy` says is open; one with all there is about it; and what a run may be asked now, each named in its `can` with what to `send`: `cancel`, `close`, `unfreeze`, `again`, `withdraw`, and for a check, a heal or a gate `approve`, `decline`, `stop`, `break-off` and `heal`. Approve sends the key of the plan that was shown, and another is refused. A gate for a group shows to its members alone (`requested.py`) |
 | `GET /console/releases` | every package of the fleet (`packages/1`): its version, the changes that wait on main (`internal` ones apart, since they never release alone), the release wave that would take it and what goes before it, or that it is released by hand (one of several in its repository), the jobs that fit it, such as publishing a version again, and how publishing its newest version went (a run started by hand on GitHub's own page is not seen). Only governed, public repositories. A forecast from pubfleet's own graph: the wave's plan decides (`packages.py`) |
 | `GET /console/releases/approval`, `POST /console/releases/approval` | a release wave approved in the console by a person as themselves (`consents.py`). A wave that waits carries `approve` in its `can`; its press answers where to `go` on GitHub, which asks the person to authorise the App "Sustenaut console approvals" and sends them back to the console. POST takes GitHub's `{"code", "state"}` from there, once and within five minutes: the engine trades the code for the person's token, gives their approval of `release-wave` in that run, deletes the grant, and answers what became of it (`wave-approval/1`) with GitHub's own record. An older press that comes back late is answered with what became of that press; GET gives a person the outcome of their latest one again, and `round` (the used-up state) says which press an outcome is of. Journaled on head `convergence.wave-approvals`: address, login, wave. Offered only with the App's settings, and while the release squad has one member, which is read again before the approval |
 | `GET /console/repositories` | every repository of the state repositories' state.json (`repositories/1`): its settings there, as main has them (project, on the board, protected, governed, queued, deployed; of its variables only the names), who merges the nightly's update there (`merged_by`: the nightly for its `setting` or since it only releases a `package`, a `person`, `nobody` without one, or `unknown`), whether it is private, its version and last commit, and the jobs that fit it (`repository_settings.py`) |
@@ -424,6 +425,26 @@ question named, and no run of that workflow going. Then a journal row (head
 and followed as a fleet run's is (`dispatches.py`, which both use). Only runs started here are
 in it: one that a release or a person on GitHub starts is not. They are not in `/busy` either,
 since a new pod follows them on from the journal.
+
+## Changing a repository's settings
+
+`repositories.settings` (`settings_changes.py`) changes one repository's entry in a state
+repository's state.json: its project, and whether it is on the board, protected, governed and
+queued. The person is shown each thing that would change, from the file as GitHub has it, and
+their start is the approval. The engine opens one pull request that changes those keys of that
+entry alone, and merges it once `state / valid` was seen to pass on its head and the whole entry
+there is still the confirmed one, with all else as on main; otherwise it closes it and says why. The access
+changes merge the same way (`ownpull.py`) and edit the same file, so one of either is open at a
+time: a settings change waits, an access change is refused with who holds the file.
+
+It is done when it is merged. Where main's protection was switched on, it is done once
+release-state's apply workflow has ended well since: until then the rules are not on GitHub. A
+change that can't have the file within 30 minutes, or is not merged within 30 minutes of its pull
+request, ends there, and a person can cancel it until it is merged. Each step is a journal row
+(head `convergence.repository-changes`) before it counts, so a new pod goes on with it; only a
+pull request opened just as a pod ends is left open, unfollowed, and never merges by itself. It is
+not in `/busy`. `queue` can't be switched on where a merge applies Terraform: a person merges
+there for now. `deploy` and `variables` are not changed here.
 
 ## The nightly upgrade check
 

@@ -18,7 +18,7 @@ its standing means for others while it stands. `can` is what a person
 may do with it now: each is a button, pressed at /console/jobs/runs/ID/DO (catalogue.py).
 `journal` is where it is shown and acted on: a path of the engine, or a run's page on GitHub.
 The kinds are freezes and admin windows (freezes.py), fleet runs (fleetruns.py), release waves
-(waves.py), the jobs of repositories (repojobs.py), and the engine's requests: checks, heals, gates and operations (requested.py). Each is
+(waves.py), the jobs of repositories (repojobs.py), changes of their settings (settings_changes.py), and the engine's requests: checks, heals, gates and operations (requested.py). Each is
 read from the journal it already keeps. Newest first.
 
 A request has more: `can` may carry `send`, which the press sends back, and a `question` to ask
@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from . import requested
+from . import requested, settings_changes
 from .dispatches import OPEN, parts
 from .fleetruns import ALL
 from .repojobs import KIND as REPOSITORY_JOB
@@ -232,6 +232,7 @@ class Sources:
     upgrades: Any = None
     repository_jobs: Any = None
     consents: Any = None
+    settings: Any = None  # settings_changes.py
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
@@ -258,6 +259,8 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
             asked = [dict(row) for row in of.repository_jobs.rows[-STARTS:]]
         last = {row["run"]: row for row in asked}
         found += [of_repository_job(row, last[row["run"]] is row, now) for row in asked]
+    if of.settings is not None:
+        found += [settings_changes.run_of(row) for row in of.settings.rows[-STARTS:]]
     if of.approvals is not None:
         found += requested.runs(of.approvals, groups, now)
     return {"format": FORMAT, "operations": sorted(found, key=lambda o: o["since"], reverse=True)}

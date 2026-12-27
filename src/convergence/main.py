@@ -95,7 +95,6 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     # Confirmed access changes: one at a time, from pull request to Fulfil.
     changes = Changes(approvals, runs, proposals, engine, Ledger(plane, head=CHANGES, name="access-change.json"))
     changes.start_up()
-    threading.Thread(target=changes.loop, args=(stop,), daemon=True, name="access changes").start()
     from .freezes import HEAD as FREEZES, Freezes, GitHub as FreezeGitHub
     # The admin freeze: a unit closed to changes while it is updated, where a state repository declares one.
     # Loaded before the first round, so a restarted engine never reads a frozen unit's skipped needs as drift.
@@ -136,6 +135,13 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                                      app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"))
     repository_jobs.start()
     threading.Thread(target=repository_jobs.loop, args=(stop,), daemon=True, name="repository jobs").start()
+    from .settings_changes import HEAD as SETTINGS, SettingsChanges
+    # What is switched on for a repository, changed in the console: a pull request that merges itself.
+    setting = SettingsChanges(proposals.github, repositories, changes,
+                              Ledger(plane, head=SETTINGS, name="repository-change.json"))
+    setting.start()  # it holds the file again before the first access change in line can take it
+    threading.Thread(target=changes.loop, args=(stop,), daemon=True, name="access changes").start()
+    threading.Thread(target=setting.loop, args=(stop,), daemon=True, name="settings changes").start()
     from .audits import HEAD as AUDITS, AuditCommits
     from .workflows import GitHubReads, Workflows
     # Audit commits: a labelled pull request's report, for pubrules' audit workflow's run.
@@ -189,7 +195,8 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     return create_app(engine, walks, approvals, callers, site=s.site, console=s.console, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
-                      freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents)
+                      freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents,
+                      settings=setting)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None
