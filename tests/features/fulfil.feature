@@ -61,6 +61,11 @@ Feature: A person's Fulfil
     When the rounds token is asked for
     Then it is refused, saying "HTTP 403"
 
+  Scenario: A refused mint that is no JSON says the status alone
+    Given GitHub's token mint, which refuses with a page
+    When the fulfils token is asked for twice
+    Then it is refused, saying "HTTP 403"
+
   Scenario: A refused mint says what GitHub said
     Given GitHub's token mint, which refuses, saying "The permissions requested are not granted to this installation."
     When the fulfils token is asked for twice

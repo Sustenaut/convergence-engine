@@ -280,6 +280,15 @@ def back(ww: WaveWorld, me: SimpleNamespace) -> None:
     ask(ww, me, "POST", "/console/releases/approval", {"code": CODE, "state": me.go["state"]})
 
 
+@when("GitHub sends me back, and I look at the wave meanwhile")
+def back_looking(ww: WaveWorld, me: SimpleNamespace) -> None:
+    def meanwhile() -> None:
+        look(ww, me)
+        me.seen = me.answer
+    ww.gh.then[("GET", "/user")] = meanwhile
+    back(ww, me)
+
+
 @when("GitHub sends me back, and the engine is asked meanwhile if it is busy")
 def back_busy(ww: WaveWorld, me: SimpleNamespace) -> None:
     ww.gh.then[("GET", "/user")] = lambda: me.busy.append(me.client.get("/busy").json())
@@ -331,6 +340,18 @@ def offered(ww: WaveWorld, me: SimpleNamespace, title: str) -> None:
 @then("it can't be approved there")
 def not_offered(me: SimpleNamespace) -> None:
     assert me.answer.status_code == 200 and me.answer.json()["run"]["can"] == []
+
+
+@then("it could not be approved then")
+def not_offered_then(me: SimpleNamespace) -> None:
+    run = me.seen.json()["run"]
+    assert (run["state"], run["can"]) == ("waiting", [])
+
+
+@then(parsers.parse('it is "{state}", at "{step}"'))
+def stands_at(me: SimpleNamespace, state: str, step: str) -> None:
+    run = me.answer.json()["run"]
+    assert (run["state"], run["step"]) == (state, step)
 
 
 @then("I am sent to GitHub to authorise the App, with a choice of account")

@@ -39,6 +39,8 @@ class Caller:
             said = self.said
 
             def json(self):
+                if self.said is None:
+                    raise ValueError("no JSON")
                 return {"token": f"ghs_{n}"} if self.ok else self.said
         return Answer()
 
@@ -51,6 +53,12 @@ def mint(ctx) -> None:
 @given("GitHub's token mint, which refuses")
 def mint_refuses(ctx) -> None:
     ctx.caller, ctx.clock = Caller(ok=False), [1000.0]
+
+
+@given("GitHub's token mint, which refuses with a page")
+def mint_refuses_with_a_page(ctx) -> None:
+    mint_refuses(ctx)
+    ctx.caller.said = None  # the body is no JSON
 
 
 @given(parsers.parse('GitHub\'s token mint, which refuses, saying "{said}"'))
