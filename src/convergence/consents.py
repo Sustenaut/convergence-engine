@@ -65,6 +65,14 @@ KEPT_SECONDS = 3600.0  # a round that ran out, for a code that still comes
 SQUAD_SECONDS = 300.0  # how long the squad's members are taken as read
 COMMENT = "Approved in the console"
 CODE = 200  # the most characters of a code or a state
+# GitHub's names for why it gives no token, and what each says to the person. Any other word of its
+# answer is dropped: it could hold what was sent.
+NO_TOKEN = {
+    "incorrect_client_credentials": "GitHub did not accept the App's client secret, so the engine holds a wrong one.",
+    "redirect_uri_mismatch": "The console's address is not the callback address in the App's settings.",
+    "bad_verification_code": "GitHub said that its code was wrong or had run out.",
+    "unverified_user_email": "Your primary email address at GitHub is not verified.",
+}
 
 
 @dataclass(frozen=True)
@@ -240,13 +248,17 @@ class Consents:
 
     def _finish(self, round_: Round, code: str, late: str, outcome: Outcome) -> None:
         secret = self.secret()
-        _, traded = self._ask("POST", f"{GITHUB}/login/oauth/access_token", "", {
+        status, traded = self._ask("POST", f"{GITHUB}/login/oauth/access_token", "", {
             "client_id": self.client_id, "client_secret": secret, "code": code, "code_verifier": round_.verifier,
             "redirect_uri": self.back, "repository_id": round_.repository_id}, "dispatch")
         token = traded.get("access_token") if isinstance(traded, dict) else None
         if not isinstance(token, str) or not token:
             outcome.state = "refused"
-            outcome.said = "GitHub did not take its own answer back. Nothing was approved."
+            named = str(traded.get("error")) if isinstance(traded, dict) else ""
+            why = NO_TOKEN.get(named, "GitHub did not answer." if status == 0 else
+                               f"GitHub gave no token for its code ({status}), for a reason that is not known here.")
+            outcome.said = f"{why} Nothing was approved."
+            self.log(f"convergence: wave {round_.wave}: no token for the code: {named if named in NO_TOKEN else status}")
             return
         try:
             self._approve(round_, token, late, outcome)
