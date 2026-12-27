@@ -27,7 +27,7 @@ class Caller:
     """GitHub's token mint: what was asked, and a token per call."""
 
     def __init__(self, ok=True):
-        self.asked, self.ok = [], ok
+        self.asked, self.ok, self.said = [], ok, {}
 
     def call(self, plugin, operation, request):
         self.asked.append(request)
@@ -36,8 +36,10 @@ class Caller:
         class Answer:
             ok, status = self.ok, 200 if self.ok else 403
 
+            said = self.said
+
             def json(self):
-                return {"token": f"ghs_{n}"}
+                return {"token": f"ghs_{n}"} if self.ok else self.said
         return Answer()
 
 
@@ -49,6 +51,12 @@ def mint(ctx) -> None:
 @given("GitHub's token mint, which refuses")
 def mint_refuses(ctx) -> None:
     ctx.caller, ctx.clock = Caller(ok=False), [1000.0]
+
+
+@given(parsers.parse('GitHub\'s token mint, which refuses, saying "{said}"'))
+def mint_refuses_saying(ctx, said: str) -> None:
+    mint_refuses(ctx)
+    ctx.caller.said = {"message": said}
 
 
 def _tokens(ctx) -> Tokens:

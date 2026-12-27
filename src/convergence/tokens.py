@@ -53,6 +53,24 @@ CORPUS_REPOSITORY = "publet-corpus"  # the parent corpus a release Job builds ag
 REUSE_SECONDS = 45 * 60
 
 
+def token_reason(error: Exception) -> str:
+    """Why something the engine was to start could not, for the page it is said on: GitHub's own answer
+    where it gave no token; of any other error only its kind, as its text may hold more than a page should."""
+    if getattr(error, "plugin", "") != PLUGIN:
+        return type(error).__name__
+    return (f"GitHub gave the engine no token for it: {getattr(error, 'detail', '')}. The App's permissions on GitHub"
+            " may be fewer than github-app.json's")
+
+
+def answer(response: Any) -> str:
+    """GitHub's refusal of a token: the status, and its message where it gave one."""
+    try:
+        said = str(response.json()["message"]).strip().rstrip(".")
+    except (ValueError, KeyError, TypeError):
+        said = ""
+    return f"HTTP {response.status}" + (f", {said[:150]}" if said else "")
+
+
 class Tokens:
     def __init__(self, caller: Any, app_id: str, private_key: str, installation_id: str,
                  sign: Callable[[str, str, int], str] | None = None, clock: Callable[[], float] = time.time):
@@ -72,7 +90,7 @@ class Tokens:
              "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
             body))
         if not response.ok:
-            raise Refused(PLUGIN, "mint-in-app", f"HTTP {response.status}")
+            raise Refused(PLUGIN, "mint-in-app", answer(response))
         return response.json()["token"]
 
     def read(self) -> str:

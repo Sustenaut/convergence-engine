@@ -35,6 +35,7 @@ from typing import Any, Protocol
 from . import walker
 from .approvals import detail_of
 from .runs import Need, Run, Runs
+from .tokens import token_reason
 
 GRACE = 60.0  # what a need's walk may run past its budget before it is ended
 BLOCKING = ("failed", "blocked", "stopped")  # not unknown: a need after one walks, and its walk says
@@ -155,7 +156,7 @@ class Executor:
         except Exception as e:  # noqa: BLE001 - the need fails, said on the run; the others go on
             with self.runs.lock:
                 if not need.ended:
-                    self.runs.transition(run, need.name, "failed", f"its walk could not run ({type(e).__name__})")
+                    self.runs.transition(run, need.name, "failed", f"its walk could not run ({token_reason(e)})")
         finally:
             with self.runs.changed:
                 active.discard(need.name)

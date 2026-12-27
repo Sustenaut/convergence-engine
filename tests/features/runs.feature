@@ -208,6 +208,7 @@ Feature: Live runs, need by need
       | the check of "k8s.secret:a" names another need      | the walk's journal does not name the need |
       | the fulfil of "k8s.secret:a" runs past its budget   | ran past its budget                     |
       | the walk of "k8s.secret:a" cannot be made           | its walk could not run (RuntimeError)   |
+      | GitHub gives no token to fulfil "k8s.secret:a"      | its walk could not run (GitHub gave the engine no token for it: HTTP 422, not granted. The App's permissions |
 
   Scenario: A need after one the walk cannot judge walks, and is ready when its walk finds it so
     Given the live needs "k8s.secret:a" missing, "k8s.secret:b" missing after "k8s.secret:a"
