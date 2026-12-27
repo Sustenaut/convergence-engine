@@ -395,6 +395,26 @@ time, and a `start` each time a row's state changes. A row's `why` is cut to 300
 its fact by the engine; `by`, a person's email on a Run now, is in the fact only and never in a
 signal. A put storage refuses is logged and dropped; the journal is the record.
 
+## Repositories' jobs
+
+What a repository can be asked to do is declared by the package that does it, in its entry
+point `sustenaut.jobs`: pubrules (publish a version again, and a repository's own `jobs` block)
+and pubdeploy (deploy again, deploy a released version). The engine reads each repository's
+`pubrules.json` and workflows at main, through GitHub's API and never a checkout, and asks the
+packages it is built with (`repositories.py`). It looks every five minutes: one call for all the
+repositories of the installation, then only those pushed to since, or within the last hour. One
+that can't be read keeps the jobs read last.
+
+`repojobs.py` offers them to the console beside the other jobs. The same job of several
+repositories is one job, which asks which repository first. A job whose permission or area the
+engine doesn't know is not offered, and the log says so. A start is checked again as it is
+pressed: the job is still offered, the version still released, main still at the commit the
+question named, and no run of that workflow going. Then a journal row (head
+`convergence.repository-jobs`) is written before the `workflow_dispatch`, and the run is found
+and followed as a fleet run's is (`dispatches.py`, which both use). Only runs started here are
+in it: one that a release or a person on GitHub starts is not. They are not in `/busy` either,
+since a new pod follows them on from the journal.
+
 ## The nightly upgrade check
 
 A state repository declares it in `upgrade-checks.json` beside state.json (upgrades.py's docstring has

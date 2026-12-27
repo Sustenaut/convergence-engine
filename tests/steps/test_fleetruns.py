@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from convergence import fleetruns
+from convergence import dispatches, fleetruns
 from convergence.approvals import JournalRefused
 from convergence.clones import run as run_command
 from convergence.page import create_app
@@ -315,7 +315,7 @@ def adapter(fleet: SimpleNamespace, repository: str, file: str) -> None:
                 return {"default_branch": "trunk"}
             return None
 
-    github = fleetruns.GitHub(Caller(), lambda: "read", lambda repo: f"dispatch:{repo}")
+    github = dispatches.GitHub(Caller(), lambda: "read", lambda repo: f"dispatch:{repo}")
     branch = github.default_branch(repository)
     runs = github.runs(repository, file)
     github.dispatch(repository, file, branch, {})
