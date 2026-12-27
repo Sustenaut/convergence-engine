@@ -26,7 +26,8 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -39,6 +40,7 @@ from .dispatches import epoch
 STATE = "state.json"
 EVERY = 300.0  # how often it looks, in seconds
 SETTLES = 3600.0  # for so long after a push a repository is read again at each look
+AT_ONCE = 8  # how many are read at a time when some are asked for
 VERSIONS = 10  # the newest released versions offered
 RELEASE = re.compile(r"v(\d+\.\d+\.\d+)")
 HELD = ("jobs", "said", "releases", "ships_only", "state", "texts")  # what of Seen comes from the commit's files alone
@@ -133,6 +135,14 @@ class Repositories:
             with self.lock:
                 self.unread = {**self.unread, slug: type(e).__name__}
             self.log(f"convergence: repositories: {slug} could not be read ({type(e).__name__})")
+
+    def look_again(self, slugs: Iterable[str]) -> None:
+        """Reads these again now, those that were read before: what a person is about to start, or a
+        wave has just released, can't wait for the next look."""
+        seen = self.seen
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            list(pool.map(lambda slug: self.look(slug, seen[slug].branch, seen[slug].pushed, seen[slug].private),
+                          [slug for slug in slugs if slug in seen]))
 
     def head(self, slug: str, branch: str) -> tuple[str, str]:
         """The commit `branch` is at now, and its first line."""

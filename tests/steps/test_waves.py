@@ -78,6 +78,8 @@ class WaveWorld:
                            lambda: "ghs_members", lambda: "ghs_read", Ledger(b.storage, head=HEAD, name="wave.json"),
                            clock=lambda: b.now, log=rel.lines.append)
         self.waves.start()
+        self.looked: list[tuple[list[str], str]] = []  # what was looked at as the wave ended, and its state then
+        self.waves.on_done = lambda slugs: self.looked.append((slugs, self.wave()["state"]))
         self.fleet = SimpleNamespace(lock=threading.Lock(), rows=[])
         self.client = TestClient(create_app(b.engine, Journals(b.storage), b.approvals, b.callers, site=SITE,
                                             key=b"k" * 32, clock=lambda: b.now, releases=rel.releases,
@@ -663,3 +665,8 @@ def fleet_run_leads_to_wave(ww: WaveWorld, shown: dict) -> None:
     assert asked.status_code == 200, asked.text
     assert asked.json()["run"] == shown
     assert shown["begun_by"] == {"id": "fleet-run:wave-20261226T090000Z", "action": "fleet-run.wave"}
+
+
+@then("the repositories of pubfleet and pubrel were looked at again before it was")
+def looked_again(ww: WaveWorld) -> None:
+    assert ww.looked == [(["Sustenaut/pubfleet", "Sustenaut/pubrel"], "approved")]

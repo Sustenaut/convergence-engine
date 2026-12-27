@@ -45,7 +45,8 @@ class GitHub:
         self.silent, self.refused, self.no_dispatch = False, "", False
         self.dispatched: list[tuple[str, str, str, dict[str, str]]] = []
         self.runs_: list[dict[str, Any]] = []
-        self.history: list[tuple[str, str]] = []  # each commit on state.json: its title and the file, newest first
+        # Each commit on state.json, newest first: its title, the file, and which of them its parents are.
+        self.history: list[tuple[str, str, list[int]]] = []
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
@@ -88,8 +89,9 @@ class GitHub:
             return {"workflow_runs": [run for run in found.published if f"&branch={run['head_branch']}&" in rest][:1]}
         if rest.startswith("commits?path=state.json&"):
             return [{"sha": f"s{n}", "html_url": f"https://github.com/{slug}/commit/s{n}",
+                     "parents": [{"sha": f"s{p}"} for p in parents],
                      "commit": {"message": f"{title}\n\nWhy.", "committer": {"date": NOW}}}
-                    for n, (title, _) in enumerate(self.history)]
+                    for n, (title, _, parents) in enumerate(self.history)]
         if rest.startswith("contents/state.json?ref=s"):
             text = self.history[int(rest.rpartition("=s")[2])][1]
             return {"content": base64.b64encode(text.encode()).decode()} if text else None
@@ -569,6 +571,11 @@ def restarted(world: SimpleNamespace, name: str = "") -> None:
     _start(world)
 
 
+@when(parsers.parse('a wave of "{name}" and an unknown repository ends'))
+def wave_ends(world: SimpleNamespace, name: str) -> None:
+    world.repositories.look_again([f"{OWNER}/{name}", f"{OWNER}/unknown"])
+
+
 @when("the console reads the packages")
 def reads(world: SimpleNamespace) -> None:
     read = _asks(world, "GET", "/console/releases")
@@ -735,10 +742,12 @@ def state_silent(world: SimpleNamespace) -> None:
 
 @given("state.json changed like this, newest first")
 def changes(world: SimpleNamespace, datatable: list[list[str]]) -> None:
-    for title, name, settings in datatable[1:]:
+    for n, (title, name, settings, *of) in enumerate(datatable[1:]):
+        titles = [row[0] for row in datatable[1:]]
+        parents = [titles.index(it) for it in of[0].split(", ")] if of and of[0] else [n + 1] if not of and titles[n + 1:] else []
         text = {"none": "", "broken": "{"}.get(settings) if settings in ("none", "broken") else json.dumps(
             {"owner": OWNER, "repos": {name: json.loads(settings)}})
-        world.github.history.append((title, text))
+        world.github.history.append((title, text, parents))
 
 
 @when("the console reads the repositories")

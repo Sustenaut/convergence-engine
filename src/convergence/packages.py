@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -148,6 +148,12 @@ def due(repositories: Any) -> list[str]:
     """The packages the next wave would take, by name: none while something can't be read."""
     _, releases, said = _looked(repositories)
     return [] if said else sorted(releases[slug].packages[0].name for slug, wave in forecast(releases)[0].items() if wave == 1)
+
+
+def look_again(repositories: Any, names: Iterable[Any]) -> None:
+    """Reads the repositories of these packages again: one may have been released since the last look."""
+    repositories.look_again([slug for slug, seen in repositories.seen.items() if seen.releases is not None
+                             and any(p.name in names for p in seen.releases.packages)])
 
 
 def document(repositories: Any, jobs: Any, starts: dict[str, list[str]]) -> dict[str, Any]:

@@ -251,6 +251,12 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         with fleet_runs.lock:
             return operations.start_id([row for row in fleet_runs.rows if row["run"] == name][-1])
 
+    def offered(id_: str, values: Any) -> dict[str, Any] | None:
+        """A job as it is offered at a start: one that names a package, once that is looked at again."""
+        if id_.startswith("fleet-run.") and isinstance(values, dict) and sources.repository_jobs is not None:
+            packages.look_again(sources.repository_jobs.repositories, [v for v in values.values() if isinstance(v, str)])
+        return next((j for j in document(sources)["jobs"] if j["id"] == id_), None)
+
     def repository_job(id_: str, values: dict[str, Any], by: str) -> str:
         """One of a repository's jobs, by a person: the id of its run."""
         return operations.start_id(sources.repository_jobs.begin(id_, values, by), repojobs.KIND)
@@ -305,10 +311,10 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
 
     @app.post(f"{PREFIX}/{{id_}}/start")
     def start(id_: str, request: Request, body: dict[str, Any] = Depends(asked)) -> JSONResponse:
-        job = next((j for j in document(sources)["jobs"] if j["id"] == id_), None)
+        values = body.get("values")
+        job = offered(id_, values)
         if job is None:
             return answer({"refused": f"There is no job {id_}"}, 404)
-        values = body.get("values")
         refused = job["blocked"] or problem(job["asks"], values)
         if refused:
             return answer({"refused": refused}, 409)
@@ -348,7 +354,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             if do == "again":
                 with fleet_runs.lock:
                     values = next(r for r in fleet_runs.rows if operations.start_id(r) == id_).get("values", {})
-                job = next((j for j in document(sources)["jobs"] if j["id"] == run["action"]), None)
+                job = offered(run["action"], values)
                 if job is not None and (refused := problem(job["asks"], values)):  # it may be due no more
                     return answer({"refused": refused}, 409)
                 return begun(fleet(run["action"].removeprefix("fleet-run."), values, by), request)

@@ -92,6 +92,20 @@ Feature: The repositories, and what is switched on for each
     And the console reads the changes of "Sustenaut/shop"
     Then GitHub was asked 0 times for them
 
+  Scenario: A branch that lacks what main has, and its merge, change nothing
+    Given state.json changed like this, newest first
+      | title             | name | settings        | after                      |
+      | Merge the branch  | shop | {"queue": true} | Merge at night, On a branch |
+      | On a branch       | shop | {}              | Add shop                   |
+      | Merge at night    | shop | {"queue": true} | Add shop                   |
+      | Add shop          | shop | {}              |                            |
+    When the engine looks again
+    And the console reads the changes of "Sustenaut/shop"
+    Then the changes are
+      | title          | before    | after   |
+      | Merge at night | -         | - queue |
+      | Add shop       | not there | -       |
+
   Scenario: A commit without a sound state.json had nothing set
     Given state.json changed like this, newest first
       | title    | name | settings |

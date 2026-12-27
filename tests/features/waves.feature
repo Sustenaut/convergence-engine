@@ -169,6 +169,7 @@ Feature: The night's releases in waves, one approval per wave
     When the done job posts that pubrel's tag v0.9.4 is on crates and pubfleet's is not yet on pypi
     Then the answer is 200
     And the wave is "done"
+    And the repositories of pubfleet and pubrel were looked at again before it was
     And the wave journal holds pubrel found on crates and pubfleet not found on pypi
 
   Scenario: The done job says every place it looked for a release

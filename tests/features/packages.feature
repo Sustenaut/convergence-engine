@@ -206,6 +206,25 @@ Feature: The packages, and what waits to be released
     Then it is refused: "Release: choose one of every package that is due"
     And GitHub started nothing
 
+  Scenario: A package that was released since the last look is refused, and no longer offered
+    Given a wave may be asked for one package that is due
+    And "base" has the change "added: One"
+    When the engine looks again
+    And "base" has nothing more to release
+    And the console starts "fleet-run.wave" with "package=base"
+    Then it is refused: "Release: choose one of every package that is due"
+    And GitHub started nothing
+    When the console reads the packages
+    Then nothing waits in any wave
+
+  Scenario: The packages of a wave are looked at as it ends
+    Given "base" has the change "added: One"
+    When the engine looks again
+    And "base" has nothing more to release
+    And a wave of "base" and an unknown repository ends
+    And the console reads the packages
+    Then nothing waits in any wave
+
   Scenario: A start that failed is tried again for the same package, while it is due
     Given a wave may be asked for one package that is due
     And "base" has the change "added: One"

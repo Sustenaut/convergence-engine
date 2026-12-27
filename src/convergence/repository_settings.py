@@ -94,6 +94,10 @@ def document(repositories: Any, jobs: Any) -> dict[str, Any]:
     return {"format": FORMAT, "problem": " ".join(said), "repositories": rows}
 
 
+def _parents(commit: dict[str, Any]) -> list[str]:
+    return [parent["sha"] for parent in commit["parents"]]
+
+
 class History:
     """The latest changes to state.json. `get` asks GitHub for a path, as repositories.py's does."""
 
@@ -127,16 +131,18 @@ class History:
                     self.commits[state] = (main, self.get(
                         f"/repos/{state}/commits?path={STATE}&sha={main}&per_page={HISTORY}") or [])
                 commits = self.commits[state][1]
+                needed = {sha: None for commit in commits for sha in (commit["sha"], *_parents(commit))}
                 with ThreadPoolExecutor(AT_ONCE) as pool:
-                    entries = list(pool.map(lambda commit: self._at(state, commit["sha"]).get(slug), commits))
+                    entry = dict(zip(needed, pool.map(lambda sha: self._at(state, sha).get(slug), needed)))
         except Exception as e:  # noqa: BLE001 - said, and asked again the next time
             return [], f"The history of {STATE} could not be read ({type(e).__name__})."
         out = []
-        for commit, after, before in zip(commits, entries, entries[1:]):  # the oldest has none to compare with
-            now, then = settings_of(after), settings_of(before)
-            if after != before:
+        for commit in commits:
+            after, befores = entry[commit["sha"]], [entry[sha] for sha in _parents(commit)] or [None]
+            if after not in befores:
                 out.append({"sha": commit["sha"], "url": commit["html_url"], "at": commit["commit"]["committer"]["date"],
-                            "title": commit["commit"]["message"].splitlines()[0], "before": then, "after": now})
+                            "title": commit["commit"]["message"].splitlines()[0],
+                            "before": settings_of(befores[0]), "after": settings_of(after)})
         return out, ""
 
 
