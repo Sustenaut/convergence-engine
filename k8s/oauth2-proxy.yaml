@@ -87,7 +87,7 @@ spec:
             - --skip-auth-route=POST=^/console/access/(changes|removals|restorations|resends)$
             - --skip-auth-route=POST=^/console/access/changes/[0-9A-Za-z-]+/cancel$
             - --skip-auth-route=GET=^/console/jobs(/runs(/[0-9A-Za-z:-]+)?)?$
-            - --skip-auth-route=POST=^/console/jobs/[0-9a-z.-]+/start$
+            - --skip-auth-route=POST=^/console/jobs/[0-9a-z.-]+/(start|question)$
             - --skip-auth-route=POST=^/console/jobs/runs/[0-9A-Za-z:-]+/[0-9a-z-]+$
             - --skip-auth-route=GET=^/console/releases(/approval)?$
             - --skip-auth-route=POST=^/console/releases/approval$

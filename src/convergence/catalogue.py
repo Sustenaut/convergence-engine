@@ -4,6 +4,8 @@ server passes on; page.py's gate has checked it, and that they hold the role `co
 
     GET  /console/jobs                    every job, and what it asks
     POST /console/jobs/ID/start           {"values": {...}}: its run
+    POST /console/jobs/ID/question        {"values": {...}}: for a job with `asks_first`, its question
+                                          and `seen`, which its start sends back
     GET  /console/jobs/runs               every run, as /operations gives them (operations.py)
     GET  /console/jobs/runs/ID            {"run": ...}: one run, with all there is about it
     POST /console/jobs/runs/ID/DO         one of the run's `can`, with what it says to `send`
@@ -21,7 +23,8 @@ The list is closed: what is not on it can't be started, and a value that is not 
 is refused here, whatever the console showed. A choice's option may lower another field's `max`
 (`{"value", "label", "max": {"minutes": 30}}`), and one with `of` (`{"repository": "Sustenaut/ui"}`)
 stands only while that field has that value. `{name}` in a question stands for the value given,
-as its option's label. A question with no `title` is not asked: the job starts at once.
+as its option's label. A choice with `now` (`{"by": "repository", "values": {...}}`) opens with
+what that other field's value has now, and a text that is `optional` may be left out. A question with no `title` is not asked: the job starts at once.
 
 - `care`: "reads" changes nothing; "changes" asks first; "danger" stops something for others too.
 - `cancel`: "undoes" ends what is under way, then undoes it; "none" can't be stopped from here.
@@ -42,7 +45,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, fleetruns, operations, packages, repojobs, requested, services
+from . import callers, fleetruns, operations, packages, repojobs, requested, services, settings_changes
 from .approvals import REASONS
 from .dispatches import OPEN
 from .freezes import Refused
@@ -181,6 +184,8 @@ def document(of: operations.Sources) -> dict[str, Any]:
         theirs, said = of.repository_jobs.view()
         jobs += theirs
         wrong.append(said)
+    if of.settings is not None:
+        jobs.append(of.settings.job())
     return {"format": FORMAT, "jobs": jobs, "problem": " ".join(w for w in wrong if w)}
 
 
@@ -205,6 +210,8 @@ def problem(asks: list[dict[str, Any]], values: Any) -> str:
             top = min(ask["max"], most.get(ask["name"], ask["max"]))
             if type(given) is not int or not ask["min"] <= given <= top:
                 return f"{label}: a whole number from {ask['min']} to {top}"
+        elif ask.get("optional") and given in (None, ""):
+            continue
         elif not isinstance(given, str) or not given.strip() or len(given) > ask["max"]:
             return f"{label}: write up to {ask['max']} characters"
     return ""
@@ -309,6 +316,18 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         run = run_of(id_, request)
         return answer({"run": run}) if run else answer({"refused": f"There is no run {id_}"}, 404)
 
+    @app.post(f"{PREFIX}/{{id_}}/question")
+    def question(id_: str, body: dict[str, Any] = Depends(asked)) -> JSONResponse:
+        job = offered(id_, None)
+        if job is None or not job.get("asks_first"):
+            return answer({"refused": f"There is no question to ask for {id_}"}, 404)
+        try:
+            if refused := job["blocked"] or problem(job["asks"], body.get("values")):
+                raise Refused(refused)
+            return answer(sources.settings.question(body["values"]))
+        except Refused as e:
+            return answer({"refused": str(e)}, 409)
+
     @app.post(f"{PREFIX}/{{id_}}/start")
     def start(id_: str, request: Request, body: dict[str, Any] = Depends(asked)) -> JSONResponse:
         values = body.get("values")
@@ -324,6 +343,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return begun(look(id_, *values["unit"].split(" ", 1), by), request)
             if id_.startswith("fleet-run."):
                 return begun(fleet(id_.removeprefix("fleet-run."), values, by), request)
+            if id_ == settings_changes.JOB:
+                return begun(sources.settings.begin(values, body.get("seen"), by), request)
             if id_.startswith(repojobs.PREFIX):
                 return begun(repository_job(id_, values, by), request)
             ask = freezes.open_window if id_ == "window.open" else freezes.freeze
@@ -347,6 +368,9 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return answer({"run": run, "go": sources.consents.begin(run["id"].split(":", 1)[1], body.get("sha256"), by)})
             if kind in requested.KINDS.values():
                 return begun(press(run, do, body, request), request)
+            if kind == settings_changes.KIND:
+                sources.settings.withdraw(ref, by)
+                return begun(id_, request)
             if kind == repojobs.KIND:
                 with sources.repository_jobs.lock:
                     row = next(r for r in sources.repository_jobs.rows if operations.start_id(r, kind) == id_)
