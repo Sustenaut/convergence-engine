@@ -42,7 +42,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, operations, repojobs, requested, services
+from . import callers, fleetruns, operations, packages, repojobs, requested, services
 from .approvals import REASONS
 from .dispatches import OPEN
 from .freezes import Refused
@@ -120,15 +120,22 @@ def _when(run: dict[str, Any]) -> str:
     return ". ".join(said) or "Only when someone runs it"
 
 
-def _of_fleet_run(run: dict[str, Any]) -> dict[str, Any]:
+def _of_fleet_run(run: dict[str, Any], due: list[str]) -> dict[str, Any]:
+    """`due` are the packages that a run which asks for one may name: what the next wave would take."""
     name = run["name"]
+    asks = [{"name": asked, "kind": "choice", "label": "Release",
+             "help": "A package that waits for another is not offered: what it waits for has to go first.",
+             "options": [{"value": fleetruns.ALL, "label": "every package that is due", "max": {}},
+                         *({"value": package, "label": package, "max": {}} for package in due)]}
+            for asked, place in sorted(run["asks"].items()) if place == packages.DUE]
     going = any(row["state"] in OPEN for row in run["rows"])
     return {"id": f"fleet-run.{name}", "title": f"Run {name} now", "help": run["description"], "words": ["fleet run"],
             "area": operations.AREA, "permission": operations.PERMISSION, "care": "changes", "cancel": "none",
-            "when": _when(run), "next": run["next"], "asks": [],
+            "when": _when(run), "next": run["next"], "asks": asks,
             "blocked": f"A run of {name} is going: wait for it to end." if going else "",
             "question": {"title": f"Run {name} now?", "confirm": "Run it now", "note": "",
-                         "lines": ["It starts the workflow on GitHub, as at its own time. Its next time stays as it "
+                         "lines": [*(f"It releases {{{ask['name']}}}, once a member of the release squad approves it."
+                                     for ask in asks), "It starts the workflow on GitHub, as at its own time. Its next time stays as it "
                                    "is, and the journal says that you started it."]}}
 
 
@@ -165,7 +172,8 @@ def document(of: operations.Sources) -> dict[str, Any]:
         jobs += _of_freezes(view)
         wrong.append(view["problem"])
     if fleet_runs is not None:
-        jobs += [_of_fleet_run(run) for run in fleet_runs.view()]  # reads the files: their problem is this look's
+        due = packages.due(of.repository_jobs.repositories) if of.repository_jobs is not None else []
+        jobs += [_of_fleet_run(run, due) for run in fleet_runs.view()]  # reads the files: their problem is this look's
         wrong.append(fleet_runs.problem)
     if of.approvals is not None and of.approvals.runs is not None:
         jobs += _of_needs(of.approvals)
@@ -235,9 +243,9 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
     def begun(run: str, request: Request) -> JSONResponse:
         return answer({"run": run_of(run, request)})
 
-    def fleet(name: str, by: str) -> str:
-        """Run now of a fleet run: the id of its run."""
-        refused = fleet_runs.run_now(name, by)
+    def fleet(name: str, values: dict[str, Any], by: str) -> str:
+        """Run now of a fleet run, with values that `problem` let through: the id of its run."""
+        refused = fleet_runs.run_now(name, by, values)
         if refused:
             raise Refused(refused)
         with fleet_runs.lock:
@@ -309,7 +317,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             if id_ in requested.JOBS.values():
                 return begun(look(id_, *values["unit"].split(" ", 1), by), request)
             if id_.startswith("fleet-run."):
-                return begun(fleet(id_.removeprefix("fleet-run."), by), request)
+                return begun(fleet(id_.removeprefix("fleet-run."), values, by), request)
             if id_.startswith(repojobs.PREFIX):
                 return begun(repository_job(id_, values, by), request)
             ask = freezes.open_window if id_ == "window.open" else freezes.freeze
@@ -336,7 +344,12 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                     row = next(r for r in sources.repository_jobs.rows if operations.start_id(r, kind) == id_)
                 return begun(repository_job(row["job"], row["values"], by), request)
             if do == "again":
-                return begun(fleet(run["action"].removeprefix("fleet-run."), by), request)
+                with fleet_runs.lock:
+                    values = next(r for r in fleet_runs.rows if operations.start_id(r) == id_).get("values", {})
+                job = next((j for j in document(sources)["jobs"] if j["id"] == run["action"]), None)
+                if job is not None and (refused := problem(job["asks"], values)):  # it may be due no more
+                    return answer({"refused": refused}, 409)
+                return begun(fleet(run["action"].removeprefix("fleet-run."), values, by), request)
             if do == "cancel":
                 freezes.cancel(kind, ref, by)
             else:

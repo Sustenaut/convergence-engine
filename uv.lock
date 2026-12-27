@@ -162,7 +162,7 @@ dependencies = [
 requires-dist = [
     { name = "fastapi" },
     { name = "pubdeploy", url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl" },
-    { name = "pubfleet", url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.0/pubfleet-0.14.0-py3-none-any.whl" },
+    { name = "pubfleet", url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.1/pubfleet-0.14.1-py3-none-any.whl" },
     { name = "pubint", extras = ["github-app", "storage-sink"], url = "https://github.com/Sustenaut/integrations/releases/download/v0.28.0/pubint-0.28.0-py3-none-any.whl" },
     { name = "pubrules", specifier = "==0.77.0" },
     { name = "uvicorn" },
@@ -369,14 +369,14 @@ requires-dist = [
 
 [[package]]
 name = "pubfleet"
-version = "0.14.0"
-source = { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.0/pubfleet-0.14.0-py3-none-any.whl" }
+version = "0.14.1"
+source = { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.1/pubfleet-0.14.1-py3-none-any.whl" }
 dependencies = [
     { name = "pubint" },
     { name = "pubrules" },
 ]
 wheels = [
-    { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.0/pubfleet-0.14.0-py3-none-any.whl", hash = "sha256:6b783d2b7e444a6d21eb8d196482fde998bda35d5c9899514e13c6f40bede811" },
+    { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.14.1/pubfleet-0.14.1-py3-none-any.whl", hash = "sha256:9ca3e907a086d8634fda47b3573846621716c752a34a179f726ce9c9690a08d0" },
 ]
 
 [package.metadata]

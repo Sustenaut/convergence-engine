@@ -42,6 +42,7 @@ from typing import Any
 
 from . import requested
 from .dispatches import OPEN, parts
+from .fleetruns import ALL
 from .repojobs import KIND as REPOSITORY_JOB
 
 FORMAT = "operations/1"
@@ -154,8 +155,9 @@ def _of_dispatch(row: dict[str, Any], kind: str, latest: bool, now: float, again
 def of_start(row: dict[str, Any], latest: bool, now: float) -> dict[str, Any]:
     """One start of a fleet run, from FleetRuns.rows."""
     name = row["run"]
+    chosen = "".join(f" of {value}" for value in row.get("values", {}).values() if value != ALL)  # rows from before had none
     return {**_of_dispatch(row, "fleet-run", latest, now, f"Run {name} again"), "area": AREA,
-            "permission": PERMISSION, "action": f"fleet-run.{name}", "title": f"Fleet run {name}",
+            "permission": PERMISSION, "action": f"fleet-run.{name}", "title": f"Fleet run {name}{chosen}",
             "by": "the schedule" if row["by"] == "schedule" else row["by"], "reason": START_WHY[row["kind"]],
             "journal": row["url"] or "/fleet-runs"}
 

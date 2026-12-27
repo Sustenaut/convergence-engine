@@ -29,7 +29,8 @@ A run that says `by_hand` has no time and no file: only a person starts it (a re
 nothing here is late for it, which is 0 minutes in its rows and facts.
 
 A person's Run now (POST /fleet-runs/NAME/run, the role convergence) starts a run with the
-declared inputs only, journaled with their email; it is refused while that workflow has a run
+declared inputs, and the ones it `asks` for that they filled in (catalogue.py offers the values
+and refuses any other), journaled with their email; it is refused while that workflow has a run
 in flight, and is no time's start, so the next time still runs.
 
 Facts, for observability's fleet_run_silent and fleet_run_unstarted rules (the need-states
@@ -69,6 +70,7 @@ HEAD = "convergence.fleet-runs"
 KEEP = 500  # rows kept in the journal's head document
 EVERY = 60.0  # how often the loop looks, in seconds
 TRIES = 3  # dispatches of one time, at most, a cancelled or refused one included
+ALL = "*"  # a person's choice of everything: the workflow gets no such input
 RETRY = ("cancelled", "not-started")  # a time's row that does not end the time; lost might have run
 LOOK_EVERY = 1800.0  # a look fact per run this often: observability calls a run silent after 120 minutes
 WHY = 300  # characters of a row's why in its fact
@@ -284,13 +286,14 @@ class FleetRuns(Dispatches):
         return any(r["state"] not in RETRY for r in self._rows(key))
 
     def _start(self, name: str, run: dict[str, Any], key: str, kind: str, slot: str, now: float,
-               by: str = "") -> str:
+               by: str = "", values: dict[str, str] | None = None) -> str:
         with self.lock:
             if kind != "person" and self._ended(key):
                 return ""
             tries = len(self._rows(key))
             row = {"key": key, "run": name, "kind": kind, "slot": slot, "workflow": run["workflow"],
-                   "inputs": dict(run.get("inputs") or {}), "declared": run["commit"], "by": by or "schedule",
+                   "inputs": {**(run.get("inputs") or {}), **{k: v for k, v in (values or {}).items() if v != ALL}},
+                   "values": values or {}, "declared": run["commit"], "by": by or "schedule",
                    "at": iso_of(now), "github_run": 0, "url": "", "late_after_minutes": run["late_after_minutes"]}
             if kind == "skip":
                 row.update(state="skipped", why=f"no start within {run['late_after_minutes']} minutes of {slot}")
@@ -319,13 +322,13 @@ class FleetRuns(Dispatches):
 
     # --- A person
 
-    def run_now(self, name: str, actor: str) -> str:
-        """A person's Run now: "" when it was dispatched, else why not."""
+    def run_now(self, name: str, actor: str, values: dict[str, str] | None = None) -> str:
+        """A person's Run now, with what they chose of what it asks: "" when it was dispatched, else why not."""
         run = self.declared().get(name)
         if run is None:
             return f"no run {name} is declared"
         now = self.clock()
-        said = self._start(name, run, f"{name}@person:{iso_of(now)}", "person", "", now, by=actor)
+        said = self._start(name, run, f"{name}@person:{iso_of(now)}", "person", "", now, by=actor, values=values)
         self._put(now)
         return "" if said.endswith("dispatched") else said.split(": ", 1)[-1]
 
@@ -339,7 +342,7 @@ class FleetRuns(Dispatches):
             upcoming = next(slots(run, _utc(now), _utc(now) + datetime.timedelta(days=8)), None)
             with self.lock:
                 rows = [r for r in self.rows if r["run"] == name][-5:][::-1]
-            out.append({"name": name, "workflow": run["workflow"], "inputs": run.get("inputs") or {},
+            out.append({"name": name, "workflow": run["workflow"], "inputs": run.get("inputs") or {}, "asks": run.get("asks") or {},
                         "at": run.get("at") or [], "days": run.get("days") or [],
                         "changed": (run.get("when") or {}).get("changed", []),
                         "late_after_minutes": run["late_after_minutes"], "description": run.get("description", ""),

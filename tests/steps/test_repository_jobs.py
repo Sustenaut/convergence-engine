@@ -18,6 +18,7 @@ from pubrules import wheel
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.dispatches import epoch
+from convergence.fleetruns import FleetRuns
 from convergence.page import create_app
 from convergence.repojobs import RepositoryJobs
 from convergence.repositories import Repositories
@@ -88,6 +89,9 @@ class GitHub:
 
     def runs(self, repository: str, file: str) -> list[dict[str, Any]]:
         return self.runs_
+
+    def default_branch(self, repository: str) -> str:
+        return "main"
 
     def dispatch(self, repository: str, file: str, ref: str, inputs: dict[str, str]) -> None:
         if self.no_dispatch:
@@ -618,7 +622,7 @@ def offers_none(world: SimpleNamespace, name: str) -> None:
 
 @given(parsers.parse('the fleet runs are "{one}" by {its} and "{other}" by {others}'))
 def fleet_runs(world: SimpleNamespace, one: str, its: str, other: str, others: str) -> None:
-    runs = [{"name": name, "workflow": f"{OWNER}/controlplane/.github/workflows/{file}"}
+    runs = [{"name": name, "asks": {}, "workflow": f"{OWNER}/controlplane/.github/workflows/{file}"}
             for name, file in ((one, its), (other, others))]
     world.fleet_runs = SimpleNamespace(view=lambda: runs)
 
@@ -626,3 +630,44 @@ def fleet_runs(world: SimpleNamespace, one: str, its: str, other: str, others: s
 @then(parsers.parse('the jobs that release more than one are "{names}"'))
 def starts_are(world: SimpleNamespace, names: str) -> None:
     assert ", ".join(world.starts) == names
+
+
+@given("a wave may be asked for one package that is due")
+def asks_one(world: SimpleNamespace) -> None:
+    world.engine.clones.base_env = {}
+    world.engine.clones.runner = lambda *_: SimpleNamespace(code=0, stdout="0" * 40)
+    (world.state.parent / "fleet-runs.json").write_text(json.dumps({"version": 1, "runs": {"wave": {
+        "workflow": f"{OWNER}/controlplane/.github/workflows/release-wave.yml", "by_hand": True,
+        "asks": {"package": "due"}}}}))
+    world.fleet_runs = FleetRuns(world.engine, world.github, Ledger(), app=APP, log=world.lines.append,
+                                 clock=lambda: world.now)
+
+
+@then(parsers.parse('"{name}" can be released by itself, by "{job}"'))
+def alone(world: SimpleNamespace, name: str, job: str) -> None:
+    assert {"id": job, "values": {"package": name}} in world.packages[name]["jobs"]
+
+
+@then(parsers.parse('"{name}" can\'t be released by itself'))
+def not_alone(world: SimpleNamespace, name: str) -> None:
+    assert world.packages[name]["jobs"] == []
+
+
+@when(parsers.parse('GitHub refuses that start of "{job}" with "{values}"'))
+def start_refused(world: SimpleNamespace, job: str, values: str) -> None:
+    world.github.no_dispatch = True
+    starts(world, job, values)
+    assert world.response.status_code == 409
+    world.run = _asks(world, "GET", "/runs")["operations"][0]["id"]
+
+
+@then(parsers.parse('the newest run is "{title}"'))
+def newest(world: SimpleNamespace, title: str) -> None:
+    assert _asks(world, "GET", "/runs")["operations"][0]["title"] == title
+
+
+@when(parsers.parse('"{name}" has nothing more to release'))
+def released(world: SimpleNamespace, name: str) -> None:
+    found = _of(world, name)
+    found.commit = "e" * 8
+    found.files = {path: text for path, text in found.files.items() if "/unreleased/" not in path}
