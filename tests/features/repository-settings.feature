@@ -36,6 +36,8 @@ Feature: The repositories, and what is switched on for each
       | shop | govern         | deploy  | releases a package | person  |
       | shop | govern         | python  | releases nothing   | person  |
       | shop | govern         | none    | releases a package | package |
+      | shop | govern         | broken  | releases a package | person  |
+      | shop | govern queue   | broken  | releases a package | person  |
       | shop | govern queue   | service | releases nothing   | setting |
       | shop | queue          | python  | releases a package | nobody  |
 
@@ -53,6 +55,14 @@ Feature: The repositories, and what is switched on for each
       | {"terraform": false} | held    |
       | {"terraform": true}  | setting |
       | "odd"                | held    |
+
+  Scenario: Terraform is named first where pubrules.json is not JSON
+    Given "shop" has the settings "govern"
+    And "shop" is of the kind "broken", and releases a package
+    And "shop" applies Terraform when it is merged
+    When the engine looks again
+    And the console reads the repositories
+    Then the update of "Sustenaut/shop" is merged by "held"
 
   Scenario: What main is at, and the jobs that fit it
     Given "shop" publishes its wheel, and has released "0.1.0, 0.2.0"

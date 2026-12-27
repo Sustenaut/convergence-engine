@@ -43,7 +43,7 @@ SETTLES = 3600.0  # for so long after a push a repository is read again at each 
 AT_ONCE = 8  # how many are read at a time when some are asked for
 VERSIONS = 10  # the newest released versions offered
 RELEASE = re.compile(r"v(\d+\.\d+\.\d+)")
-HELD = ("jobs", "said", "releases", "ships", "config", "workflows", "state", "texts")  # what of Seen comes from the commit's files alone
+HELD = ("jobs", "said", "releases", "ships", "config", "broken", "workflows", "state", "texts")  # what of Seen comes from the commit's files alone
 WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
 
 
@@ -63,6 +63,7 @@ class Seen:
     published: dict[str, dict[str, str]] = field(default_factory=dict)  # by job: the newest release's own run
     ships: bool = False  # it has a release.json
     config: Any = None  # its pubrules.json, None without one that can be read
+    broken: bool = False  # its pubrules.json is there, and is not JSON
     workflows: list[str] = field(default_factory=list)  # their texts
     state: Any = None  # a state repository's state.json
     texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
@@ -210,7 +211,7 @@ class Repositories:
             return texts[blob]
 
         workflows = {path: text(path) for path in files if WORKFLOW.fullmatch(path)}
-        held: dict[str, Any] = {"jobs": [], "said": [], "ships": packages.RELEASE in files, "config": None, "state": None, "workflows": list(workflows.values()),
+        held: dict[str, Any] = {"jobs": [], "said": [], "ships": packages.RELEASE in files, "config": None, "broken": False, "state": None, "workflows": list(workflows.values()),
                                 "texts": texts, "releases": None if private else packages.read(slug, set(files), text)}
         if STATE in files and slug in self.engine.settings.states:
             try:
@@ -222,7 +223,7 @@ class Repositories:
         try:
             config = json.loads(text("pubrules.json"))
         except ValueError:
-            return {**held, "said": ["pubrules.json is not JSON"]}
+            return {**held, "broken": True, "said": ["pubrules.json is not JSON"]}
         jobs, said = repository_jobs(config, workflows)
         return {**held, "jobs": jobs, "said": said, "config": config}
 

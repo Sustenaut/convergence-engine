@@ -720,7 +720,7 @@ def has_settings(world: SimpleNamespace, name: str, on: str) -> None:
 @given(parsers.re(r'"(?P<name>\w+)" is of the kind "(?P<kind>\w+)", and releases (?P<what>a package|nothing)'))
 def of_kind(world: SimpleNamespace, name: str, kind: str, what: str) -> None:
     found = _of(world, name)
-    found.config = {"none": "", "deploy": json.dumps({"deploy": {}})}.get(kind, json.dumps({"kind": kind}))
+    found.config = {"none": "", "broken": "{", "deploy": json.dumps({"deploy": {}})}.get(kind, json.dumps({"kind": kind}))
     if what == "a package":
         found.files["release.json"] = json.dumps({"name": name, "package": f"pkg.{name}", "corpus": "corpus"})
 

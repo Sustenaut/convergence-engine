@@ -53,10 +53,14 @@ def entries_of(state: Any) -> dict[str, Any]:
 
 
 def merges(seen: Any, state: Any, queue: bool) -> merging.Answer:
-    """Whether a green pull request merges by itself in a repository, by the nightly's own rule."""
+    """Whether a green pull request merges by itself in a repository, by the nightly's own rule. The
+    nightly merges nothing where pubrules.json is not JSON, whatever is set."""
     block = state.get(merging.BLOCK) if isinstance(state, dict) else None
-    return merging.answer(queue=queue, automerge=block if isinstance(block, dict) else {}, config=seen.config,
-                          releases=seen.ships, workflows=seen.workflows)
+    found = merging.answer(queue=queue, automerge=block if isinstance(block, dict) else {}, config=seen.config,
+                           releases=seen.ships, workflows=seen.workflows)
+    if seen.broken and found.answer == "yes":
+        return merging.Answer("no", "broken", "its pubrules.json is not JSON")
+    return found
 
 
 def merged_by(settings: dict[str, Any], seen: Any, state: Any) -> str:
