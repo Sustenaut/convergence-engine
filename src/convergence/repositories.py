@@ -6,7 +6,7 @@ A look (every EVERY seconds) asks GitHub for the App's repositories, in one call
 again only one that was pushed to since, or within SETTLES (a release follows its tag), or that it
 could not read last time, or whose newest release is not published yet: main's
 commit, then at that commit each file it needs whose blob is not known (pubrules.json, the
-workflows, and what packages.py asks for), and the releases where a job or a package has them (the tags, where one repository releases several).
+workflows, a state repository's state.json, and what packages.py asks for), and the releases where a job or a package has them (the tags, where one repository releases several).
 
 A release starts its publishing workflow by itself, so of each job that publishes a version again a
 look also reads the newest release's own run. One that failed is read at each look, since a person
@@ -41,6 +41,7 @@ EVERY = 300.0  # how often it looks, in seconds
 SETTLES = 3600.0  # for so long after a push a repository is read again at each look
 VERSIONS = 10  # the newest released versions offered
 RELEASE = re.compile(r"v(\d+\.\d+\.\d+)")
+HELD = ("jobs", "said", "releases", "ships_only", "state", "texts")  # what of Seen comes from the commit's files alone
 WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
 
 
@@ -58,6 +59,8 @@ class Seen:
     releases: packages.Releases | None = None  # what it releases, when it is public
     tags: list[str] = field(default_factory=list)  # every tag, where it releases several packages
     published: dict[str, dict[str, str]] = field(default_factory=dict)  # by job: the newest release's own run
+    ships_only: bool = False  # it releases a package and deploys nothing, so the nightly merges its update unasked
+    state: Any = None  # a state repository's state.json
     texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
 
 
@@ -144,16 +147,17 @@ class Repositories:
     def _read(self, slug: str, branch: str, pushed: str, private: bool, before: Seen | None) -> Seen:
         commit, subject = self.head(slug, branch)
         if before is not None and before.commit == commit and before.private == private:
-            jobs, said, releases, texts = before.jobs, before.said, before.releases, before.texts
+            held = {name: getattr(before, name) for name in HELD}
         else:
-            jobs, said, releases, texts = self._holds(slug, commit, private, before.texts if before else {})
+            held = self._holds(slug, commit, private, before.texts if before else {})
+        jobs, releases = held["jobs"], held["releases"]
         versions = []
         if releases is not None or any(asked["values"] == "releases" for job in jobs for asked in job["inputs"]):
             versions = [m[1] for r in self.get(f"/repos/{slug}/releases?per_page=30") or []
                         if (m := RELEASE.fullmatch(r["tag_name"])) and not r.get("draft") and not r.get("prerelease")]
         tags = self._tags(slug) if releases is not None and not releases.alone else []
-        return Seen(pushed, branch, commit, subject, private, jobs, versions[:VERSIONS], said, releases, tags,
-                    self._published(slug, jobs, versions[0]) if versions else {}, texts)
+        return Seen(pushed, branch, commit, subject, private, versions=versions[:VERSIONS], tags=tags,
+                    published=self._published(slug, jobs, versions[0]) if versions else {}, **held)
 
     def _published(self, slug: str, jobs: list[dict[str, Any]], version: str) -> dict[str, dict[str, str]]:
         """The run that this release started of each workflow that publishes one, as GitHub has it."""
@@ -178,10 +182,9 @@ class Repositories:
                 return found
             page += 1
 
-    def _holds(self, slug: str, commit: str, private: bool, known: dict[str, str]) \
-            -> tuple[list[dict[str, Any]], list[str], packages.Releases | None, dict[str, str]]:
-        """The jobs the packages declare of the repository at this commit, what they said is wrong,
-        what it releases, and the texts read, by blob: one of `known` is not read again."""
+    def _holds(self, slug: str, commit: str, private: bool, known: dict[str, str]) -> dict[str, Any]:
+        """What Seen keeps (HELD) of the repository's files at this commit. A text whose blob is one
+        of `known` is not read again."""
         tree = self.get(f"/repos/{slug}/git/trees/{commit}?recursive=1")
         if tree.get("truncated"):
             raise RuntimeError("GitHub left files out of the tree")  # what is not named may still be there
@@ -194,15 +197,23 @@ class Repositories:
                 texts[blob] = known[blob] if blob in known else self._text(slug, blob)
             return texts[blob]
 
-        releases = None if private else packages.read(slug, set(files), text)
+        held: dict[str, Any] = {"jobs": [], "said": [], "ships_only": packages.RELEASE in files, "state": None,
+                                "texts": texts, "releases": None if private else packages.read(slug, set(files), text)}
+        if STATE in files and slug in self.engine.settings.states:
+            try:
+                held["state"] = json.loads(text(STATE))
+            except ValueError:
+                pass  # said by who asks for it
         if "pubrules.json" not in files:
-            return [], [], releases, texts
+            return held
         try:
             config = json.loads(text("pubrules.json"))
         except ValueError:
-            return [], ["pubrules.json is not JSON"], releases, texts
+            return {**held, "said": ["pubrules.json is not JSON"]}
         jobs, said = repository_jobs(config, {path: text(path) for path in files if WORKFLOW.fullmatch(path)})
-        return jobs, said, releases, texts
+        # As pubfleet's nightly has it (its lib.sh, deploys_on_merge).
+        deploys = isinstance(config, dict) and ("deploy" in config or config.get("kind") == "service")
+        return {**held, "jobs": jobs, "said": said, "ships_only": held["ships_only"] and not deploys}
 
     def _text(self, slug: str, blob: str) -> str:
         found = self.get(f"/repos/{slug}/git/blobs/{blob}")

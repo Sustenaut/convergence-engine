@@ -83,7 +83,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import busy, catalogue, consents as consenting, operations, packages, services
+from . import busy, catalogue, consents as consenting, operations, packages, repository_settings, services
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -973,6 +973,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                   lambda: open_now()["open"], clock)
     services.add(app, engine, journals, approvals, service, HEADERS)
     packages.add(app, sources, HEADERS)
+    repository_settings.add(app, sources, HEADERS)
     consenting.add(app, consents, address_of, catalogue.asked, HEADERS)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")
