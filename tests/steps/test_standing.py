@@ -144,7 +144,7 @@ def long_nightly(world: SimpleNamespace, run: int, others: int, name: str) -> No
 def pulls(world: SimpleNamespace, datatable: list[list[str]]) -> None:
     world.github.pulls = [
         {"number": int(r["number"]), "title": r["title"], "html_url": f"https://github.com/pull/{r['number']}",
-         "repository_url": f"https://api.github.com/repos/Sustenaut/{r['repository']}", "user": {"type": r["by"]}}
+         "repository_url": f"https://api.github.example/repos/Sustenaut/{r['repository']}", "user": {"type": r["by"]}}
         for r in _rows(datatable)]
 
 
