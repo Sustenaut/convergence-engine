@@ -233,6 +233,7 @@ class Sources:
     repository_jobs: Any = None
     consents: Any = None
     settings: Any = None  # settings_changes.py
+    standing: Any = None  # standing.py
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:

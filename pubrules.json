@@ -247,6 +247,17 @@
       },
       {
         "type": "storage.tenant",
+        "name": "release-sustenaut",
+        "storage": "Sustenaut/storage",
+        "url": "https://storage.sustenaut.eu",
+        "read": [
+          "k8s:convergence/app"
+        ],
+        "private": true,
+        "heads": true
+      },
+      {
+        "type": "storage.tenant",
         "name": "need-states",
         "storage": "Sustenaut/storage",
         "url": "https://storage.sustenaut.eu",

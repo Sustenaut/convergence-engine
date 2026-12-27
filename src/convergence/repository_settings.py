@@ -87,11 +87,12 @@ def _states(repositories: Any) -> tuple[dict[str, dict[str, Any]], list[str]]:
     return found, said
 
 
-def document(repositories: Any, jobs: Any) -> dict[str, Any]:
-    """Every repository with its settings, from the last looks (repositories.py), and the jobs that
-    fit it (repojobs.py)."""
+def document(repositories: Any, jobs: Any, standing: Any = None) -> dict[str, Any]:
+    """Every repository with its settings, from the last looks (repositories.py), the jobs that fit it
+    (repojobs.py), and how it stands: its grades and what the nightly did there (standing.py)."""
     states, said = _states(repositories)
     said += [f"{slug} could not be read ({why})." for slug, why in sorted(repositories.unread.items())]
+    said += standing.problems() if standing is not None else []
     rows = []
     for slug, entry, state in sorted(((slug, entry, repositories.seen[of].state) for of, entries in states.items()
                                       for slug, entry in entries.items()), key=lambda row: row[0]):
@@ -102,7 +103,8 @@ def document(repositories: Any, jobs: Any) -> dict[str, Any]:
             "version": seen.versions[0] if seen and seen.versions else "",
             "commit": seen.commit if seen else "", "subject": seen.subject if seen else "",
             "pushed": seen.pushed if seen else "",
-            "jobs": [job for area in AREAS for job in jobs.of(slug, area)]})
+            "jobs": [job for area in AREAS for job in jobs.of(slug, area)],
+            **(standing.of(slug) if standing is not None else {})})
     return {"format": FORMAT, "problem": " ".join(said), "repositories": rows}
 
 
@@ -167,7 +169,7 @@ def add(app: FastAPI, sources: Any, headers: dict[str, str]) -> None:
         """page.py's gate has checked who asks."""
         if jobs is None:
             return JSONResponse({"format": FORMAT, "problem": "", "repositories": []}, headers=headers)
-        return JSONResponse(document(jobs.repositories, jobs), headers=headers)
+        return JSONResponse(document(jobs.repositories, jobs, sources.standing), headers=headers)
 
     @app.get(f"{PATH}/{{owner}}/{{name}}/changes")
     def changes(owner: str, name: str) -> JSONResponse:
