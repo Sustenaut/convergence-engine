@@ -25,7 +25,8 @@ A request has more: `can` may carry `send`, which the press sends back, and a `q
 first (`{title, lines, confirm, type}`; a `type` that is not empty is typed to confirm). `plan` is
 what a person decides on while it waits, and `decided` who did, how and when.
 
-A wave is `waiting` until a squad member approves it, on its run's page on GitHub. The engine is
+A wave is `waiting` until a squad member approves it, on its run's page on GitHub, or with the
+`approve` it may carry (consents.py), whose press answers where to `go` on GitHub. The engine is
 not told of a run that was cancelled there, so a wave that a later one followed, and one with no
 news for its time (WAVE_WAITS, WAVE_ENDS), is `stopped`. A wave that a fleet run began is given
 once, as the wave: with the person who pressed Run now, and stopped as soon as that run ended. Its
@@ -230,6 +231,7 @@ class Sources:
     approvals: Any = None
     upgrades: Any = None
     repository_jobs: Any = None
+    consents: Any = None
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
@@ -243,7 +245,11 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
             starts = [dict(row) for row in fleet_runs.rows[-STARTS:]]
     planned = list(waves.waves.values())[::-1] if waves is not None else []  # kept oldest first
     began = {row["url"]: row for row in starts if row["url"]}
-    found += [of_wave(w, waves.releases, w is planned[0], now, began.get(w.run_url)) for w in planned]
+    for w in planned:
+        row = of_wave(w, waves.releases, w is planned[0], now, began.get(w.run_url))
+        if row["state"] == "waiting" and of.consents is not None:
+            row["can"] = of.consents.offer(w)
+        found.append(row)
     told = {w.run_url for w in planned}
     newest = {row["run"]: row for row in starts}
     found += [of_start(row, newest[row["run"]] is row, now) for row in starts if row["url"] not in told]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from convergence.workflows import API
@@ -17,6 +18,8 @@ class FakeGitHub:
         self.calls: list[dict] = []
         self.unreachable = False
         self.minted: list[str] = []
+        self.silent: set[str] = set()  # paths GitHub does not answer
+        self.then: dict[tuple[str, str], Callable[[], None]] = {}  # what a call changes, once it is answered
 
     def answer(self, method: str, path: str, status: int, found: object = None) -> None:
         self.routes[(method, path)] = (status, found)
@@ -26,11 +29,15 @@ class FakeGitHub:
             raise OSError("connection refused")
         parts = urlsplit(request.url)
         path = parts.path + (f"?{parts.query}" if parts.query else "")
-        assert request.url.startswith(API)
+        assert request.url.startswith((API, "https://github.com/login/oauth/"))
         self.calls.append({"plugin": plugin, "operation": operation, "method": request.method, "path": path,
                            "authorization": request.headers.get("Authorization", ""),
                            "body": json.loads(request.body) if request.body else None})
+        if path in self.silent:
+            raise OSError(f"no answer to {request.headers} {request.body}")
         status, found = self.routes.get((request.method, path), (404, {"message": "Not Found"}))
+        if status < 400:
+            self.then.get((request.method, path), lambda: None)()
 
         class Answer:
             body = b"" if found is None else json.dumps(found).encode()

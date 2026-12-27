@@ -157,7 +157,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # A cut Job's signatures, with the approver's KMS key: only this process holds the credential.
         with open(os.environ["CONVERGENCE_RELEASE_CREDENTIAL_FILE"], encoding="utf-8") as f:
             signing = Signing(ReleaseSigner(caller, json.load(f)), releases.note)
-    cuts = waves = None
+    cuts = waves = consents = None
     if signing is not None and os.environ.get("CONVERGENCE_CUT") == "runner":
         from .runner_cuts import RunnerCuts
         # Verified releases cut on their approve job's runner; the engine signs, checks, pushes and merges.
@@ -171,6 +171,12 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         waves = Waves(Workflows(reads), reads, releases, tokens.approvals, tokens.members, tokens.read,
                       Ledger(plane, head=WAVES, name="wave.json"))
         waves.start()
+        if s.approvals_client_id and s.approvals_secret.is_file():
+            from .consents import HEAD as CONSENTS, Consents
+            # A wave approved in the console: the App that acts for the person.
+            consents = Consents(waves, Ledger(plane, head=CONSENTS, name="wave-approval.json"), s.approvals_client_id,
+                                lambda: read_secret(s.approvals_secret), s.console)
+            consents.start()
     elif signing is not None and os.environ.get("CONVERGENCE_RELEASE_IMAGE"):
         from .cuts import Cuts
         # Verified releases cut by a Job in namespace `releases`, their pull requests merged by the App.
@@ -182,7 +188,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     return create_app(engine, walks, approvals, callers, site=s.site, console=s.console, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
-                      freezes=freezes, waves=waves, repository_jobs=repository_jobs)
+                      freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

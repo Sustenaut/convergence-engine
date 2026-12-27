@@ -337,6 +337,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             return answer({"refused": f"{run['title']} can't be asked that now. It is: {run['step']}"}, 409)
         by, kind, ref = who.address(request), run["kind"], id_.split(":", 1)[1]
         try:
+            if kind == "wave":
+                return answer({"run": run, "go": sources.consents.begin(run["id"].split(":", 1)[1], body.get("sha256"), by)})
             if kind in requested.KINDS.values():
                 return begun(press(run, do, body, request), request)
             if kind == repojobs.KIND:

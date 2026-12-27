@@ -10,6 +10,8 @@ Open is what lives in this pod's memory or threads, so that a restart loses or f
 - a **release** being verified, cut or merged (releases.py keeps them in memory alone);
 - a **wave** approved, while one of its releases is open;
 - a **run**: a request, or its live run, whose walk is under way (a restart ends it failed);
+- an **approval** in the console whose code from GitHub is with the engine: cut off there, the
+  person's grant would stand (consents.py);
 - a **freeze** or an admin window whose Job is under way. A restart follows the Job again, but
   nobody should have to rely on that while auth is half closed.
 
@@ -41,7 +43,7 @@ def _row(kind: str, id_: str, state: str, since: str) -> dict[str, str]:
 
 
 def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = None,
-         freezes: Any = None) -> dict[str, Any]:
+         freezes: Any = None, consents: Any = None) -> dict[str, Any]:
     """What is open now, waves first. Each flow's rows are copied before they are read, and no
     flow's lock is taken: a deploy's question never waits for a walk or for GitHub."""
     cutting = [r for r in list(releases.releases.values()) if r.state in RELEASE_STATES
@@ -56,6 +58,8 @@ def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = No
     known = {r.id for r in live}  # a live request's run stands for it
     found += [_row("run", a.id, a.state, _iso(a.created_at)) for a in list(approvals.asks.values())
               if a.id not in known and a.state in RUN_STATES and not a.ended]
+    if consents is not None:
+        found += [_row("approval", wave, "approving", _iso(at)) for wave, at in list(consents.finishing.values())]
     current = freezes.current if freezes is not None else None
     if current is not None and current["state"] in WORKING:
         found.append(_row(current.get("kind", "freeze"), current["id"], current["state"], current["at"]))
