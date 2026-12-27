@@ -344,12 +344,34 @@ class Waves:
         login = str((approved[0].get("user") or {}).get("login", "")) if len(approved) == 1 else ""
         if not LOGIN.fullmatch(login):
             raise Refused(409, "not-one-approval")
-        owner = run.repository.split("/", 1)[0]
-        membership = self.github.get(f"/orgs/{quote(owner)}/teams/{SQUAD}/memberships/{quote(login)}",
-                                     minted(self.members_token))
-        if not isinstance(membership, dict) or membership.get("state") != "active":
+        if not self.in_squad(run.repository, login):
             raise Refused(403, "not-in-squad")
         return login
+
+    def in_squad(self, repository: str, login: str) -> bool:
+        """Whether `login` is an active member of the release squad of the repository's owner."""
+        owner = repository.split("/", 1)[0]
+        membership = self.github.get(f"/orgs/{quote(owner)}/teams/{SQUAD}/memberships/{quote(login)}",
+                                     minted(self.members_token))
+        return isinstance(membership, dict) and membership.get("state") == "active"
+
+    def not_enrolled(self, wave: Wave, login: str) -> list[str]:
+        """The packages an approval by `login` would leave out, as their release.json has no key of theirs."""
+        token = minted(self.read_token)
+        return [r.package for r in wave.rows if r.state == "planned" and not self._keys(r, token).get(login)]
+
+    def _release_json(self, row: Row, token: str) -> Any:
+        found = self.github.get(f"/repos/{row.repository}/contents/release.json?ref={row.sha}", token)
+        try:
+            return json.loads(base64.b64decode(str((found or {}).get("content", ""))))
+        except ValueError:
+            return None
+
+    def _keys(self, row: Row, token: str) -> dict[str, Any]:
+        """The enrolled keys by login, none when its release.json can't be used."""
+        release_json = self._release_json(row, token)
+        keys = release_json.get("keys") if isinstance(release_json, dict) else None
+        return keys if isinstance(keys, dict) else {}
 
     def _release(self, wave: Wave, row: Row, run: Requester, approver: str) -> None:
         """The row released, or dropped with its reason (R2: the engine's own read of main)."""
@@ -358,11 +380,7 @@ class Waves:
         if not isinstance(main, dict) or main.get("sha") != row.sha:
             row.state, row.reason = "dropped", "moved"
             return
-        found = self.github.get(f"/repos/{row.repository}/contents/release.json?ref={row.sha}", token)
-        try:
-            release_json = json.loads(base64.b64decode(str((found or {}).get("content", ""))))
-        except ValueError:
-            release_json = None
+        release_json = self._release_json(row, token)
         if not isinstance(release_json, dict) or release_json.get("name") != row.package:
             row.state, row.reason = "dropped", "not-this-package"
             return

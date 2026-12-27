@@ -121,6 +121,9 @@ spec:
             - name: access-reader
               mountPath: /var/run/secrets/access-reader
               readOnly: true
+            - name: console-approvals
+              mountPath: /var/run/secrets/console-approvals
+              readOnly: true
             - name: bitwarden
               mountPath: /var/run/secrets/bitwarden
               readOnly: true
@@ -180,6 +183,11 @@ spec:
         - name: access-reader
           secret:
             secretName: access-reader
+            optional: true
+        # The client secret of the App a person approves a release wave through (consents.py).
+        - name: console-approvals
+          secret:
+            secretName: console-approvals
             optional: true
         - name: bitwarden
           secret:

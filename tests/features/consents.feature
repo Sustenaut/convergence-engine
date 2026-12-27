@@ -1,0 +1,152 @@
+Feature: A release wave approved in the console, by a person as themselves
+  GitHub asks the person to authorise the App "Sustenaut console approvals", every time. The engine
+  trades GitHub's code for their token, gives their approval with it, and gives the grant up. What
+  GitHub answers here is what it answered a person in SustenautTest on 2026-12-27, asked by
+  scripts/prove-approvals.py (this repository, at 08399c8).
+
+  Background:
+    Given pubrules' release workflow runs at v0.60.0 on pubrules' main
+    And release-controlplane's wave run 5555 runs pubrules' release-wave workflow
+    And this engine cuts releases on runners
+    And pubrel's main is at the planned commit, and its release.json enrols "schryer"
+    And pubfleet's main is at the planned commit, and its release.json enrols "schryer"
+    And the plan job posted the wave of pubrel and pubfleet
+    And "schryer" is the only member of the release squad
+    And GitHub waits for an approval of the wave
+    And GitHub takes the code of "schryer"
+    And the engine has the approvals App
+
+  Rule: The console offers it with the packages it releases
+
+    Scenario: A wave that waits can be approved
+      When I look at the wave in the console
+      Then it can be approved, after "Release pubrel 0.9.4 and pubfleet 0.13.1, signed with your key?"
+
+    Scenario Outline: It is not offered when <what>
+      Given <what>
+      When I look at the wave in the console
+      Then it can't be approved there
+
+      Examples:
+        | what                                 |
+        | the release squad has two members    |
+        | the release squad can't be read      |
+        | the engine has no approvals App      |
+        | a day passed since the wave's plan   |
+
+  Rule: A press leads to GitHub, for this wave alone
+
+    Scenario: GitHub's address asks for the person's consent, and brings them back
+      When I press Approve on the wave
+      Then I am sent to GitHub to authorise the App, with a choice of account
+      And GitHub is given a challenge and sends me back to the console
+      And nothing was asked of GitHub in my name
+
+    Scenario Outline: A press is refused when <what>
+      Given <what>
+      When I press Approve on the wave
+      Then the press is refused with "<why>"
+
+      Examples:
+        | what                                 | why                                                                          |
+        | I was shown another wave             | The wave is not the one you were shown. Look at it again.                    |
+        | GitHub waits for no approval         | GitHub is not waiting for an approval of this wave now. Try again in a minute. |
+        | GitHub can't be read                 | GitHub could not be read: nothing was started                                |
+        | the wave ends as I press             | This wave waits for no approval                                              |
+
+  Rule: The approval is the person's own, and the grant is gone after it
+
+    Scenario: The wave is approved as me
+      Given I pressed Approve on the wave
+      When GitHub sends me back
+      Then the wave's approval is "approved", by "schryer"
+      And GitHub got my approval of release-wave in run 5555, and nothing else in my name
+      And my grant was deleted, and is said to be gone
+      And the journal holds my address and "schryer", first "approving" and then "approved"
+      And no token, code or secret is in the log, the journal or an answer
+      And I find the same when I ask again
+
+    Scenario: The engine's deploy waits while my code is with it
+      Given I pressed Approve on the wave
+      When GitHub sends me back, and the engine is asked meanwhile if it is busy
+      Then it was busy with an approval, and is not any more
+
+    Scenario Outline: Nothing is approved, and the grant is deleted, when <what>
+      Given I pressed Approve on the wave
+      And <what>
+      When GitHub sends me back
+      Then the wave's approval is "refused", with "<why>"
+      And GitHub got no approval
+      And my grant was deleted, and is said to be gone
+      And no token, code or secret is in the log, the journal or an answer
+
+      Examples:
+        | what                                       | why                                                          |
+        | six minutes passed                         | More than five minutes passed since you pressed Approve.     |
+        | I pressed Approve again                    | A newer press of yours took the place of this one.           |
+        | the wave was refused meanwhile             | The wave changed since you pressed Approve.                  |
+        | GitHub does not say who I am               | GitHub did not say who you are.                              |
+        | GitHub says I am "stranger"                | stranger is not in package-release-squad, whose members approve waves. |
+        | pubrel's release.json enrols only "other"  | pubrel would be left out: no key of schryer is in its release.json. |
+        | the squad can't be read any more           | GitHub or the journal could not be used.                     |
+        | the approvals journal refuses a row        | GitHub or the journal could not be used.                     |
+
+    Scenario: GitHub does not take the approval
+      Given I pressed Approve on the wave
+      And GitHub refuses the approval
+      When GitHub sends me back
+      Then the wave's approval is "refused", with "GitHub did not take the approval (422). Nothing was approved."
+      And my grant was deleted, and is said to be gone
+
+  Rule: What isn't known is said
+
+    Scenario Outline: <what>
+      Given I pressed Approve on the wave
+      And <what>
+      When GitHub sends me back
+      Then the wave's approval is "<state>", with "<why>"
+      And my grant is said to be <grant>
+      And no token, code or secret is in the log, the journal or an answer
+
+      Examples:
+        | what                                                  | state    | why                                                            | grant    |
+        | GitHub's answer to the approval is lost               | approved |                                                                | gone     |
+        | GitHub does not answer the approval                   | unknown  | GitHub did not answer. Look at the run on GitHub.              | gone     |
+        | GitHub's record can't be read                         | approved | GitHub's record could not be read. Look at the run on GitHub.  | gone     |
+        | GitHub's record is late                               | approved | GitHub took the approval and does not list it yet.             | gone     |
+        | GitHub does not delete the grant                      | approved |                                                                | standing |
+        | GitHub refuses the code                               | refused  | GitHub did not take its own answer back. Nothing was approved. | standing |
+        | the journal refuses the outcome                       | approved |                                                                | gone     |
+
+    Scenario: A fault in the engine leaves no approval that seems under way
+      Given I pressed Approve on the wave
+      And the App's secret can't be read
+      When GitHub sends me back
+      Then the engine fails, and the wave's approval is "unknown"
+      And my grant is said to be standing
+
+  Rule: A round is finished once, by the person who began it
+
+    Scenario Outline: GitHub's answer is refused when it is <what>
+      Given I pressed Approve on the wave
+      When GitHub's answer comes back <what>
+      Then the return is refused with "<why>"
+      And GitHub got no code
+
+      Examples:
+        | what                        | why                                       |
+        | from another person         | There is no approval of yours             |
+        | with a state never given    | There is no approval of yours             |
+        | without a code              | GitHub's answer is not complete           |
+
+    Scenario: The same answer twice
+      Given I pressed Approve on the wave
+      And GitHub sent me back
+      When GitHub sends me back
+      Then the return is refused with "There is no approval of yours"
+
+    Scenario: An engine without the App
+      Given the engine has no approvals App
+      When GitHub's answer comes back with a state never given
+      Then the return is refused with "This engine takes no approvals"
+      And I have no approval to look at

@@ -1,0 +1,315 @@
+"""A release wave approved in the console, by a person as themselves.
+
+GitHub holds a wave's approve job until a member of the release squad approves it. The person can
+do that here too, through a GitHub App that acts for them for one approval ("Sustenaut console
+approvals"; Deployments write on the controlplane alone):
+
+1. They press Approve on the wave (operations.py offers it, catalogue.py takes the press). `begin`
+   keeps a round, bound to them, the wave's SHA-256, its run and its environment, and answers
+   GitHub's address, where GitHub asks them to authorise the App. It asks each time.
+2. GitHub sends their browser back to the console, whose page posts what GitHub said:
+   POST /console/releases/approval {"code", "state"}. `finish` takes the round, once, and trades the
+   code for the person's token. With it GitHub is asked who they are and given their approval.
+3. The person's grant is deleted, with every token of it, whatever came before.
+
+Then nothing is different from an approval on GitHub's own page: the run goes on, and waves.py reads
+the approver from GitHub. This never tells it who approved.
+
+The token is a variable of one request. It, the code, the round's verifier and the App's secret are
+in no row, log line, answer or error. A round is in memory alone: after a restart the person presses
+again. One that ran out or was pressed anew keeps its verifier for an hour, only so that a code that
+comes late is still traded and its grant deleted: a grant left standing would be one nobody ended.
+
+GET /console/releases/approval gives a person their last round, so an answer that was lost on its
+way is still seen. GitHub's own record says whether they approved: it is read again after the
+review, also when the review's answer never came.
+
+Nothing is offered while the App's id or secret is missing, or while the squad has more than one
+member: two people could then finish each other's rounds, and nothing here knows a person's login
+(pubdeploy#146). Approving on GitHub is always the way round.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from .approvals import JournalRefused
+from .callers import Refused as Unread
+from .freezes import Refused
+from .waves import ENVIRONMENT, SQUAD, Wave
+from .workflows import API, PLUGIN, minted
+
+HEAD = "convergence.wave-approvals"
+SCHEMA = "convergence-wave-approval/1"
+FORMAT = "wave-approval/1"
+PATH = "/console/releases/approval"
+GITHUB = "https://github.com"
+GRANTS = f"{GITHUB}/settings/apps/authorizations"
+OPEN_SECONDS = 300.0  # from the press to GitHub's return
+KEPT_SECONDS = 3600.0  # a round that ran out, for a code that still comes
+SQUAD_SECONDS = 300.0  # how long the squad's members are taken as read
+COMMENT = "Approved in the console"
+CODE = 200  # the most characters of a code or a state
+
+
+@dataclass(frozen=True)
+class Round:
+    """One press: what GitHub's return is held against."""
+    by: str
+    wave: str
+    sha256: str
+    repository: str
+    repository_id: str
+    run: str
+    url: str
+    environment: int
+    at: float
+    verifier: str = field(repr=False)
+
+
+@dataclass
+class Outcome:
+    """How a round went, as the console shows it."""
+    wave: str
+    url: str
+    at: float
+    state: str = "approving"  # approving, approved, refused, unknown
+    said: str = ""
+    login: str = ""
+    standing: bool = False  # the person's grant may still stand
+    record: list[dict[str, str]] = field(default_factory=list)  # GitHub's own, of the wave's environment
+
+    def shown(self) -> dict[str, Any]:
+        return {"wave": self.wave, "url": self.url, "at": self.at, "state": self.state, "said": self.said,
+                "login": self.login, "standing": self.standing, "record": self.record}
+
+
+class Consents:
+    def __init__(self, waves: Any, ledger: Any, client_id: str, secret: Callable[[], str], console: str,
+                 clock: Callable[[], float] = time.time, log: Callable[[str], None] = print):
+        self.waves, self.ledger, self.client_id, self.secret = waves, ledger, client_id, secret
+        self.back = f"{console}/releases/approved"
+        self.clock, self.log = clock, log
+        self.rounds: dict[str, Round] = {}  # by state
+        self.current: dict[str, str] = {}  # each person's own state, that of their last press
+        self.outcomes: dict[str, Outcome] = {}  # each person's last
+        self.finishing: dict[str, float] = {}  # wave ids whose code is with the engine now, for busy.py
+        self._squad: tuple[int, float] = (0, 0.0)
+        self._lock = threading.Lock()
+
+    def start(self) -> None:
+        """Where the journal ends, so the first row after a restart follows it."""
+        self.ledger.load()
+
+    # --- What GitHub is asked
+
+    def _ask(self, method: str, url: str, authorization: str, body: Any = None, operation: str = "read") -> tuple[int, Any]:
+        """GitHub's status and JSON; status 0 when it did not answer. An error's own words are
+        dropped: they could hold what was sent."""
+        from integrations.calls import Request as Call
+        headers = {"Accept": "application/vnd.github+json" if url.startswith(API) else "application/json",
+                   "Content-Type": "application/json", **({"Authorization": authorization} if authorization else {})}
+        try:
+            response = self.waves.github.caller.call(PLUGIN, operation, Call(
+                method, url, headers, None if body is None else json.dumps(body).encode()))
+            return int(response.status), response.json() if response.body.strip() else None
+        except Exception:  # noqa: BLE001 - no answer, or none that can be read
+            return 0, None
+
+    def _run(self, of: Round | Wave, rest: str) -> Any:
+        """The wave's run on GitHub, read by the engine itself."""
+        repository, run = (of.repository, of.run) if isinstance(of, Round) else (of.requester.repository, of.requester.run_id)
+        return self.waves.github.get(f"/repos/{repository}/actions/runs/{quote(run)}/{rest}",
+                                     minted(self.waves.actions_token, repository.split("/", 1)[1]))
+
+    def _alone(self, wave: Wave) -> bool:
+        """Whether the release squad has one member, as last read."""
+        with self._lock:
+            count, until = self._squad
+            if self.clock() >= until:
+                owner = wave.requester.repository.split("/", 1)[0]
+                try:
+                    count = len(self.waves.github.get(f"/orgs/{quote(owner)}/teams/{SQUAD}/members?per_page=2",
+                                                      minted(self.waves.members_token)) or [])
+                except Unread:
+                    count = 0
+                self._squad = (count, self.clock() + SQUAD_SECONDS)
+            return count == 1
+
+    # --- The press
+
+    def offer(self, wave: Wave) -> list[dict[str, Any]]:
+        """What a person may do with a wave that waits: approve it here, once they have said so."""
+        if not self._alone(wave):
+            return []
+        packages = [f"{r.package} {r.version}" for r in wave.rows if r.state == "planned"]
+        return [{"do": "approve", "title": "Approve this wave", "send": {"sha256": wave.sha256}, "question": {
+            "title": f"Release {_and(packages)}, signed with your key?", "confirm": "Continue to GitHub", "type": "",
+            "lines": ["GitHub asks you to authorise Sustenaut console approvals, and brings you back here.",
+                      "It is asked for this one approval, and given up right after."]}}]
+
+    def begin(self, id_: str, sha256: Any, by: str) -> str:
+        """The address where GitHub asks the person: the start of their round."""
+        wave = self.waves.waves.get(id_)
+        if wave is None or wave.state != "planned":
+            raise Refused("This wave waits for no approval")
+        if sha256 != wave.sha256:
+            raise Refused("The wave is not the one you were shown. Look at it again.")
+        try:
+            waiting = self._run(wave, "pending_deployments") or []
+        except Unread:
+            raise Refused("GitHub could not be read: nothing was started") from None
+        environment = next((e["environment"]["id"] for e in waiting if e["environment"]["name"] == ENVIRONMENT), None)
+        if environment is None:
+            raise Refused("GitHub is not waiting for an approval of this wave now. Try again in a minute.")
+        state, verifier, now = secrets.token_urlsafe(32), secrets.token_urlsafe(48), self.clock()
+        requester = wave.requester
+        with self._lock:
+            self.rounds = {s: r for s, r in self.rounds.items() if now - r.at < KEPT_SECONDS}
+            self.rounds[state] = Round(by, id_, wave.sha256, requester.repository, requester.repository_id,
+                                       requester.run_id, wave.run_url, int(environment), now, verifier)
+            self.current[by] = state
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        return f"{GITHUB}/login/oauth/authorize?" + urlencode({
+            "client_id": self.client_id, "redirect_uri": self.back, "state": state, "prompt": "select_account",
+            "code_challenge": challenge, "code_challenge_method": "S256"})
+
+    # --- The return
+
+    def finish(self, code: Any, state: Any, by: str) -> Outcome:
+        """What came of the person's round, now that GitHub sent them back with `code`."""
+        if not all(isinstance(v, str) and 0 < len(v) <= CODE for v in (code, state)):
+            raise Refused("GitHub's answer is not complete")
+        with self._lock:
+            round_ = self.rounds.get(state)
+            if round_ is None or round_.by != by:  # another person's stays theirs
+                raise Refused("There is no approval of yours that waits for this answer. It may be finished already, "
+                              f"or the engine started again. If GitHub just asked you, end the authorisation at {GRANTS}.")
+            del self.rounds[state]
+            late = "A newer press of yours took the place of this one." if self.current.get(by) != state else \
+                "More than five minutes passed since you pressed Approve." \
+                if self.clock() - round_.at > OPEN_SECONDS else ""
+            outcome = self.outcomes[by] = Outcome(round_.wave, round_.url, self.clock())
+            self.finishing[round_.wave] = self.clock()
+        try:
+            self._finish(round_, code, late, outcome)
+        finally:
+            if outcome.state == "approving":  # a fault here, not GitHub's word
+                outcome.state, outcome.standing = "unknown", True
+                outcome.said = "Something went wrong here. Look at the run on GitHub."
+            with self._lock:
+                del self.finishing[round_.wave]
+        self.log(f"convergence: wave {round_.wave}: approval in the console: {outcome.state}, run {round_.run}")
+        return outcome
+
+    def _finish(self, round_: Round, code: str, late: str, outcome: Outcome) -> None:
+        secret = self.secret()
+        _, traded = self._ask("POST", f"{GITHUB}/login/oauth/access_token", "", {
+            "client_id": self.client_id, "client_secret": secret, "code": code, "code_verifier": round_.verifier,
+            "redirect_uri": self.back, "repository_id": round_.repository_id}, "dispatch")
+        token = traded.get("access_token") if isinstance(traded, dict) else None
+        if not isinstance(token, str) or not token:
+            outcome.state, outcome.standing = "refused", True
+            outcome.said = "GitHub did not take its own answer back. Nothing was approved."
+            return
+        try:
+            self._approve(round_, token, late, outcome)
+        except (Refused, Unread, JournalRefused) as e:
+            outcome.state = "refused"
+            outcome.said = f"{e if isinstance(e, Refused) else 'GitHub or the journal could not be used.'} Nothing was approved."
+        finally:
+            basic = base64.b64encode(f"{self.client_id}:{secret}".encode()).decode()
+            status, _ = self._ask("DELETE", f"{API}/applications/{quote(self.client_id)}/grant", f"Basic {basic}",
+                                  {"access_token": token}, "dispatch")
+            outcome.standing = status != 204
+
+    def _approve(self, round_: Round, token: str, late: str, outcome: Outcome) -> None:
+        """The person's approval given to GitHub, when all that was true at the press still is."""
+        if late:
+            raise Refused(late)
+        wave = self.waves.waves.get(round_.wave)
+        if wave is None or wave.state != "planned" or wave.sha256 != round_.sha256:
+            raise Refused("The wave changed since you pressed Approve.")
+        _, who = self._ask("GET", f"{API}/user", f"Bearer {token}")
+        login = str(who.get("login") or "") if isinstance(who, dict) else ""
+        if not login:
+            raise Refused("GitHub did not say who you are.")
+        outcome.login = login
+        if not self.waves.in_squad(wave.requester.repository, login):
+            raise Refused(f"{login} is not in {SQUAD}, whose members approve waves.")
+        if strangers := self.waves.not_enrolled(wave, login):
+            raise Refused(f"{_and(strangers)} would be left out: no key of {login} is in its release.json.")
+        self._journal(round_, outcome)  # before the review: what was asked in their name is never unsaid
+        status, _ = self._ask("POST", f"{API}/repos/{round_.repository}/actions/runs/{quote(round_.run)}/pending_deployments",
+                              f"Bearer {token}", {"environment_ids": [round_.environment], "state": "approved",
+                                                  "comment": COMMENT}, "dispatch")
+        self._read_back(round_, status, outcome)
+        try:
+            self._journal(round_, outcome)
+        except JournalRefused:  # the row before it stands, and GitHub's record says the rest
+            self.log(f"convergence: wave {round_.wave}: its approval's outcome is not in the journal")
+
+    def _read_back(self, round_: Round, status: int, outcome: Outcome) -> None:
+        """GitHub's own record of the run, which says whether the approval is there."""
+        try:
+            entries = [e for e in self._run(round_, "approvals") or []
+                       if any(env.get("name") == ENVIRONMENT for env in e.get("environments") or [])]
+        except Unread:
+            outcome.state = "approved" if status == 200 else "unknown"
+            outcome.said = "GitHub's record could not be read. Look at the run on GitHub."
+            return
+        outcome.record = [{"login": str((e.get("user") or {}).get("login") or ""), "state": str(e.get("state") or ""),
+                           "comment": str(e.get("comment") or "")} for e in entries]
+        if any(r["login"] == outcome.login and r["state"] == "approved" for r in outcome.record):
+            outcome.state = "approved"
+        elif status == 200:  # it was taken, and its record is late
+            outcome.state, outcome.said = "approved", "GitHub took the approval and does not list it yet."
+        elif status == 0:
+            outcome.state, outcome.said = "unknown", "GitHub did not answer. Look at the run on GitHub."
+        else:
+            outcome.state, outcome.said = "refused", f"GitHub did not take the approval ({status}). Nothing was approved."
+
+    def _journal(self, round_: Round, outcome: Outcome) -> None:
+        """The pair of address and login with what was done in that name."""
+        self.ledger.append({"schema": SCHEMA, "at": self.clock(), "wave": round_.wave, "sha256": round_.sha256,
+                            "run": round_.url, "by": round_.by, "login": outcome.login, "state": outcome.state})
+
+
+def _and(names: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
+def add(app: FastAPI, consents: Consents | None, address: Callable[[Request], str], body: Callable[..., Any],
+        headers: dict[str, str]) -> None:
+    """The return's two paths. page.py's gate has checked who asks."""
+
+    def answer(by: str) -> JSONResponse:
+        last = consents.outcomes.get(by) if consents is not None else None
+        return JSONResponse({"format": FORMAT, "last": last.shown() if last else None}, headers=headers)
+
+    @app.get(PATH)
+    def last(request: Request) -> JSONResponse:
+        return answer(address(request))
+
+    @app.post(PATH)
+    def returned(request: Request, said: dict[str, Any] = Depends(body)) -> JSONResponse:
+        if consents is None:
+            return JSONResponse({"refused": "This engine takes no approvals"}, status_code=409, headers=headers)
+        by = address(request)
+        try:
+            consents.finish(said.get("code"), said.get("state"), by)
+        except Refused as e:
+            return JSONResponse({"refused": str(e)}, status_code=409, headers=headers)
+        return answer(by)

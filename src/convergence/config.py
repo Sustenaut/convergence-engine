@@ -55,6 +55,10 @@ class Settings:
     request_hours: int = 24
     request_owners: tuple[str, ...] = ("Sustenaut",)
     requesters: tuple[str, ...] = ()
+    # The GitHub App a person approves a release wave through (consents.py): its client id, and the
+    # file of its client secret. Without both, the console offers no approval.
+    approvals_client_id: str = ""
+    approvals_secret: Path = Path("/var/run/secrets/console-approvals/client-secret")
     # Live runs (runs.py): how often the run page polls, and the image the executor walks in.
     run_poll_ms: int = 2000
     image: str = ""
@@ -122,7 +126,9 @@ def settings(env: Mapping[str, str]) -> Settings:
         console=env.get("CONVERGENCE_CONSOLE", "https://console.sustenaut.eu").rstrip("/"),
         request_hours=hours, request_owners=owners, requesters=requesters,
         run_poll_ms=int(env.get("CONVERGENCE_RUN_POLL_MS", "2000")), image=env.get("CONVERGENCE_IMAGE", ""),
-        executor=executor, walk_secrets=walk_secrets)
+        executor=executor, walk_secrets=walk_secrets,
+        approvals_client_id=env.get("CONVERGENCE_APPROVALS_CLIENT_ID", ""),
+        approvals_secret=Path(env.get("CONVERGENCE_APPROVALS_SECRET_FILE", Settings.approvals_secret)))
 
 
 VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")

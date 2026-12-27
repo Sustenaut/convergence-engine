@@ -83,7 +83,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import busy, catalogue, operations, packages, services
+from . import busy, catalogue, consents as consenting, operations, packages, services
 from .approvals import Approvals, Ask
 from .callers import Callers, Refused, Requester
 from .engine import Engine, Service
@@ -336,7 +336,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                clock=time.time, runs: Any = None, proposals: Any = None, removals: Any = None,
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
-               waves: Any = None, repository_jobs: Any = None) -> FastAPI:
+               waves: Any = None, repository_jobs: Any = None, consents: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -364,7 +364,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                                             '<a href="/access">Team access</a> is open to every team member.</p>', 403)
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
-    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, repository_jobs)
+    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, repository_jobs, consents)
 
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
@@ -498,7 +498,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
 
     def open_now() -> dict[str, Any]:
-        return busy.view(approvals, runs, releases, waves, freezes)
+        return busy.view(approvals, runs, releases, waves, freezes, consents)
 
     @app.get("/busy")
     def what_is_open() -> JSONResponse:
@@ -973,6 +973,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                   lambda: open_now()["open"], clock)
     services.add(app, engine, journals, approvals, service, HEADERS)
     packages.add(app, sources, HEADERS)
+    consenting.add(app, consents, address_of, catalogue.asked, HEADERS)
 
     @app.post("/runs/{id_}/needs/{name}/cancel")
     async def cancel_need(id_: str, name: str, request: Request) -> JSONResponse:
