@@ -64,7 +64,7 @@ class Board:
 
 @pytest.fixture
 def world() -> SimpleNamespace:
-    world = SimpleNamespace(github=GitHub(), board=Board(), declared={}, now=1_000_000.0, entries={})
+    world = SimpleNamespace(github=GitHub(), board=Board(), declared={}, now=1_000_000.0, entries={}, told=None)
     engine = SimpleNamespace(settings=SimpleNamespace(states=["Sustenaut/release-state"]))
     world.standing = Standing(engine, SimpleNamespace(declared=lambda: world.declared), world.github.get,
                               world.board.tenant, log=lambda line: None, clock=lambda: world.now)
@@ -158,6 +158,11 @@ def incomplete(world: SimpleNamespace) -> None:
     world.github.incomplete = True
 
 
+@when("the console asks before the engine has looked")
+def asks(world: SimpleNamespace) -> None:
+    world.told = _told(world)
+
+
 @when("the engine looks")
 def looks(world: SimpleNamespace) -> None:
     world.standing.tick()
@@ -247,4 +252,4 @@ def nothing_wrong(world: SimpleNamespace) -> None:
 
 @then(parsers.re(r'it is said that "(?P<what>.*)"$'))
 def said(world: SimpleNamespace, what: str) -> None:
-    assert _told(world)["problem"] == what
+    assert (world.told or _told(world))["problem"] == what

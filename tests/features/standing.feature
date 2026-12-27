@@ -22,6 +22,7 @@ Feature: How each repository stands
     And nothing is said to be wrong
 
   Scenario: What was never read is said
+    When the console asks before the engine has looked
     Then it is said that "The board's grades: not read yet. The nightly's last run: not read yet. The nightly's pull requests: not read yet."
 
   Scenario: Everything is read every five minutes, and the nightly each minute while it runs
