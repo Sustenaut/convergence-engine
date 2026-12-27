@@ -276,7 +276,7 @@ class Consents:
         if strangers := self.waves.not_enrolled(wave, login):
             raise Refused(f"{_and(strangers)} would be left out: no key of {login} is in its release.json.")
         if not self._alone(wave, now=True):
-            raise Refused(f"{SQUAD} no longer has one member alone. Approve on GitHub.")
+            raise Refused(f"{SQUAD} has more than one member now, or could not be read. Approve on GitHub.")
         self._journal(round_, outcome)  # before the review: what was asked in their name is never unsaid
         status, _ = self._ask("POST", f"{API}/repos/{round_.repository}/actions/runs/{quote(round_.run)}/pending_deployments",
                               f"Bearer {token}", {"environment_ids": [round_.environment], "state": "approved",

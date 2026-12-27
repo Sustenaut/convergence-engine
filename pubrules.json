@@ -168,6 +168,14 @@
       },
       {
         "type": "bitwarden.secret",
+        "name": "console-approvals-client-secret",
+        "secret": {
+          "name": "console-approvals",
+          "key": "client-secret"
+        }
+      },
+      {
+        "type": "bitwarden.secret",
         "name": "convergence-app-id",
         "secret": {
           "name": "convergence-github-app",
