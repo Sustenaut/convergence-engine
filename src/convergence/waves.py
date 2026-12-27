@@ -193,6 +193,8 @@ class Waves:
         self.actions_token, self.members_token, self.read_token = actions_token, members_token, read_token
         self.controlplane, self.clock, self.log = controlplane, clock, log
         self.waves: dict[str, Wave] = {}
+        # Called with a wave's repositories as it ends, before anyone reads that it did (repositories.py).
+        self.on_done: Callable[[list[str]], None] = lambda repositories: None
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -408,6 +410,7 @@ class Waves:
                     or each["repository"] not in rows or not isinstance(each["tag"], str) or len(each["tag"]) > 100 \
                     or not places(each["registry"]) or not isinstance(each["found"], bool):
                 raise Refused(400, "not-what-was-found")
+        self.on_done(sorted(rows))
         with self._lock:
             if wave.state == "done":
                 return wave

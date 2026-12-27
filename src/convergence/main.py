@@ -170,6 +170,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # The night's releases in waves, one approval each (pubrules' release-wave workflow); runner cuts only.
         waves = Waves(Workflows(reads), reads, releases, tokens.approvals, tokens.members, tokens.read,
                       Ledger(plane, head=WAVES, name="wave.json"))
+        waves.on_done = repositories.look_again
         waves.start()
         if s.approvals_client_id and s.approvals_secret.is_file():
             from .consents import HEAD as CONSENTS, Consents
