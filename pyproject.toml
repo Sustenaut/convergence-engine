@@ -12,10 +12,10 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "David Schryer", email = "schryer@gmail.com" }]
 dependencies = [
-  "pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.28.0/pubint-0.28.0-py3-none-any.whl#sha256=0bb3b438d49dda44ea9688a7f9008dd502841bada74a47a3729ba19cfcf9c982",
+  "pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.29.1/pubint-0.29.1-py3-none-any.whl#sha256=c1f1f744e658fbf1e3589d46237edffac41cda2b0f9c9250b041f361bc10b2f4",
   "pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl#sha256=cd4c817c55a1f5a2a14c019605d9f6ba753844324d81358e0cdd1585b7158577",
-  "pubrules==0.77.0",
-  "pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.14.1/pubfleet-0.14.1-py3-none-any.whl#sha256=9ca3e907a086d8634fda47b3573846621716c752a34a179f726ce9c9690a08d0",
+  "pubrules==0.78.0",
+  "pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.16.0/pubfleet-0.16.0-py3-none-any.whl#sha256=f8fcd9f39ef36e6ea9c5c359b73eda22be1b45744f2049cdcd620f25a30975c3",
   "fastapi",
   "uvicorn",
 ]

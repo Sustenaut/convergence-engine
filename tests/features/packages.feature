@@ -205,6 +205,14 @@ Feature: The packages, and what waits to be released
     Then "base" is in no wave
     And "base" can be released by itself, by "fleet-run.wave"
 
+  Scenario: One package is not offered while a change row of its own can't be read
+    Given a wave may be asked for one package that is due
+    And "base" has a change row of "{}"
+    And "base" has the change "added: One"
+    When the engine looks again
+    And the console reads the packages
+    Then "base" can't be released by itself
+
   Scenario: A wave of every package names none
     Given a wave may be asked for one package that is due
     When the console starts "fleet-run.wave" with "package=*"

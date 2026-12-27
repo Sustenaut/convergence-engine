@@ -725,6 +725,19 @@ def of_kind(world: SimpleNamespace, name: str, kind: str, what: str) -> None:
         found.files["release.json"] = json.dumps({"name": name, "package": f"pkg.{name}", "corpus": "corpus"})
 
 
+@given(parsers.parse('"{name}" applies Terraform when it is merged'))
+def applies_terraform(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).workflows["apply.yml"] = "jobs:\n  apply:\n    uses: Sustenaut/pubhost/.github/workflows/terraform.yml@v1\n"
+
+
+@given(parsers.parse("the state file's automerge block is {block}"))
+def automerge(world: SimpleNamespace, block: str) -> None:
+    if block != "missing":
+        text = json.dumps({**json.loads(_state(world)), "automerge": json.loads(block)})
+        world.state.write_text(text)
+        _of(world, "release-state").files["state.json"] = text
+
+
 @given(parsers.parse('"{name}" can\'t be seen by the engine'))
 def unseen(world: SimpleNamespace, name: str) -> None:
     del world.github.repositories[f"{OWNER}/{name}"]

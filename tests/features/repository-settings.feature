@@ -39,6 +39,21 @@ Feature: The repositories, and what is switched on for each
       | shop | govern queue   | service | releases nothing   | setting |
       | shop | queue          | python  | releases a package | nobody  |
 
+  Scenario Outline: A person merges where merging applies Terraform, until the fleet's switch is on
+    Given "shop" has the settings "govern queue"
+    And "shop" applies Terraform when it is merged
+    And the state file's automerge block is <block>
+    When the engine looks again
+    And the console reads the repositories
+    Then the update of "Sustenaut/shop" is merged by "<who>"
+
+    Examples:
+      | block                | who     |
+      | missing              | held    |
+      | {"terraform": false} | held    |
+      | {"terraform": true}  | setting |
+      | "odd"                | held    |
+
   Scenario: What main is at, and the jobs that fit it
     Given "shop" publishes its wheel, and has released "0.1.0, 0.2.0"
     When the engine looks again
