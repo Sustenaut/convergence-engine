@@ -124,10 +124,11 @@ def _when(run: dict[str, Any]) -> str:
 
 
 def _of_fleet_run(run: dict[str, Any], due: list[str]) -> dict[str, Any]:
-    """`due` are the packages that a run which asks for one may name: what the next wave would take."""
+    """`due` are the packages that a run which asks for one may name: any that has something to release."""
     name = run["name"]
     asks = [{"name": asked, "kind": "choice", "label": "Release",
-             "help": "A package that waits for another is not offered: what it waits for has to go first.",
+             "help": "One package goes by itself, with the versions its own lock names. Every package that is due "
+                     "goes in order: those that need another due one follow in a later wave.",
              "options": [{"value": fleetruns.ALL, "label": "every package that is due", "max": {}},
                          *({"value": package, "label": package, "max": {}} for package in due)]}
             for asked, place in sorted(run["asks"].items()) if place == packages.DUE]

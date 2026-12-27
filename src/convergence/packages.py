@@ -145,9 +145,9 @@ def _looked(repositories: Any) -> tuple[dict[str, Any], dict[str, Releases], lis
 
 
 def due(repositories: Any) -> list[str]:
-    """The packages the next wave would take, by name: none while something can't be read."""
-    _, releases, said = _looked(repositories)
-    return [] if said else sorted(releases[slug].packages[0].name for slug, wave in forecast(releases)[0].items() if wave == 1)
+    """The packages that have something to release, by name. One goes by itself with the versions its own
+    lock names, so what it needs, and what of others can't be read, doesn't hold it back."""
+    return sorted(r.packages[0].name for r in _looked(repositories)[1].values() if r.alone and r.packages[0].waits)
 
 
 def look_again(repositories: Any, names: Iterable[Any]) -> None:
@@ -167,7 +167,7 @@ def document(repositories: Any, jobs: Any, starts: dict[str, list[str]]) -> dict
         for p in r.packages:
             versions = seen[slug].versions
             alone = [{"id": id_, "values": dict.fromkeys(names, p.name)} for id_, names in starts.items()
-                     if names and taken.get(slug) == 1]
+                     if names and r.alone and p.waits]
             rows.append({
                 "name": p.name, "repository": slug, "by_hand": not r.alone, "waits": p.waits, "internal": p.internal,
                 "version": (versions[0] if versions else "") if r.alone else newest(seen[slug].tags, p.prefix),
