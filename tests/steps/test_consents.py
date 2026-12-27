@@ -222,6 +222,11 @@ def review_silent(ww: WaveWorld) -> None:
     ww.gh.silent.add(PENDING)
 
 
+@given("GitHub fails at the approval")
+def review_failed(ww: WaveWorld) -> None:
+    ww.gh.fails[PENDING] = 502
+
+
 @given("GitHub's record can't be read")
 def record_unread(ww: WaveWorld) -> None:
     ww.gh.silent.add(f"{RUN}/approvals")
@@ -246,6 +251,10 @@ def grant_stays(ww: WaveWorld) -> None:
 def no_token(ww: WaveWorld, answer: str) -> None:
     if answer == "no answer":
         ww.gh.silent.add(TRADE)
+    elif answer == "a page that is no JSON":
+        ww.gh.answer("POST", TRADE, 404, b"<html>")
+    elif answer == "a failure":
+        ww.gh.fails[TRADE] = 503
     else:
         ww.gh.answer("POST", TRADE, 200, {"error": answer, "error_description": f"{CODE} {SECRET}"})
 

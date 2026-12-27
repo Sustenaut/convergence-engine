@@ -134,17 +134,22 @@ class Consents:
     # --- What GitHub is asked
 
     def _ask(self, method: str, url: str, authorization: str, body: Any = None, operation: str = "read") -> tuple[int, Any]:
-        """GitHub's status and JSON; status 0 when it did not answer. An error's own words are
-        dropped: they could hold what was sent."""
-        from integrations.calls import Request as Call
+        """GitHub's status and JSON; status 0 when it did not answer, no JSON when it can't be read.
+        An error's own words are dropped: they could hold what was sent."""
+        from integrations.calls import Request as Call, Unavailable
         headers = {"Accept": "application/vnd.github+json" if url.startswith(API) else "application/json",
                    "Content-Type": "application/json", **({"Authorization": authorization} if authorization else {})}
         try:
             response = self.waves.github.caller.call(PLUGIN, operation, Call(
                 method, url, headers, None if body is None else json.dumps(body).encode()))
-            return int(response.status), response.json() if response.body.strip() else None
-        except Exception:  # noqa: BLE001 - no answer, or none that can be read
+        except Unavailable as e:  # also a 429 or 5xx, which is an answer
+            return int(e.response.status or 0) if e.response is not None else 0, None
+        except Exception:  # noqa: BLE001 - no answer
             return 0, None
+        try:
+            return int(response.status), response.json() if response.body.strip() else None
+        except ValueError:
+            return int(response.status), None
 
     def _run(self, of: Round | Wave, rest: str) -> Any:
         """The wave's run on GitHub, read by the engine itself."""
@@ -314,7 +319,7 @@ class Consents:
             outcome.state = "approved"
         elif status == 200:  # it was taken, and its record is late
             outcome.state, outcome.said = "approved", "GitHub took the approval and does not list it yet."
-        elif status == 0:
+        elif status == 0 or status >= 500:  # it may have been taken all the same
             outcome.state, outcome.said = "unknown", "GitHub did not answer. Look at the run on GitHub."
         else:
             outcome.state, outcome.said = "refused", f"GitHub did not take the approval ({status}). Nothing was approved."

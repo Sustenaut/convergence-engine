@@ -6,6 +6,8 @@ import json
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from integrations.calls import Response, Unavailable
+
 from convergence.workflows import API
 
 
@@ -19,6 +21,7 @@ class FakeGitHub:
         self.unreachable = False
         self.minted: list[str] = []
         self.silent: set[str] = set()  # paths GitHub does not answer
+        self.fails: dict[str, int] = {}  # paths GitHub answers with a failure, which the Caller raises
         self.then: dict[tuple[str, str], Callable[[], None]] = {}  # what a call changes, once it is answered
 
     def answer(self, method: str, path: str, status: int, found: object = None) -> None:
@@ -35,12 +38,15 @@ class FakeGitHub:
                            "body": json.loads(request.body) if request.body else None})
         if path in self.silent:
             raise OSError(f"no answer to {request.headers} {request.body}")
+        if path in self.fails:
+            failed = Response(self.fails[path], b"<html>")
+            raise Unavailable(plugin, operation, f"HTTP {failed.status}", failed)
         status, found = self.routes.get((request.method, path), (404, {"message": "Not Found"}))
         if status < 400:
             self.then.get((request.method, path), lambda: None)()
 
         class Answer:
-            body = b"" if found is None else json.dumps(found).encode()
+            body = b"" if found is None else found if isinstance(found, bytes) else json.dumps(found).encode()
             ok = status < 400
 
             def json(self):

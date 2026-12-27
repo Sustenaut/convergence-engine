@@ -136,6 +136,7 @@ Feature: A release wave approved in the console, by a person as themselves
         | what                                                  | state    | why                                                            | grant    |
         | GitHub's answer to the approval is lost               | approved |                                                                | gone     |
         | GitHub does not answer the approval                   | unknown  | GitHub did not answer. Look at the run on GitHub.              | gone     |
+        | GitHub fails at the approval                          | unknown  | GitHub did not answer. Look at the run on GitHub.              | gone     |
         | GitHub's record can't be read                         | approved | GitHub's record could not be read. Look at the run on GitHub.  | gone     |
         | GitHub's record is late                               | approved | GitHub took the approval and does not list it yet.             | gone     |
         | GitHub does not delete the grant                      | approved |                                                                | standing |
@@ -158,6 +159,8 @@ Feature: A release wave approved in the console, by a person as themselves
         | bad_verification_code        | GitHub said that its code was wrong or had run out.                               | bad_verification_code        |
         | unverified_user_email        | Your primary email address at GitHub is not verified.                             | unverified_user_email        |
         | the-apps-secret is wrong     | GitHub gave no token for its code (200), for a reason that is not known here.     | 200                          |
+        | a page that is no JSON       | GitHub gave no token for its code (404), for a reason that is not known here.     | 404                          |
+        | a failure                    | GitHub gave no token for its code (503), for a reason that is not known here.     | 503                          |
         | no answer                    | GitHub did not answer.                                                            | 0                            |
 
     Scenario: A fault after the grant was deleted
