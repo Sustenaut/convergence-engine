@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from pubfleet import merging
 
 from .repositories import STATE
 
@@ -51,17 +52,27 @@ def entries_of(state: Any) -> dict[str, Any]:
     return {f"{state.get('owner')}/{name}": entry for name, entry in state["repos"].items()}
 
 
-def merged_by(settings: dict[str, Any], seen: Any) -> str:
-    """Who merges the nightly's update once it is green, as the nightly decides it (pubfleet's
-    lib.sh, merges_here): the nightly, for its `setting` or since it only releases a `package`; a
-    `person`; `nobody`, since it gets no update; or `unknown` while it is not read."""
+def merges(seen: Any, state: Any, queue: bool) -> merging.Answer:
+    """Whether a green pull request merges by itself in a repository, by the nightly's own rule. The
+    nightly merges nothing where pubrules.json is not JSON, whatever is set."""
+    block = state.get(merging.BLOCK) if isinstance(state, dict) else None
+    found = merging.answer(queue=queue, automerge=block if isinstance(block, dict) else {}, config=seen.config,
+                           releases=seen.ships, workflows=seen.workflows)
+    if seen.broken and found.answer == "yes":
+        return merging.Answer("no", "broken", "its pubrules.json is not JSON")
+    return found
+
+
+def merged_by(settings: dict[str, Any], seen: Any, state: Any) -> str:
+    """Who merges the nightly's update once it is green: the nightly, for its `setting` or since it
+    only releases a `package`; a `person`; a person too where it is `held`, since a merge applies
+    Terraform; `nobody`, since it gets no update; or `unknown` while it is not read."""
     if not settings["govern"]:
         return "nobody"
-    if settings["queue"]:
-        return "setting"
     if seen is None:
         return "unknown"
-    return "package" if seen.ships_only else "person"
+    found = merges(seen, state, settings["queue"])
+    return {"yes": found.since, "no": "person"}.get(found.answer, found.answer)
 
 
 def _states(repositories: Any) -> tuple[dict[str, dict[str, Any]], list[str]]:
@@ -82,10 +93,11 @@ def document(repositories: Any, jobs: Any) -> dict[str, Any]:
     states, said = _states(repositories)
     said += [f"{slug} could not be read ({why})." for slug, why in sorted(repositories.unread.items())]
     rows = []
-    for slug, entry in sorted((slug, entry) for entries in states.values() for slug, entry in entries.items()):
+    for slug, entry, state in sorted(((slug, entry, repositories.seen[of].state) for of, entries in states.items()
+                                      for slug, entry in entries.items()), key=lambda row: row[0]):
         seen, settings = repositories.seen.get(slug), settings_of(entry) or settings_of({})
         rows.append({
-            "repository": slug, "settings": settings, "merged_by": merged_by(settings, seen), "read": seen is not None,
+            "repository": slug, "settings": settings, "merged_by": merged_by(settings, seen, state), "read": seen is not None,
             "private": seen is not None and seen.private,
             "version": seen.versions[0] if seen and seen.versions else "",
             "commit": seen.commit if seen else "", "subject": seen.subject if seen else "",

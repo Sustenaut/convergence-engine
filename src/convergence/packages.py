@@ -59,6 +59,7 @@ class Releases:
     alone: bool = True  # one package, which a wave can take; several are released by hand
     needs: cycles.Repo | None = None
     problems: list[str] = field(default_factory=list)
+    unsound: bool = False  # a change row of its own can't be read, so a wave would refuse it
 
 
 class _Files:
@@ -102,7 +103,8 @@ def read(slug: str, paths: set[str], text: Callable[[str], str]) -> Releases | N
                                 [r for r in rows if r["category"] == INTERNAL]))
         problems += wrong
     needs = cycles.read(_Files({p: text(p) for p in cycles.FILES if p in paths}), slug)
-    return Releases(packages, listed is None, needs, problems + [p.removeprefix(f"{slug}: ") for p in needs.problems])
+    return Releases(packages, listed is None, needs, problems + [p.removeprefix(f"{slug}: ") for p in needs.problems],
+                    bool(problems))
 
 
 def newest(tags: list[str], prefix: str) -> str:
@@ -144,10 +146,15 @@ def _looked(repositories: Any) -> tuple[dict[str, Any], dict[str, Releases], lis
     return seen, releases, said
 
 
+def _goes(r: Releases, p: Package) -> bool:
+    """Whether a wave could take this package by itself."""
+    return r.alone and bool(p.waits) and not r.unsound
+
+
 def due(repositories: Any) -> list[str]:
     """The packages that have something to release, by name. One goes by itself with the versions its own
     lock names, so what it needs, and what of others can't be read, doesn't hold it back."""
-    return sorted(r.packages[0].name for r in _looked(repositories)[1].values() if r.alone and r.packages[0].waits)
+    return sorted(r.packages[0].name for r in _looked(repositories)[1].values() if _goes(r, r.packages[0]))
 
 
 def look_again(repositories: Any, names: Iterable[Any]) -> None:
@@ -167,7 +174,7 @@ def document(repositories: Any, jobs: Any, starts: dict[str, list[str]]) -> dict
         for p in r.packages:
             versions = seen[slug].versions
             alone = [{"id": id_, "values": dict.fromkeys(names, p.name)} for id_, names in starts.items()
-                     if names and r.alone and p.waits]
+                     if names and _goes(r, p)]
             rows.append({
                 "name": p.name, "repository": slug, "by_hand": not r.alone, "waits": p.waits, "internal": p.internal,
                 "version": (versions[0] if versions else "") if r.alone else newest(seen[slug].tags, p.prefix),

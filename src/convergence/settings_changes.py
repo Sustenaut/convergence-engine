@@ -62,10 +62,6 @@ OPEN = ("waiting", "opened", "applying")
 NONE, NEW = "-", "+"  # a project's choices that are no project's name
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 REASON = 200
-# A merge applies Terraform where a workflow calls pubhost's: those are left to a person for now (David,
-# 2026-12-27), so `queue` can't go on there. pubfleet's `merging` has this rule for the nightly too, and
-# takes this line's place once this engine is built with its release.
-TERRAFORM = re.compile(r"^[^#\n]*/pubhost/\.github/workflows/terraform\.yml@", re.M | re.I)
 # What a person may switch, as the question names it, and what else it says when it goes on or off.
 SWITCHES = {
     "board": ("Graded on the board", "The release board grades its quality, security and delivery.", "", ""),
@@ -229,14 +225,15 @@ class SettingsChanges:
         if after.get("protect") is True and before.get("protect") is not True:
             self._protectable(slug)
         if after.get("queue") is True and before.get("queue") is not True:
-            self._queueable(slug)
+            self._queueable(slug, whole)
         return Planned(state, name, text, whole, before, after, lines, notes)
 
-    def _queueable(self, slug: str) -> None:
+    def _queueable(self, slug: str, whole: dict[str, Any]) -> None:
+        from .repository_settings import merges
         seen = self.repositories.seen.get(slug)
         if seen is None:
             raise Refused(f"What a merge does in {slug.split('/')[1]} is not read yet: try again in a few minutes")
-        if any(TERRAFORM.search(text) for text in seen.workflows):
+        if merges(seen, whole, True).answer == "held":
             raise Refused("A merge there applies Terraform, which is left to a person for now")
 
     def _protectable(self, slug: str) -> None:
