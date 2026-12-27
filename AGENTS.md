@@ -1,6 +1,6 @@
 # Working in this repository
 
-Managed by pubrules 0.77.0: `pubrules sync` rewrites this file and `pubrules
+Managed by pubrules 0.78.0: `pubrules sync` rewrites this file and `pubrules
 sync --check` fails when it differs, so every pub* repository gives agents
 and people the same rules. Repository-specific guidance lives in the
 README. The standard behind these rules is pubrules' README:
@@ -18,9 +18,9 @@ README. The standard behind these rules is pubrules' README:
   ready once that is done.
 - A stacked pull request says so in its title and description.
 - Where pyproject.toml has a `[tool.pubdep]` table, a pull request that
-  changes code carries the items record it makes: run `make items`
-  (`pubdep items --write`) and commit items.json. The functional job's
-  `pubdep items --check` fails a stale one.
+  changes code carries the cublets record it makes: run `make cublets`
+  (`pubdep cublets --write`) and commit cublets.json. The functional job's
+  `pubdep cublets --check` fails a stale one.
 
 ## Branches: tidy before the push
 
