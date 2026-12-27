@@ -110,7 +110,7 @@ Feature: A release wave approved in the console, by a person as themselves
         | GitHub does not say who I am               | GitHub did not say who you are.                              |
         | GitHub says I am "stranger"                | stranger is not in package-release-squad, whose members approve waves. |
         | pubrel's release.json enrols only "other"  | pubrel would be left out: no key of schryer is in its release.json. |
-        | the release squad has two members          | package-release-squad no longer has one member alone. Approve on GitHub. This press approved nothing. |
+        | the release squad has two members          | package-release-squad has more than one member now, or could not be read. Approve on GitHub. This press approved nothing. |
         | the squad can't be read any more           | GitHub or the journal could not be used.                     |
         | the approvals journal refuses a row        | GitHub or the journal could not be used.                     |
 

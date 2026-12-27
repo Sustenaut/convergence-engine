@@ -104,6 +104,10 @@ spec:
             # auth.access reads the team realm as its view-only client (auth's access-reader).
             - name: CONVERGENCE_WALK_SECRETS
               value: Sustenaut/release-state=AUTH_ACCESS_READER_SECRET:/var/run/secrets/access-reader/client-secret
+            # The App "Sustenaut console approvals", through which a person approves a release wave in
+            # the console (consents.py). Its secret is the Secret console-approvals.
+            - name: CONVERGENCE_APPROVALS_CLIENT_ID
+              value: Iv23linkgGMV2TfkBSOF
           envFrom:
             - configMapRef:
                 name: settings
