@@ -3,7 +3,8 @@ releases with what waits (packages.py), and its released versions, read from Git
 
 The repositories are the ones the state repositories' state.json names and the engine's App can see.
 A look (every EVERY seconds) asks GitHub for the App's repositories, in one call a hundred, and reads
-again only one that was pushed to since, or within SETTLES (a release follows its tag): main's
+again only one that was pushed to since, or within SETTLES (a release follows its tag), or that it
+could not read last time: main's
 commit, then at that commit each file it needs whose blob is not known (pubrules.json, the
 workflows, and what packages.py asks for), and the releases where a job or a package has them (the tags, where one repository releases several).
 
@@ -98,7 +99,7 @@ class Repositories:
             self.unread = {slug: why for slug, why in self.unread.items() if slug in there}
         for slug in sorted(there):
             pushed, before = str(shown[slug].get("pushed_at") or ""), self.seen.get(slug)
-            if before is None or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES:
+            if before is None or slug in self.unread or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES:
                 self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed, bool(shown[slug].get("private")))
 
     def _shown(self) -> dict[str, dict[str, Any]]:

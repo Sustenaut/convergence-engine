@@ -262,6 +262,7 @@ def moves(world: SimpleNamespace, name: str, commit: str, subject: str) -> None:
 
 
 @given("an hour passed since anyone pushed")
+@when("an hour passed since anyone pushed")
 def hour(world: SimpleNamespace) -> None:
     world.now += 3700
     world.github.asked.clear()
@@ -270,6 +271,11 @@ def hour(world: SimpleNamespace) -> None:
 @given(parsers.parse('GitHub refuses "{name}"'))
 def refuses(world: SimpleNamespace, name: str) -> None:
     world.github.refused = f"{OWNER}/{name}"
+
+
+@when("GitHub refuses nothing any more")
+def refuses_none(world: SimpleNamespace) -> None:
+    world.github.refused = ""
 
 
 @given("GitHub answers nothing")
