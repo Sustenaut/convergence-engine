@@ -249,7 +249,10 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
     for w in planned:
         row = of_wave(w, waves.releases, w is planned[0], now, began.get(w.run_url))
         if row["state"] == "waiting" and of.consents is not None:
-            row["can"] = of.consents.offer(w)
+            if approver := of.consents.approver(w):  # GitHub has it; the wave's own run has yet to say so
+                row.update(state="running", step=f"Approved by {approver}: GitHub is starting the release")
+            else:
+                row["can"] = of.consents.offer(w)
         found.append(row)
     told = {w.run_url for w in planned}
     newest = {row["run"]: row for row in starts}

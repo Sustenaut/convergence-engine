@@ -67,6 +67,25 @@ Feature: A release wave approved in the console, by a person as themselves
       And no token, code or secret is in the log, the journal or an answer
       And I find the same when I ask again
 
+    Scenario: An approved wave asks for no approval any more, though its own run has yet to say so
+      Given I pressed Approve on the wave
+      And GitHub sent me back
+      When I look at the wave in the console
+      Then it can't be approved there
+      And it is "running", at "Approved by schryer: GitHub is starting the release"
+
+    Scenario: A wave is not offered while my approval of it is with the engine
+      Given I pressed Approve on the wave
+      When GitHub sends me back, and I look at the wave meanwhile
+      Then it could not be approved then
+
+    Scenario: A wave GitHub did not let me approve is offered again
+      Given I pressed Approve on the wave
+      And GitHub refuses the approval
+      And GitHub sent me back
+      When I look at the wave in the console
+      Then it can be approved, after "Release pubrel 0.9.4 and pubfleet 0.13.1, signed with your key?"
+
     Scenario: The engine's deploy waits while my code is with it
       Given I pressed Approve on the wave
       When GitHub sends me back, and the engine is asked meanwhile if it is busy

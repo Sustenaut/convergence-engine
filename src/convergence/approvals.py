@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from .callers import Refused, Requester
+from .tokens import token_reason
 
 HEAD = "convergence.approvals"
 SCHEMA = "convergence-approval/1"
@@ -552,7 +553,7 @@ class Approvals:
         try:
             journal = self._journal(ask, ask.requester.name)
         except Exception as e:  # noqa: BLE001 - said on the request's page
-            journal = f"the plan walk could not start ({type(e).__name__})"
+            journal = f"the plan walk could not start ({token_reason(e)})"
         finally:
             lock.release()
         if isinstance(journal, str):
@@ -607,7 +608,7 @@ class Approvals:
                     return
                 result = self.engine.fulfil_walk(ask.repository, ask.unit, ask.approver)
             except Exception as e:  # noqa: BLE001 - said on the request's page
-                self._end(ask, "failed", "engine", error=f"the fulfil could not start ({type(e).__name__})")
+                self._end(ask, "failed", "engine", error=f"the fulfil could not start ({token_reason(e)})")
                 return
             found = [d for d in result.documents if d["service"]["unit"] == ask.unit]
             needs = needs_of(found[0]) if found else []

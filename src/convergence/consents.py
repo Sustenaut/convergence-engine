@@ -173,9 +173,18 @@ class Consents:
 
     # --- The press
 
+    def approver(self, wave: Wave) -> str:
+        """Who approved it here, as GitHub took it, or "". The wave itself says so only once its approve job
+        runs, which can take minutes."""
+        with self._lock:
+            return next((o.login for o in self.outcomes.values() if o.wave == wave.id and o.state == "approved"), "")
+
     def offer(self, wave: Wave) -> list[dict[str, Any]]:
-        """What a person may do with a wave that waits: approve it here, once they have said so."""
-        if not self._alone(wave):
+        """What a person may do with a wave that waits: approve it here, once they have said so. Nothing
+        while an approval of it is with the engine."""
+        with self._lock:
+            finishing = any(id_ == wave.id for id_, _ in self.finishing.values())
+        if finishing or not self._alone(wave):
             return []
         packages = [f"{r.package} {r.version}" for r in wave.rows if r.state == "planned"]
         return [{"do": "approve", "title": "Approve this wave", "send": {"sha256": wave.sha256}, "question": {

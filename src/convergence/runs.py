@@ -50,6 +50,7 @@ from typing import Any
 from pubdeploy import machine as need_machine
 
 from .approvals import EMAIL, Ask, JournalRefused, Ledger, nothing_to_fulfil, plan_of, plan_sha256, public
+from .tokens import token_reason
 
 HEAD = "convergence.runs"
 SCHEMA = "convergence-run/1"
@@ -384,7 +385,7 @@ class Runs:
         try:
             machine = self.engine.machine(run.repository, run.unit, run.mode, run.modes, ask.requester.name)
         except Exception as e:  # noqa: BLE001 - said on the run's page
-            machine = f"pubdeploy machine could not run ({type(e).__name__})"
+            machine = f"pubdeploy machine could not run ({token_reason(e)})"
         if isinstance(machine, str):
             self._finish(run, "failed", machine)
             return

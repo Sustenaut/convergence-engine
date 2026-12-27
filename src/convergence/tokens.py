@@ -53,6 +53,28 @@ CORPUS_REPOSITORY = "publet-corpus"  # the parent corpus a release Job builds ag
 REUSE_SECONDS = 45 * 60
 
 
+def token_reason(error: Exception) -> str:
+    """Why something the engine was to start could not, for the page it is said on: GitHub's own answer
+    where it gave no token; of any other error only its kind, as its text may hold more than a page should."""
+    if getattr(error, "plugin", "") != PLUGIN:
+        return type(error).__name__
+    detail = str(getattr(error, "detail", ""))
+    said = f"GitHub gave the engine no token for it: {detail}"
+    # A 401 is the App's key or the clock, and no answer, a 5xx or a 429 is GitHub's: neither is about permissions.
+    if detail.startswith(("HTTP 403", "HTTP 422")):
+        said += ". The App's permissions on GitHub may be fewer than github-app.json's"
+    return said
+
+
+def answer(response: Any) -> str:
+    """GitHub's refusal of a token: the status, and its message where it gave one."""
+    try:
+        said = " ".join(str(response.json().get("message") or "").split()).rstrip(".")
+    except (ValueError, AttributeError):
+        said = ""
+    return f"HTTP {response.status}" + (f", {said[:150]}" if said else "")
+
+
 class Tokens:
     def __init__(self, caller: Any, app_id: str, private_key: str, installation_id: str,
                  sign: Callable[[str, str, int], str] | None = None, clock: Callable[[], float] = time.time):
@@ -72,7 +94,7 @@ class Tokens:
              "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
             body))
         if not response.ok:
-            raise Refused(PLUGIN, "mint-in-app", f"HTTP {response.status}")
+            raise Refused(PLUGIN, "mint-in-app", answer(response))
         return response.json()["token"]
 
     def read(self) -> str:
