@@ -166,7 +166,8 @@ def state(world: SimpleNamespace, datatable: list[list[str]]) -> None:
     repos["shop"].update(deploy=True, variables={"A": "1"})
     world.github.main = {"owner": "Sustenaut", "repos": repos}
     world.github.configs = {"tool": {"protect": {"checks": ["ci / passed"], "tags": False}}}
-    world.repositories.seen = {STATE: Seen(branch="main", pushed=NOW, commit="c", subject="s", state=copy.deepcopy(world.github.main))}
+    world.repositories.seen = {STATE: Seen(branch="main", pushed=NOW, commit="c", subject="s", state=copy.deepcopy(world.github.main)),
+                               **{f"Sustenaut/{name}": Seen(branch="main", pushed=NOW, commit="c", subject="s") for name in repos}}
 
 
 @given("nothing else")
@@ -197,6 +198,17 @@ def taken_off(world: SimpleNamespace) -> None:
 @given("the file has a key that pubfleet refuses")
 def odd(world: SimpleNamespace) -> None:
     world.github.main["odd"] = 1
+
+
+@given('merging "shop" applies Terraform')
+def terraform(world: SimpleNamespace) -> None:
+    text = "jobs:\n  apply:\n    uses: Sustenaut/pubhost/.github/workflows/terraform.yml@v1\n"
+    world.repositories.seen["Sustenaut/shop"].texts["blob"] = text
+
+
+@given('the engine has not read "shop"')
+def shop_not_read(world: SimpleNamespace) -> None:
+    del world.repositories.seen["Sustenaut/shop"]
 
 
 @given("the engine has not read the file")

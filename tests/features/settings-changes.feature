@@ -45,6 +45,8 @@ Feature: Changing what is switched on for a repository, from the console
         | "shop" was taken off the file since       | shop | board=off           | shop is in no state.json any more            |
         | the file has a key that pubfleet refuses  | shop | board=off           | The file would not be sound: odd             |
         | "tool" has no protect block               | tool | protect=on          | Main can't be protected:                     |
+        | merging "shop" applies Terraform          | shop | queue=on            | applies Terraform, which is left to a person |
+        | the engine has not read "shop"            | shop | queue=on            | What a merge does in shop is not read yet    |
         | GitHub gives no pubrules.json             | tool | protect=on          | GitHub did not give its pubrules.json        |
 
     Scenario: Before the file is read, the job says so
