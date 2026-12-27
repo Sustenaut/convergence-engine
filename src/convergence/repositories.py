@@ -1,11 +1,16 @@
-"""What each repository's main says it has: its jobs, as pub* packages declare them, and its released
-versions, read from GitHub without cloning it.
+"""What each repository's main says it has: its jobs, as pub* packages declare them, the package it
+releases with what waits (packages.py), and its released versions, read from GitHub without cloning it.
 
 The repositories are the ones the state repositories' state.json names and the engine's App can see.
 A look (every EVERY seconds) asks GitHub for the App's repositories, in one call a hundred, and reads
-again only one that was pushed to since, or within SETTLES (a release follows its tag): main's
-commit, then at that commit pubrules.json and each workflow whose blob is not known, and the
-releases where a job asks for one.
+again only one that was pushed to since, or within SETTLES (a release follows its tag), or that it
+could not read last time, or whose newest release is not published yet: main's
+commit, then at that commit each file it needs whose blob is not known (pubrules.json, the
+workflows, and what packages.py asks for), and the releases where a job or a package has them (the tags, where one repository releases several).
+
+A release starts its publishing workflow by itself, so of each job that publishes a version again a
+look also reads the newest release's own run. One that failed is read at each look, since a person
+may run it again on GitHub.
 
 Which jobs those are is `pubrules.api.repository_jobs`' answer, through the hooks of the pub*
 packages this engine pins (pubrules, pubdeploy). They get texts alone: nothing of a repository's is
@@ -28,6 +33,7 @@ from urllib.parse import quote
 
 from pubrules.api import repository_jobs
 
+from . import packages
 from .dispatches import epoch
 
 STATE = "state.json"
@@ -45,10 +51,14 @@ class Seen:
     branch: str
     commit: str
     subject: str  # the commit's first line
+    private: bool = False
     jobs: list[dict[str, Any]] = field(default_factory=list)
     versions: list[str] = field(default_factory=list)
     said: list[str] = field(default_factory=list)  # hooks that failed on it
-    texts: dict[str, str] = field(default_factory=dict)  # what the jobs were read from, by blob
+    releases: packages.Releases | None = None  # what it releases, when it is public
+    tags: list[str] = field(default_factory=list)  # every tag, where it releases several packages
+    published: dict[str, dict[str, str]] = field(default_factory=dict)  # by job: the newest release's own run
+    texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
 
 
 class Repositories:
@@ -62,16 +72,19 @@ class Repositories:
         self.engine, self.get, self.log, self.clock = engine, get, log, clock
         self.seen: dict[str, Seen] = {}
         self.unread: dict[str, str] = {}  # what can't be read now -> why
+        # The ones a release wave reads: governed, and public. None before GitHub first listed them.
+        self.waves: frozenset[str] | None = None
         self.lock = threading.Lock()  # a look of the loop's, and one a start asks for
 
-    def declared(self) -> set[str]:
-        """The repositories of every state repository's state.json, OWNER/NAME each."""
-        found: set[str] = set()
+    def declared(self) -> dict[str, bool]:
+        """The repositories of every state repository's state.json, OWNER/NAME each, and whether it
+        governs them."""
+        found: dict[str, bool] = {}
         for state in self.engine.settings.states:
             try:
                 read = json.loads((self.engine.clones.path(state) / STATE).read_text(encoding="utf-8"))
-                found |= {f"{read['owner']}/{name}" for name in read["repos"]}
-            except (OSError, ValueError, KeyError, TypeError):
+                found |= {f"{read['owner']}/{name}": roles.get("govern") is True for name, roles in read["repos"].items()}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue  # not cloned yet, or the engine's own round says what is wrong with it
         return found
 
@@ -84,14 +97,16 @@ class Repositories:
             with self.lock:
                 self.unread = {**self.unread, "GitHub": type(e).__name__}
             return
-        there = declared & set(shown)
+        there = declared.keys() & shown.keys()
         with self.lock:
+            self.waves = frozenset(slug for slug in there if declared[slug] and not shown[slug].get("private"))
             self.seen = {slug: seen for slug, seen in self.seen.items() if slug in there}
             self.unread = {slug: why for slug, why in self.unread.items() if slug in there}
         for slug in sorted(there):
             pushed, before = str(shown[slug].get("pushed_at") or ""), self.seen.get(slug)
-            if before is None or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES:
-                self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed)
+            if (before is None or slug in self.unread or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES
+                    or any(run["state"] != "success" for run in before.published.values())):
+                self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed, bool(shown[slug].get("private")))
 
     def _shown(self) -> dict[str, dict[str, Any]]:
         """The App's repositories that are not archived, by OWNER/NAME."""
@@ -104,10 +119,10 @@ class Repositories:
                 return found
             page += 1
 
-    def look(self, slug: str, branch: str, pushed: str) -> None:
+    def look(self, slug: str, branch: str, pushed: str, private: bool) -> None:
         """Reads one repository again."""
         try:
-            now = self._read(slug, branch, pushed, self.seen.get(slug))
+            now = self._read(slug, branch, pushed, private, self.seen.get(slug))
             with self.lock:
                 self.seen = {**self.seen, slug: now}
                 self.unread = {other: why for other, why in self.unread.items() if other != slug}
@@ -126,33 +141,68 @@ class Repositories:
         found = self.get(f"/repos/{slug}/releases/tags/v{quote(version, safe='')}")
         return found is not None and not found.get("draft")
 
-    def _read(self, slug: str, branch: str, pushed: str, before: Seen | None) -> Seen:
+    def _read(self, slug: str, branch: str, pushed: str, private: bool, before: Seen | None) -> Seen:
         commit, subject = self.head(slug, branch)
-        if before is not None and before.commit == commit:
-            jobs, said, texts = before.jobs, before.said, before.texts
+        if before is not None and before.commit == commit and before.private == private:
+            jobs, said, releases, texts = before.jobs, before.said, before.releases, before.texts
         else:
-            jobs, said, texts = self._jobs(slug, commit, before.texts if before else {})
+            jobs, said, releases, texts = self._holds(slug, commit, private, before.texts if before else {})
         versions = []
-        if any(asked["values"] == "releases" for job in jobs for asked in job["inputs"]):
+        if releases is not None or any(asked["values"] == "releases" for job in jobs for asked in job["inputs"]):
             versions = [m[1] for r in self.get(f"/repos/{slug}/releases?per_page=30") or []
                         if (m := RELEASE.fullmatch(r["tag_name"])) and not r.get("draft") and not r.get("prerelease")]
-        return Seen(pushed, branch, commit, subject, jobs, versions[:VERSIONS], said, texts)
+        tags = self._tags(slug) if releases is not None and not releases.alone else []
+        return Seen(pushed, branch, commit, subject, private, jobs, versions[:VERSIONS], said, releases, tags,
+                    self._published(slug, jobs, versions[0]) if versions else {}, texts)
 
-    def _jobs(self, slug: str, commit: str,
-              known: dict[str, str]) -> tuple[list[dict[str, Any]], list[str], dict[str, str]]:
-        """What the packages declare of the repository at this commit, and the texts that say so,
-        by blob: those of `known` are not read again."""
-        tree = self.get(f"/repos/{slug}/git/trees/{commit}?recursive=1")["tree"]
-        files = {f["path"]: f["sha"] for f in tree if f["type"] == "blob"}
+    def _published(self, slug: str, jobs: list[dict[str, Any]], version: str) -> dict[str, dict[str, str]]:
+        """The run that this release started of each workflow that publishes one, as GitHub has it."""
+        found = {}
+        for job in jobs:
+            if job["area"] != packages.AREA or not any(asked["values"] == "releases" for asked in job["inputs"]):
+                continue
+            read = self.get(f"/repos/{slug}/actions/workflows/{quote(job['workflow'].rpartition('/')[2])}/runs"
+                            f"?event=release&branch=v{version}&per_page=1") or {}
+            for run in read.get("workflow_runs") or []:
+                found[job["id"]] = {"version": version, "state": str(run.get("conclusion") or run["status"]),
+                                    "url": str(run["html_url"]), "at": str(run.get("run_started_at") or run["created_at"])}
+        return found
+
+    def _tags(self, slug: str) -> list[str]:
+        found: list[str] = []
+        page = 1
+        while True:
+            some = self.get(f"/repos/{slug}/tags?per_page=100&page={page}")
+            found += [str(tag["name"]) for tag in some]
+            if len(some) < 100:
+                return found
+            page += 1
+
+    def _holds(self, slug: str, commit: str, private: bool, known: dict[str, str]) \
+            -> tuple[list[dict[str, Any]], list[str], packages.Releases | None, dict[str, str]]:
+        """The jobs the packages declare of the repository at this commit, what they said is wrong,
+        what it releases, and the texts read, by blob: one of `known` is not read again."""
+        tree = self.get(f"/repos/{slug}/git/trees/{commit}?recursive=1")
+        if tree.get("truncated"):
+            raise RuntimeError("GitHub left files out of the tree")  # what is not named may still be there
+        files = {f["path"]: f["sha"] for f in tree["tree"] if f["type"] == "blob"}
+        texts: dict[str, str] = {}
+
+        def text(path: str) -> str:
+            blob = files[path]
+            if blob not in texts:
+                texts[blob] = known[blob] if blob in known else self._text(slug, blob)
+            return texts[blob]
+
+        releases = None if private else packages.read(slug, set(files), text)
         if "pubrules.json" not in files:
-            return [], [], {}
-        read = {path: blob for path, blob in files.items() if path == "pubrules.json" or WORKFLOW.fullmatch(path)}
-        texts = {blob: known[blob] if blob in known else self._text(slug, blob) for blob in read.values()}
+            return [], [], releases, texts
         try:
-            config = json.loads(texts[read.pop("pubrules.json")])
+            config = json.loads(text("pubrules.json"))
         except ValueError:
-            return [], ["pubrules.json is not JSON"], texts
-        return *repository_jobs(config, {path: texts[blob] for path, blob in read.items()}), texts
+            return [], ["pubrules.json is not JSON"], releases, texts
+        jobs, said = repository_jobs(config, {path: text(path) for path in files if WORKFLOW.fullmatch(path)})
+        return jobs, said, releases, texts
 
     def _text(self, slug: str, blob: str) -> str:
         found = self.get(f"/repos/{slug}/git/blobs/{blob}")

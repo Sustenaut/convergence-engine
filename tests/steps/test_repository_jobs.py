@@ -1,5 +1,6 @@
-"""Steps for the jobs of repositories (repository-jobs.feature): GitHub's REST answers and the
-dispatches faked, the journal in memory, the pub* packages' own hooks asked."""
+"""Steps for the jobs of repositories (repository-jobs.feature) and their packages (packages.feature):
+GitHub's REST answers and the dispatches faked, the journal in memory, the pub* packages' own hooks
+asked."""
 
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from convergence.page import create_app
 from convergence.repojobs import RepositoryJobs
 from convergence.repositories import Repositories
 
-scenarios("repository-jobs.feature")
+scenarios("repository-jobs.feature", "packages.feature")
 
 APP = "sustenaut-convergence"
 OWNER = "Sustenaut"
@@ -45,13 +46,13 @@ class GitHub:
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
-            config=config, workflows=workflows, archived=False, pushed=NOW, commit="c" * 8, subject="Start",
+            config=config, workflows=workflows, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
             releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
 
     def files(self, slug: str) -> dict[str, str]:
         found = self.repositories[slug]
         files = {f".github/workflows/{name}": text for name, text in found.workflows.items()}
-        return files | ({"pubrules.json": found.config} if found.config else {}) | {"README.md": "# It"}
+        return files | ({"pubrules.json": found.config} if found.config else {}) | {"README.md": "# It"} | found.files
 
     def get(self, path: str) -> Any:
         self.asked.append(path)
@@ -59,7 +60,8 @@ class GitHub:
             raise RuntimeError("GitHub said 502")
         if path.startswith("/installation/repositories"):
             page = int(path.rpartition("=")[2])
-            some = [{"full_name": slug, "default_branch": "main", "pushed_at": r.pushed, "archived": r.archived}
+            some = [{"full_name": slug, "default_branch": "main", "pushed_at": r.pushed, "archived": r.archived,
+                     "private": r.private}
                     for slug, r in self.repositories.items()]
             return {"repositories": some[(page - 1) * 100:page * 100]}
         _, _, owner, name, rest = path.split("/", 4)
@@ -69,13 +71,18 @@ class GitHub:
         if rest == "commits/main":
             return {"sha": found.commit, "commit": {"message": f"{found.subject}\n\nWhy."}}
         if rest.startswith("git/trees/"):
-            return {"tree": [{"path": ".github", "type": "tree", "sha": "t"},
+            return {"truncated": found.truncated, "tree": [{"path": ".github", "type": "tree", "sha": "t"},
                              *({"path": p, "type": "blob", "sha": hashlib.sha1(text.encode()).hexdigest()}
                                for p, text in self.files(slug).items())]}
         if rest.startswith("git/blobs/"):
             return {"content": base64.b64encode(blobs[rest.rpartition("/")[2]].encode()).decode()}
         if rest.startswith("releases/tags/"):
             return next((r for r in found.releases if r["tag_name"] == rest.rpartition("/")[2]), None)
+        if rest.startswith("tags?per_page=100&page="):
+            page = int(rest.rpartition("=")[2])
+            return [{"name": tag} for tag in found.tags[(page - 1) * 100:page * 100]]
+        if rest.startswith("actions/workflows/wheel.yml/runs?event=release&branch="):
+            return {"workflow_runs": [run for run in found.published if f"&branch={run['head_branch']}&" in rest][:1]}
         assert rest == "releases?per_page=30", path
         return found.releases[::-1]
 
@@ -105,7 +112,7 @@ def world(tmp_path: Path) -> SimpleNamespace:
     engine = SimpleNamespace(settings=SimpleNamespace(states=[f"{OWNER}/release-state"]),
                              clones=SimpleNamespace(path=lambda slug: tmp_path))
     world = SimpleNamespace(github=GitHub(), ledger=Ledger(), engine=engine, state=tmp_path / "state.json",
-                            named={}, lines=[], now=epoch(NOW), jobs={}, problem="", response=None, run="")
+                            named={}, lines=[], now=epoch(NOW), jobs={}, problem="", response=None, run="", fleet_runs=None, starts=[])
     world.repositories = Repositories(engine, world.github.get, log=world.lines.append, clock=lambda: world.now)
     _start(world)
     return world
@@ -117,8 +124,8 @@ def _start(world: SimpleNamespace) -> None:
     world.runner.start()
 
 
-def _name(world: SimpleNamespace, name: str) -> None:
-    world.named[name] = {}
+def _name(world: SimpleNamespace, name: str, *, govern: bool = False) -> None:
+    world.named[name] = {"govern": govern}
     world.state.write_text(json.dumps({"owner": OWNER, "repos": world.named}))
 
 
@@ -132,8 +139,9 @@ def _of(world: SimpleNamespace, name: str) -> SimpleNamespace:
 def _asks(world: SimpleNamespace, method: str, path: str, **sent: Any) -> Any:
     passed_on = SimpleNamespace(at_console=lambda bearer: SimpleNamespace(name=WHO, groups=("convergence",)))
     client = TestClient(create_app(world.engine, None, SimpleNamespace(asks={}, runs=None), passed_on,
-                                   clock=lambda: world.now, repository_jobs=world.runner))
-    world.response = client.request(method, f"/console/jobs{path}", **sent)
+                                   clock=lambda: world.now, repository_jobs=world.runner,
+                                   fleet_runs=world.fleet_runs))
+    world.response = client.request(method, path if path.startswith("/console") else f"/console/jobs{path}", **sent)
     return world.response.json()
 
 
@@ -256,6 +264,7 @@ def moves(world: SimpleNamespace, name: str, commit: str, subject: str) -> None:
 
 
 @given("an hour passed since anyone pushed")
+@when("an hour passed since anyone pushed")
 def hour(world: SimpleNamespace) -> None:
     world.now += 3700
     world.github.asked.clear()
@@ -264,6 +273,11 @@ def hour(world: SimpleNamespace) -> None:
 @given(parsers.parse('GitHub refuses "{name}"'))
 def refuses(world: SimpleNamespace, name: str) -> None:
     world.github.refused = f"{OWNER}/{name}"
+
+
+@when("GitHub refuses nothing any more")
+def refuses_none(world: SimpleNamespace) -> None:
+    world.github.refused = ""
 
 
 @given("GitHub answers nothing")
@@ -428,3 +442,187 @@ def refused(world: SimpleNamespace, why: str) -> None:
 @then(parsers.parse("the journal was written {count:d} times"))
 def written(world: SimpleNamespace, count: int) -> None:
     assert len(world.ledger.documents) == count
+
+
+# --- The packages
+
+
+def _needing(name: str, needs: list[str]) -> str:
+    return f'[project]\nname = "{name}"\ndependencies = {json.dumps(needs)}\n'
+
+
+@given("these repositories release a package")
+def releasing(world: SimpleNamespace, datatable: list[list[str]]) -> None:
+    for repository, package, released, needs in datatable[1:]:
+        _name(world, repository, govern=True)
+        world.github.add(repository, "{}", {}, [released] if released else [])
+        world.github.repositories[f"{OWNER}/{repository}"].files = {
+            "release.json": json.dumps({"name": package, "package": f"pkg.{package}", "corpus": "corpus"}),
+            "pyproject.toml": _needing(package, [needs] if needs else [])}
+
+
+@given(parsers.parse('"{name}" needs "{other}" too'))
+def needs_too(world: SimpleNamespace, name: str, other: str) -> None:
+    _of(world, name).files["pyproject.toml"] = _needing(name, [other])
+
+
+@given(parsers.parse('"{name}" has the change "{category}: {change}"'))
+def changed(world: SimpleNamespace, name: str, category: str, change: str) -> None:
+    files = _of(world, name).files
+    files[f"corpus/publets/pkg.{name}/unreleased/{len(files)}.json"] = json.dumps(
+        {"category": category, "change": change})
+
+
+@given(parsers.parse('"{name}" is private'))
+def private(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).private = True
+
+
+@given(parsers.parse('"{name}" has no release.json'))
+def no_release(world: SimpleNamespace, name: str) -> None:
+    del _of(world, name).files["release.json"]
+
+
+@given(parsers.parse('"{name}" has a {file} of "{text}"'))
+def holds(world: SimpleNamespace, name: str, file: str, text: str) -> None:
+    path = f"corpus/publets/pkg.{name}/unreleased/1.json" if file == "change row" else file
+    _of(world, name).files[path] = text
+
+
+@given(parsers.parse('"{name}" is not governed'))
+def not_governed(world: SimpleNamespace, name: str) -> None:
+    _name(world, name)
+
+
+@given(parsers.parse('GitHub leaves files out of the tree of "{name}"'))
+def truncated(world: SimpleNamespace, name: str) -> None:
+    _of(world, name).truncated = True
+
+
+@given(parsers.parse('"{name}" releases "{root}" by v, and "{crate}", with {count:d} other tags'))
+def several(world: SimpleNamespace, name: str, root: str, crate: str, count: int) -> None:
+    found = _of(world, name)
+    found.files["release.json"] = json.dumps({"corpus": "corpus", "packages": [
+        {"name": root, "package": f"pkg.{root}", "tag-prefix": "v"}, {"name": crate, "package": f"pkg.{crate}"}]})
+    found.tags = [f"other-v0.0.{n}" for n in range(count)] + [f"{crate}-v0.9.0", f"{crate}-v0.10.0", "v1.2.0"]
+
+
+@given(parsers.parse('in "{repository}", "{name}" has the change "{category}: {change}"'))
+def changed_in(world: SimpleNamespace, repository: str, name: str, category: str, change: str) -> None:
+    _of(world, repository).files[f"corpus/publets/pkg.{name}/unreleased/1.json"] = json.dumps(
+        {"category": category, "change": change})
+
+
+@given(parsers.parse('"{name}" can publish its wheel'))
+def can_publish(world: SimpleNamespace, name: str) -> None:
+    found = _of(world, name)
+    found.config, found.workflows = json.dumps({"kind": "python"}), {"wheel.yml": wheel.render({"pypi": True}, [])}
+
+
+@given(parsers.parse('the release {version} of "{name}" started its publishing, now "{state}"'))
+@when(parsers.parse('the release {version} of "{name}" started its publishing, now "{state}"'))
+def publishing(world: SimpleNamespace, version: str, name: str, state: str) -> None:
+    ended = state not in ("queued", "in_progress")
+    world.github.repositories[f"{OWNER}/{name}"].published = [
+        {"head_branch": f"v{version}", "status": "completed" if ended else state, "conclusion": state if ended else None,
+         "html_url": f"https://github.com/{OWNER}/{name}/actions/runs/5", "created_at": NOW, "run_started_at": NOW}]
+
+
+@then(parsers.parse('publishing "{name}" is "{state}", at version "{version}", by run {number:d}'))
+def published(world: SimpleNamespace, name: str, state: str, version: str, number: int) -> None:
+    [run] = world.packages[name]["published"]
+    assert (run["state"], run["version"], run["workflow"]) == (state, version, "wheel.yml")
+    assert run["url"].endswith(f"/actions/runs/{number}")
+
+
+@then(parsers.parse('nothing is known of publishing "{name}"'))
+def not_published(world: SimpleNamespace, name: str) -> None:
+    assert world.packages[name]["published"] == []
+
+
+@when(parsers.parse('the engine restarts and has read only "{name}"'))
+@when("the engine restarts and has read nothing")
+def restarted(world: SimpleNamespace, name: str = "") -> None:
+    """As a request finds it during the first look."""
+    whole = world.repositories
+    world.repositories = Repositories(world.engine, world.github.get, log=world.lines.append, clock=lambda: world.now)
+    if name:
+        slug = f"{OWNER}/{name}"
+        world.repositories.waves = whole.waves
+        world.repositories.look(slug, "main", _of(world, name).pushed, False)
+    _start(world)
+
+
+@when("the console reads the packages")
+def reads(world: SimpleNamespace) -> None:
+    read = _asks(world, "GET", "/console/releases")
+    world.packages, world.problem = {p["name"]: p for p in read["packages"]}, read["problem"]
+    world.starts = read["jobs"]
+
+
+@when("a console of an engine without them reads the packages")
+def reads_none(world: SimpleNamespace) -> None:
+    world.runner = None
+    reads(world)
+
+
+@then(parsers.re(r'the packages are "(?P<names>[^"]*)"'))
+def packages_are(world: SimpleNamespace, names: str) -> None:
+    assert ", ".join(world.packages) == names
+
+
+@then(parsers.parse('"{name}" is at "{version}" and "{new}" has no version yet'))
+def at_version(world: SimpleNamespace, name: str, version: str, new: str) -> None:
+    assert (world.packages[name]["version"], world.packages[new]["version"]) == (version, "")
+
+
+@then("nothing waits in any wave")
+def nothing_waits(world: SimpleNamespace) -> None:
+    assert [(p["waits"], p["wave"], p["after"]) for p in world.packages.values()] == [([], None, [])] * 3
+
+
+@then(parsers.parse('"{name}" waits with "{changes}"'))
+def waits_with(world: SimpleNamespace, name: str, changes: str) -> None:
+    assert ", ".join(f"{w['category']}: {w['change']}" for w in world.packages[name]["waits"]) == changes
+
+
+@then(parsers.re(r'"(?P<name>[^"]+)" has the internal changes "(?P<changes>[^"]*)"'))
+def internal(world: SimpleNamespace, name: str, changes: str) -> None:
+    assert ", ".join(w["change"] for w in world.packages[name]["internal"]) == changes
+
+
+@then(parsers.parse('"{name}" is at "{version}", and is released by hand'))
+def by_hand(world: SimpleNamespace, name: str, version: str) -> None:
+    assert (world.packages[name]["version"], world.packages[name]["by_hand"]) == (version, True)
+
+
+@then(parsers.re(r'"(?P<name>[^"]+)" is in wave (?P<wave>\d+), after "(?P<after>[^"]*)"'))
+def in_wave(world: SimpleNamespace, name: str, wave: str, after: str) -> None:
+    assert (world.packages[name]["wave"], ", ".join(world.packages[name]["after"])) == (int(wave), after)
+
+
+@then(parsers.parse('"{name}" is in no wave'))
+def in_no_wave(world: SimpleNamespace, name: str) -> None:
+    assert world.packages[name]["wave"] is None
+
+
+@then(parsers.parse('"{name}" offers "{job}" of "{place}"'))
+def offers_job(world: SimpleNamespace, name: str, job: str, place: str) -> None:
+    assert world.packages[name]["jobs"] == [{"id": job, "values": {"repository": place}}]
+
+
+@then(parsers.parse('"{name}" offers no job'))
+def offers_none(world: SimpleNamespace, name: str) -> None:
+    assert world.packages[name]["jobs"] == []
+
+
+@given(parsers.parse('the fleet runs are "{one}" by {its} and "{other}" by {others}'))
+def fleet_runs(world: SimpleNamespace, one: str, its: str, other: str, others: str) -> None:
+    runs = [{"name": name, "workflow": f"{OWNER}/controlplane/.github/workflows/{file}"}
+            for name, file in ((one, its), (other, others))]
+    world.fleet_runs = SimpleNamespace(view=lambda: runs)
+
+
+@then(parsers.parse('the jobs that release more than one are "{names}"'))
+def starts_are(world: SimpleNamespace, names: str) -> None:
+    assert ", ".join(world.starts) == names

@@ -82,6 +82,15 @@ Feature: The jobs of repositories, at the console
       Then they are "repository.data.ingest, repository.deploy-again, repository.publish-wheel"
       And it is said that "Sustenaut/shop could not be read (RuntimeError)."
 
+    Scenario: One that could not be read is looked at again, though nobody pushed since
+      Given GitHub refuses "shop"
+      When the engine looks again
+      And an hour passed since anyone pushed
+      And GitHub refuses nothing any more
+      And the engine looks again
+      And the console lists the jobs of repositories
+      Then nothing is said to be wrong
+
     Scenario: GitHub does not answer at all, then does
       Given GitHub answers nothing
       When the engine looks again
