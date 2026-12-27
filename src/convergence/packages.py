@@ -39,6 +39,7 @@ PATH = "/console/releases"
 RELEASE = "release.json"
 WAVE = WORKFLOW.rpartition("/")[2]  # the workflow a wave is a run of
 INTERNAL = "internal"  # the category of a change that nothing users run shows
+DUE = "due"  # where a fleet run's `asks` takes the name of a package that is due (pubfleet.fleet_runs.PLACES)
 AREA = "releases"  # the area of the jobs a package offers here
 
 
@@ -128,9 +129,8 @@ def forecast(releases: Mapping[str, Releases]) -> tuple[dict[str, int], dict[str
     return taken, after
 
 
-def document(repositories: Any, jobs: Any, starts: list[str]) -> dict[str, Any]:
-    """What the console shows, from the last looks (repositories.py) and the repositories' jobs
-    (repojobs.py). `starts` are the ids of the jobs that release more than one."""
+def _looked(repositories: Any) -> tuple[dict[str, Any], dict[str, Releases], list[str]]:
+    """What a wave reads as it was last seen, what each repository releases, and what is not known."""
     of_waves, unread, looks = repositories.waves, repositories.unread, repositories.seen
     seen = {slug: s for slug, s in looks.items() if slug in (of_waves or ()) and s.releases is not None}
     releases = {slug: s.releases for slug, s in seen.items()}
@@ -141,19 +141,35 @@ def document(repositories: Any, jobs: Any, starts: list[str]) -> dict[str, Any]:
         said.append("The repositories are not read yet.")
     elif missing := sorted(of_waves - looks.keys() - unread.keys()):  # just after a start
         said.append(f"{len(missing)} of {len(of_waves)} repositories are not read yet.")
+    return seen, releases, said
+
+
+def due(repositories: Any) -> list[str]:
+    """The packages the next wave would take, by name: none while something can't be read."""
+    _, releases, said = _looked(repositories)
+    return [] if said else sorted(releases[slug].packages[0].name for slug, wave in forecast(releases)[0].items() if wave == 1)
+
+
+def document(repositories: Any, jobs: Any, starts: dict[str, list[str]]) -> dict[str, Any]:
+    """What the console shows, from the last looks (repositories.py) and the repositories' jobs
+    (repojobs.py). `starts` are the jobs that release more than one, by id, each with its inputs that
+    may name one package."""
+    seen, releases, said = _looked(repositories)
     taken, after = ({}, {}) if said else forecast(releases)
     rows = []
     for slug, r in releases.items():
         for p in r.packages:
             versions = seen[slug].versions
+            alone = [{"id": id_, "values": dict.fromkeys(names, p.name)} for id_, names in starts.items()
+                     if names and taken.get(slug) == 1]
             rows.append({
                 "name": p.name, "repository": slug, "by_hand": not r.alone, "waits": p.waits, "internal": p.internal,
                 "version": (versions[0] if versions else "") if r.alone else newest(seen[slug].tags, p.prefix),
                 "wave": taken.get(slug), "after": after.get(slug, []),
                 # The versions a job offers are the vX.Y.Z ones, so of several packages it is that one's.
-                "jobs": jobs.of(slug, AREA) if p.prefix == "v" else [],
+                "jobs": alone + (jobs.of(slug, AREA) if p.prefix == "v" else []),
                 "published": jobs.published(slug) if p.prefix == "v" else []})
-    return {"format": FORMAT, "problem": " ".join(said), "jobs": starts,
+    return {"format": FORMAT, "problem": " ".join(said), "jobs": list(starts),
             "packages": sorted(rows, key=lambda row: (row["name"], row["repository"]))}
 
 
@@ -162,8 +178,8 @@ def add(app: FastAPI, sources: Any, headers: dict[str, str]) -> None:
     def packages() -> JSONResponse:
         """page.py's gate has checked who asks."""
         jobs, fleet_runs = sources.repository_jobs, sources.fleet_runs
-        starts = [f"fleet-run.{run['name']}" for run in (fleet_runs.view() if fleet_runs is not None else [])
-                  if run["workflow"].endswith(f"/{WAVE}")]
+        starts = {f"fleet-run.{run['name']}": [name for name, place in run["asks"].items() if place == DUE]
+                  for run in (fleet_runs.view() if fleet_runs is not None else []) if run["workflow"].endswith(f"/{WAVE}")}
         if jobs is None:
-            return JSONResponse({"format": FORMAT, "problem": "", "jobs": starts, "packages": []}, headers=headers)
+            return JSONResponse({"format": FORMAT, "problem": "", "jobs": list(starts), "packages": []}, headers=headers)
         return JSONResponse(document(jobs.repositories, jobs, starts), headers=headers)

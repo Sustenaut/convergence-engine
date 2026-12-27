@@ -179,3 +179,48 @@ Feature: The packages, and what waits to be released
     Given the fleet runs are "nightly" by fleet-nightly.yml and "wave" by release-wave.yml
     When the console reads the packages
     Then the jobs that release more than one are "fleet-run.wave"
+
+  Scenario: One package of the next wave is released by itself
+    Given a wave may be asked for one package that is due
+    And "base" has the change "added: One"
+    And "shop" has the change "added: Carts"
+    When the engine looks again
+    And the console reads the packages
+    Then "base" can be released by itself, by "fleet-run.wave"
+    And "shop" can't be released by itself
+    When the console lists the jobs of repositories
+    Then "fleet-run.wave" offers "every package that is due, base" for "package"
+    When the console starts "fleet-run.wave" with "package=base"
+    Then GitHub started "release-wave.yml" of "Sustenaut/controlplane" on "main" with '{"package": "base"}'
+    And the newest run is "Fleet run wave of base"
+
+  Scenario: A wave of every package names none
+    Given a wave may be asked for one package that is due
+    When the console starts "fleet-run.wave" with "package=*"
+    Then GitHub started "release-wave.yml" of "Sustenaut/controlplane" on "main" with '{}'
+    And the newest run is "Fleet run wave"
+
+  Scenario: A package that is not due when Start is pressed is refused
+    Given a wave may be asked for one package that is due
+    When the console starts "fleet-run.wave" with "package=shop"
+    Then it is refused: "Release: choose one of every package that is due"
+    And GitHub started nothing
+
+  Scenario: A start that failed is tried again for the same package, while it is due
+    Given a wave may be asked for one package that is due
+    And "base" has the change "added: One"
+    When the engine looks again
+    And GitHub refuses that start of "fleet-run.wave" with "package=base"
+    And the console asks that run "again"
+    Then GitHub started "release-wave.yml" of "Sustenaut/controlplane" on "main" with '{"package": "base"}'
+
+  Scenario: Nor is it tried again for a package that was released meanwhile
+    Given a wave may be asked for one package that is due
+    And "base" has the change "added: One"
+    When the engine looks again
+    And GitHub refuses that start of "fleet-run.wave" with "package=base"
+    And "base" has nothing more to release
+    And the engine looks again
+    And the console asks that run "again"
+    Then it is refused: "Release: choose one of every package that is due"
+    And GitHub started nothing
