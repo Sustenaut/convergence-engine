@@ -222,6 +222,11 @@ def review_silent(ww: WaveWorld) -> None:
     ww.gh.silent.add(PENDING)
 
 
+@given("GitHub fails at the approval")
+def review_failed(ww: WaveWorld) -> None:
+    ww.gh.fails[PENDING] = 502
+
+
 @given("GitHub's record can't be read")
 def record_unread(ww: WaveWorld) -> None:
     ww.gh.silent.add(f"{RUN}/approvals")
@@ -242,9 +247,16 @@ def grant_stays(ww: WaveWorld) -> None:
     ww.gh.answer("DELETE", GRANT, 500, {"message": "no"})
 
 
-@given("GitHub refuses the code")
-def code_refused(ww: WaveWorld) -> None:
-    ww.gh.answer("POST", TRADE, 200, {"error": "bad_verification_code"})
+@given(parsers.parse('GitHub gives no token: "{answer}"'))
+def no_token(ww: WaveWorld, answer: str) -> None:
+    if answer == "no answer":
+        ww.gh.silent.add(TRADE)
+    elif answer == "a page that is no JSON":
+        ww.gh.answer("POST", TRADE, 404, b"<html>")
+    elif answer == "a failure":
+        ww.gh.fails[TRADE] = 503
+    else:
+        ww.gh.answer("POST", TRADE, 200, {"error": answer, "error_description": f"{CODE} {SECRET}"})
 
 
 @given("the App's secret can't be read")
@@ -378,6 +390,11 @@ def got_approval(ww: WaveWorld, me: SimpleNamespace) -> None:
     trade = next(c["body"] for c in ww.gh.calls if c["path"] == TRADE)
     assert trade == {"client_id": CLIENT, "client_secret": SECRET, "code": CODE, "code_verifier": me.verifiers[0],
                      "redirect_uri": f"{CONSOLE}/releases/approved", "repository_id": "77"}
+
+
+@then(parsers.parse('the log says "{said}"'))
+def logged(ww: WaveWorld, said: str) -> None:
+    assert [line for line in ww.rel.lines if line.endswith(said)]
 
 
 @then("GitHub got no approval")

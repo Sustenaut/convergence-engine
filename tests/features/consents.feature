@@ -2,7 +2,8 @@ Feature: A release wave approved in the console, by a person as themselves
   GitHub asks the person to authorise the App "Sustenaut console approvals", every time. The engine
   trades GitHub's code for their token, gives their approval with it, and gives the grant up. What
   GitHub answers here is what it answered a person in SustenautTest on 2026-12-27, asked by
-  scripts/prove-approvals.py (this repository, at 08399c8).
+  scripts/prove-approvals.py (this repository, at 08399c8). Its reasons for no token are the ones it
+  documents under "Troubleshooting OAuth app access token request errors".
 
   Background:
     Given pubrules' release workflow runs at v0.60.0 on pubrules' main
@@ -135,11 +136,32 @@ Feature: A release wave approved in the console, by a person as themselves
         | what                                                  | state    | why                                                            | grant    |
         | GitHub's answer to the approval is lost               | approved |                                                                | gone     |
         | GitHub does not answer the approval                   | unknown  | GitHub did not answer. Look at the run on GitHub.              | gone     |
+        | GitHub fails at the approval                          | unknown  | GitHub did not answer. Look at the run on GitHub.              | gone     |
         | GitHub's record can't be read                         | approved | GitHub's record could not be read. Look at the run on GitHub.  | gone     |
         | GitHub's record is late                               | approved | GitHub took the approval and does not list it yet.             | gone     |
         | GitHub does not delete the grant                      | approved |                                                                | standing |
-        | GitHub refuses the code                               | refused  | GitHub did not take its own answer back. Nothing was approved. | standing |
         | the journal refuses the outcome                       | approved |                                                                | gone     |
+
+    Scenario Outline: GitHub gives no token, and its reason is named
+      Given I pressed Approve on the wave
+      And GitHub gives no token: "<answer>"
+      When GitHub sends me back
+      Then the wave's approval is "refused", with "<why> Nothing was approved."
+      And GitHub got no approval
+      And my grant is said to be standing
+      And the log says "no token for the code: <logged>"
+      And no token, code or secret is in the log, the journal or an answer
+
+      Examples:
+        | answer                       | why                                                                               | logged                       |
+        | incorrect_client_credentials | GitHub did not accept the App's client secret, so the engine holds a wrong one.   | incorrect_client_credentials |
+        | redirect_uri_mismatch        | The console's address is not the callback address in the App's settings.          | redirect_uri_mismatch        |
+        | bad_verification_code        | GitHub said that its code was wrong or had run out.                               | bad_verification_code        |
+        | unverified_user_email        | Your primary email address at GitHub is not verified.                             | unverified_user_email        |
+        | the-apps-secret is wrong     | GitHub gave no token for its code (200), for a reason that is not known here.     | 200                          |
+        | a page that is no JSON       | GitHub gave no token for its code (404), for a reason that is not known here.     | 404                          |
+        | a failure                    | GitHub gave no token for its code (503), for a reason that is not known here.     | 503                          |
+        | no answer                    | GitHub did not answer.                                                            | 0                            |
 
     Scenario: A fault after the grant was deleted
       Given I pressed Approve on the wave
