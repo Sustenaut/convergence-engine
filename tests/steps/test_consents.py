@@ -294,6 +294,21 @@ def back_looking(ww: WaveWorld, me: SimpleNamespace) -> None:
     back(ww, me)
 
 
+@when("GitHub sends me back, and I look at my approval while the grant is being deleted")
+def back_deleting(ww: WaveWorld, me: SimpleNamespace) -> None:
+    def meanwhile() -> None:
+        ask(ww, me, "GET", "/console/releases/approval")
+        me.seen = me.answer
+    ww.gh.then[("DELETE", GRANT)] = meanwhile
+    back(ww, me)
+
+
+@then(parsers.parse('my approval was "{state}" then, with nothing said of my grant'))
+def was_under_way(me: SimpleNamespace, state: str) -> None:
+    found = me.seen.json()["last"]
+    assert (found["state"], found["standing"], found["record"]) == (state, False, []), found
+
+
 @when("GitHub sends me back, and the engine is asked meanwhile if it is busy")
 def back_busy(ww: WaveWorld, me: SimpleNamespace) -> None:
     ww.gh.then[("GET", "/user")] = lambda: me.busy.append(me.client.get("/busy").json())

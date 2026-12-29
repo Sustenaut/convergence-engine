@@ -106,10 +106,15 @@ class Outcome:
     login: str = ""
     standing: bool = True  # the person's grant may still stand: until its deletion was answered
     record: list[dict[str, str]] = field(default_factory=list)  # GitHub's own, of the wave's environment
+    over: bool = False  # nothing of it is still to be done, the grant's deletion included
 
     def shown(self) -> dict[str, Any]:
-        return {"round": self.round, "wave": self.wave, "url": self.url, "at": self.at, "state": self.state, "said": self.said,
-                "login": self.login, "standing": self.standing and self.state != "approving",
+        """As it ended. Until then it is under way, whatever is known already: a page that looks amid it
+        looks again, and is never told of a grant that stands while it is being deleted."""
+        shown = {"round": self.round, "wave": self.wave, "url": self.url, "at": self.at}
+        if not self.over:
+            return {**shown, "state": "approving", "said": "", "login": "", "standing": False, "record": []}
+        return {**shown, "state": self.state, "said": self.said, "login": self.login, "standing": self.standing,
                 "record": self.record}
 
 
@@ -263,6 +268,7 @@ class Consents:
             if outcome.state == "approving":  # a fault here, not GitHub's word
                 outcome.state, outcome.said = "unknown", "Something went wrong here. Look at the run on GitHub."
             newer.standing = outcome.standing  # one grant, whichever press it came from
+            outcome.over = True
         self.log(f"convergence: wave {round_.wave}: approval in the console: {outcome.state}, run {round_.run}")
         return outcome
 

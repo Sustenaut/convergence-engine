@@ -86,6 +86,13 @@ Feature: A release wave approved in the console, by a person as themselves
       When GitHub sends me back, and I look at the wave meanwhile
       Then it could not be approved then
 
+    Scenario: My approval is under way until my grant is deleted too
+      Given I pressed Approve on the wave
+      When GitHub sends me back, and I look at my approval while the grant is being deleted
+      Then my approval was "approving" then, with nothing said of my grant
+      And the wave's approval is "approved", by "schryer"
+      And my grant is said to be gone
+
     Scenario: A wave GitHub did not let me approve is offered again
       Given I pressed Approve on the wave
       And GitHub refuses the approval
