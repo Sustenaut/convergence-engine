@@ -12,6 +12,6 @@ pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pub
 # The nightly moves it with the pubrules the repository runs.
 pubrules==0.79.0
 # pubfleet: the fleet-runs schema, slots and due times (pubfleet.fleet_runs) the fleet runs loop reads.
-pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.16.0/pubfleet-0.16.0-py3-none-any.whl#sha256=f8fcd9f39ef36e6ea9c5c359b73eda22be1b45744f2049cdcd620f25a30975c3
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.17.2/pubfleet-0.17.2-py3-none-any.whl#sha256=604f28bf906a08eb3cab839bd12ddeab262fe4d0db01772a52c767b36e409a5f
 fastapi==0.142.2
 uvicorn==0.54.0
