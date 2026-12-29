@@ -229,9 +229,9 @@ Feature: The night's releases in waves, one approval per wave
     When a person asks what runs
     Then the wave is shown "running" at "Approved by Schryer: waiting for the registries"
     And its packages are shown:
-      | package         | state   | said                             |
-      | pubrel 0.9.4    | running | merged, not on its registry yet |
-      | pubfleet 0.13.1 | running | merged, not on its registry yet |
+      | package         | state   | said                                   |
+      | pubrel 0.9.4    | running | merged, its registry not confirmed yet |
+      | pubfleet 0.13.1 | running | merged, its registry not confirmed yet |
 
   Scenario: While one release is merged and another is not, the wave is still releasing
     Given the wave was approved by "Schryer"

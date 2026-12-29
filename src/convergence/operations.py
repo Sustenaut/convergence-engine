@@ -85,7 +85,7 @@ WAVE_ENDS = 3 * 3600  # from its approval to its done job's word, which waits 45
 # A release's states (releases.py), as a wave's package shows them.
 PACKAGE_STATES = {"verifying": "running", "verified": "running", "cutting": "running", "merging": "running",
                   "released": "running", "failed": "failed", "refused": "failed"}
-MERGED = "merged, not on its registry yet"  # `released` is that merge; its CI then tags and publishes it
+MERGED = "merged, its registry not confirmed yet"  # `released` is that merge; its CI then tags and publishes it
 UNCONFIRMED = "not confirmed on its registry"
 DROPPED = {"moved": "its main moved, so the next wave plans it again",
            "failed-twice": "it failed twice in the last day",
