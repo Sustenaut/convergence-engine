@@ -605,6 +605,17 @@ def release_failed(ww: WaveWorld, why: str) -> None:
     ww.rel.releases.end(ww.release_of("pubfleet"), "failed", why)
 
 
+@given("pubfleet's release was merged")
+def release_merged(ww: WaveWorld) -> None:
+    ww.rel.releases.end(ww.release_of("pubfleet"), "released", "")
+
+
+@given("both releases were merged")
+def releases_merged(ww: WaveWorld) -> None:
+    for package in ("pubrel", "pubfleet"):
+        ww.rel.releases.end(ww.release_of(package), "released", "")
+
+
 @given("a later run planned a wave")
 def later_wave(ww: WaveWorld) -> None:
     assert ww.call("POST", "/waves", {"packages": [row("pubrel")]}, run_id="6666").status_code == 201

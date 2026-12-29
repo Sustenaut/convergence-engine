@@ -223,6 +223,33 @@ Feature: The night's releases in waves, one approval per wave
       | pubrel 0.9.4    | stopped | left out: its main moved, so the next wave plans it again |
       | pubfleet 0.13.1 | running | cutting                                                  |
 
+  Scenario: A release that is merged is not called released before its registry has it
+    Given the wave was approved by "Schryer"
+    And both releases were merged
+    When a person asks what runs
+    Then the wave is shown "running" at "Approved by Schryer: waiting for the registries"
+    And its packages are shown:
+      | package         | state   | said                                   |
+      | pubrel 0.9.4    | running | merged, its registry not confirmed yet |
+      | pubfleet 0.13.1 | running | merged, its registry not confirmed yet |
+
+  Scenario: While one release is merged and another is not, the wave is still releasing
+    Given the wave was approved by "Schryer"
+    And pubfleet's release was merged
+    When a person asks what runs
+    Then the wave is shown "running" at "Approved by Schryer: releasing"
+
+  Scenario: A merged release whose run went quiet is not said to be on its way for ever
+    Given the wave was approved by "Schryer"
+    And both releases were merged
+    And 4 hours passed
+    When a person asks what runs
+    Then the wave is shown "stopped" at "Approved by Schryer: its run never said how it ended"
+    And its packages are shown:
+      | package         | state   | said                          |
+      | pubrel 0.9.4    | stopped | not confirmed on its registry |
+      | pubfleet 0.13.1 | stopped | not confirmed on its registry |
+
   Scenario: A wave whose releases a restart forgot is shown waiting for the registries
     Given the wave was approved by "Schryer"
     And the engine restarted, its releases forgotten

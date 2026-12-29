@@ -291,6 +291,40 @@ def looks(fleet: SimpleNamespace, moment: str) -> None:
         pass
 
 
+@given(parsers.parse('the fleet runner started "{name}", run {id_:d} of "{file}", at {moment}'))
+def started(fleet: SimpleNamespace, name: str, id_: int, file: str, moment: str) -> None:
+    fleet.now = fleet.runner.next_look = _at(moment)
+    fleet.runner.beat()
+    engines_run(fleet, id_, file, moment, "in_progress")
+    fleet.now += fleetruns.EVERY
+    fleet.runner.beat()
+    assert _last(fleet, name)["state"] == "in_progress"
+
+
+@given("the run said it is at its last step")
+def last_step(fleet: SimpleNamespace) -> None:
+    fleet.runner.ending()
+
+
+@given("the run said it is at its last step early")
+def last_step_early(fleet: SimpleNamespace) -> None:
+    fleet.runner.ending()
+    fleet.now += fleetruns.ENDING
+    fleet.runner.next_look = fleet.now + fleetruns.EVERY
+
+
+@given("nothing is heard of the run")
+def nothing_heard(fleet: SimpleNamespace) -> None:
+    assert not fleet.runner.soon_until
+
+
+@when(parsers.parse("{seconds:d} seconds pass in the fleet runner's loop"))
+def loop_passes(fleet: SimpleNamespace, seconds: int) -> None:
+    for _ in range(0, seconds, int(fleetruns.SOON)):
+        fleet.now += fleetruns.SOON
+        fleet.runner.beat()
+
+
 @when(parsers.parse("the fleet runner looks at {moment}, and is refused"))
 def looks_refused(fleet: SimpleNamespace, moment: str) -> None:
     fleet.now = _at(moment)
