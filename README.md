@@ -467,6 +467,24 @@ head's row, with the `fact:` lines the operation printed, is journaled in storag
 again from its run page. The Job gets no GitHub token, so a declared repository must be public; a status
 GitHub refused is logged and recorded on the row (`status_not_set`).
 
+## Live deploys
+
+A state repository declares the packages that run a live service in `live.json` beside state.json
+(live.py's docstring has the shape): the package, its live unit, the workflow that deploys a released
+version (`deploy-live.yml`), the one that deploys main to staging, and staging's health route. Once a
+minute the engine looks: the newest release PyPI took (a tag whose commit has a successful `pypi`
+deployment) that the environment `live` does not run yet opens a leg. The leg waits until staging's
+last deploy is green on the release's commit, or a later one that leaves release.json's `code` alone,
+and its health route (through the `web.links` plugin) has answered for ten minutes; then the engine
+journals the intent and dispatches the workflow with the version, with a token minted for that
+repository alone. It finds the run by its name (`deploy-live <unit> <version>`) and reads its end:
+`live`; `failed` when it failed before deploying; or, when it failed after, the workflow's own
+rollback run, which ends the leg `rolled-back` or `failed`. The engine never rolls back itself. After
+an hour without a passing staging the leg ends `skipped`; a person's own deploy of live ends a waiting
+leg (`overtaken`), a newer release ends it too (`superseded`). Every leg of the last day is journaled
+in storage's head `convergence.live`; a restart reads it back and asks GitHub before it acts, and
+/busy holds the engine's own deploy while a leg dispatches, deploys or rolls back.
+
 ## Drills of the backups
 
 A state repository declares one in `drills.json` beside state.json (drills.py's docstring has the

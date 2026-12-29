@@ -13,10 +13,13 @@ Open is what lives in this pod's memory or threads, so that a restart loses or f
 - an **approval** in the console whose code from GitHub is with the engine: cut off there, the
   person's grant would stand (consents.py);
 - a **freeze** or an admin window whose Job is under way. A restart follows the Job again, but
-  nobody should have to rely on that while auth is half closed.
+  nobody should have to rely on that while auth is half closed;
+- a **live deploy** being dispatched, deployed or rolled back (live.py). A restart follows it
+  again from its journal and GitHub, but a deploy of the engine mid-dispatch is not worth it.
 
-What waits for a person (a wave planned, a request awaiting approval, auth frozen or its window
-open) is not open here: a new pod reads it back from its journal, and it may wait for hours.
+What waits for a person or for time (a live deploy waiting on staging, a wave planned, a request
+awaiting approval, auth frozen or its window open) is not open here: a new pod reads it back
+from its journal, and it may wait for hours.
 
 Anyone may read it, so it holds kinds, ids, states and times: never a repository, a package, a
 person or a reason.
@@ -43,7 +46,7 @@ def _row(kind: str, id_: str, state: str, since: str) -> dict[str, str]:
 
 
 def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = None,
-         freezes: Any = None, consents: Any = None) -> dict[str, Any]:
+         freezes: Any = None, consents: Any = None, live: Any = None) -> dict[str, Any]:
     """What is open now, waves first. Each flow's rows are copied before they are read, and no
     flow's lock is taken: a deploy's question never waits for a walk or for GitHub."""
     cutting = [r for r in list(releases.releases.values()) if r.state in RELEASE_STATES
@@ -53,9 +56,9 @@ def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = No
     found = [_row("wave", w.id, w.state, _iso(w.at)) for w in list(waves.waves.values())
              if w.id in of_waves] if waves is not None else []
     found += [_row("release", r.id, r.state, _iso(r.at)) for r in cutting]
-    live = list(runs.runs.values()) if runs is not None else []
-    found += [_row("run", r.id, r.state, _iso(r.created_at)) for r in live if r.state in RUN_STATES]
-    known = {r.id for r in live}  # a live request's run stands for it
+    current_runs = list(runs.runs.values()) if runs is not None else []
+    found += [_row("run", r.id, r.state, _iso(r.created_at)) for r in current_runs if r.state in RUN_STATES]
+    known = {r.id for r in current_runs}  # a live request's run stands for it
     found += [_row("run", a.id, a.state, _iso(a.created_at)) for a in list(approvals.asks.values())
               if a.id not in known and a.state in RUN_STATES and not a.ended]
     if consents is not None:
@@ -63,4 +66,6 @@ def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = No
     current = freezes.current if freezes is not None else None
     if current is not None and current["state"] in WORKING:
         found.append(_row(current.get("kind", "freeze"), current["id"], current["state"], current["at"]))
+    if live is not None:
+        found += [_row("live", leg["id"], leg["state"], leg["at"]) for leg in live.busy()]
     return {"format": FORMAT, "busy": bool(found), "open": found}

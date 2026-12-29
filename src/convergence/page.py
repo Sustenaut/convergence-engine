@@ -337,7 +337,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
                waves: Any = None, repository_jobs: Any = None, consents: Any = None,
-               settings: Any = None, standing: Any = None, drills: Any = None) -> FastAPI:
+               settings: Any = None, standing: Any = None, drills: Any = None, live: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -500,7 +500,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
 
     def open_now() -> dict[str, Any]:
-        return busy.view(approvals, runs, releases, waves, freezes, consents)
+        return busy.view(approvals, runs, releases, waves, freezes, consents, live)
 
     @app.get("/busy")
     def what_is_open() -> JSONResponse:
