@@ -26,7 +26,8 @@ Feature: A released package goes live by itself once staging ran it healthily
     When the run "deploy-live integrations 0.29.4" is in progress
     And the live deployer looks
     Then the leg "integrations-0.29.4" is "deploying" in the journal, with its run
-    When the run "deploy-live integrations 0.29.4" ends "success"
+    When "0.29.4" was deployed to live
+    And the run "deploy-live integrations 0.29.4" ends "success"
     And the live deployer looks
     Then the leg "integrations-0.29.4" is "live" in the journal
     And the engine is not busy
@@ -38,6 +39,17 @@ Feature: A released package goes live by itself once staging ran it healthily
     Given live runs "0.29.4", released at "bbb222"
     When the live deployer looks
     Then no leg was opened
+
+  Scenario: A version live had once opens no leg: a person went back from it
+    Given live ran "0.29.4", and a person went back to "0.29.3"
+    When the live deployer looks
+    Then no leg was opened
+
+  Scenario: A green run that deployed nothing skips the leg
+    Given the leg was dispatched
+    When the run "deploy-live integrations 0.29.4" ends "success"
+    And the live deployer looks
+    Then the leg "integrations-0.29.4" is "skipped" in the journal, saying "the run deployed nothing (is the deploy switched on?)"
 
   Scenario: A release PyPI did not take yet opens nothing
     Given "0.29.5" is tagged at "ccc333", but PyPI did not take it
@@ -59,6 +71,8 @@ Feature: A released package goes live by itself once staging ran it healthily
       | staging's last deploy is green on "aaa000", before the release     | staging is not on the release's commit or later    |
       | staging's last deploy is green on "ccc333", which changes "src/a.py" | staging runs release code changed since the tag  |
       | staging's health route does not answer                            | staging's health route does not answer             |
+      | a newer staging deploy is still running                            | a newer staging deploy is running                  |
+      | staging's last deploy is green on "ccc333", which changes 300 files | staging runs release code changed since the tag   |
 
   Scenario: Staging on a later commit that leaves the release code alone passes the gate
     Given staging's last deploy is green on "ccc333", which changes "README.md"
@@ -107,6 +121,16 @@ Feature: A released package goes live by itself once staging ran it healthily
     And the live deployer looks
     Then the leg "integrations-0.29.4" is "rolling-back" in the journal, with its rollback run
     When the run "deploy-live integrations 0.29.3 (no rollback)" ends "success"
+    And the live deployer looks
+    Then the leg "integrations-0.29.4" is "rolled-back" in the journal
+
+  Scenario: A rollback the workflow started before the engine saw the failure is found
+    Given the leg was dispatched
+    When "0.29.4" was deployed to live and failed
+    And the run "deploy-live integrations 0.29.3 (no rollback)" is in progress
+    And 2 minutes pass and the run "deploy-live integrations 0.29.4" ends "failure"
+    And the live deployer looks
+    And the run "deploy-live integrations 0.29.3 (no rollback)" ends "success"
     And the live deployer looks
     Then the leg "integrations-0.29.4" is "rolled-back" in the journal
 
@@ -169,10 +193,15 @@ Feature: A released package goes live by itself once staging ran it healthily
     When the live deployer looks
     Then the leg "integrations-0.29.4" is "waiting-staging" in the journal
 
-  Scenario: An engine that cannot read the journal starts with no leg
+  Scenario: An engine that cannot read the journal opens nothing until it can
     Given storage refuses reads
     When the engine starts again
+    And the live deployer looks
     Then the engine said "the journal could not be read back"
+    And no leg was opened
+    When storage reads again
+    And the live deployer looks
+    Then the leg "integrations-0.29.4" is "waiting-staging" in the journal
 
   Scenario: A GitHub that cannot be read is said, and looked at again
     Given GitHub cannot be read

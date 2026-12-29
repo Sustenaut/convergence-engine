@@ -165,6 +165,23 @@ def released(world: World, version: str, sha: str) -> None:
     world.github.deploy("pypi", "", sha, "success", world.now - 60)
 
 
+@given(parsers.parse('live ran "{version}", and a person went back to "{earlier}"'))
+def went_back(world: World, version: str, earlier: str) -> None:
+    world.github.deploy("live", version, "bbb222", "success", NOW - 1800)
+    world.github.deploy("live", earlier, "aaa111", "success", NOW - 600)
+
+
+@given("a newer staging deploy is still running")
+def staging_running(world: World) -> None:
+    world.github.run("deploy.yml", "deploy ccc333", "in_progress", "", world.now - 30, "ccc333")
+
+
+@given(parsers.parse('staging\'s last deploy is green on "{sha}", which changes {n:d} files'))
+def staging_many(world: World, sha: str, n: int) -> None:
+    world.github.changes[sha] = [f"docs/{i}.md" for i in range(n)]
+    world.github.run("deploy.yml", f"deploy {sha}", "completed", "success", world.now - 60, sha)
+
+
 @given(parsers.parse('"{version}" is tagged at "{sha}", but PyPI did not take it'))
 def tagged_only(world: World, version: str, sha: str) -> None:
     world.github.tags.insert(0, (f"v{version}", sha))
@@ -264,6 +281,11 @@ def run_ends(world: World, name: str, conclusion: str) -> None:
     world.github.run("deploy-live.yml", name, "completed", conclusion, world.now)
 
 
+@when(parsers.parse('"{version}" was deployed to live'))
+def deployed(world: World, version: str) -> None:
+    world.github.deploy("live", version, "bbb222", "success", world.now)
+
+
 @when(parsers.parse('"{version}" was deployed to live and failed'))
 def deployed_failed(world: World, version: str) -> None:
     world.github.deploy("live", version, "bbb222", "failure", world.now)
@@ -273,6 +295,17 @@ def deployed_failed(world: World, version: str) -> None:
 def hand_deploy(world: World, version: str) -> None:
     world.now += 60
     world.github.deploy("live", version, "zzz999", "in_progress", world.now)
+
+
+@when(parsers.parse('{n:d} minutes pass and the run "{name}" ends "{conclusion}"'))
+def later_run_ends(world: World, n: int, name: str, conclusion: str) -> None:
+    world.now += n * 60
+    run_ends(world, name, conclusion)
+
+
+@when("storage reads again")
+def storage_reads(world: World) -> None:
+    world.storage.refuse = ""
 
 
 @when("GitHub takes dispatches again")

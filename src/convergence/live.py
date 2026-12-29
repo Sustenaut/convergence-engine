@@ -18,8 +18,8 @@ between a release's merge and its tag loses nothing):
   no leg yet, opens one: `waiting-staging`, journaled. A newer leg ends an older one still waiting
   (`superseded`); a `live` deployment the leg did not make ends a waiting leg (`overtaken`, AD4:
   a person's hand deploy or rollback).
-- **The gate.** Staging's newest finished deploy (`staging_workflow` on the default branch) is
-  green, on the tag's commit or a later one whose release code (release.json `code` at the tag) is
+- **The gate.** Staging's newest deploy (`staging_workflow` on the default branch) has finished
+  green (a green run may have left the deploy to a newer one still running: then the gate waits), on the tag's commit or a later one whose release code (release.json `code` at the tag) is
   unchanged since the tag, and the staging health route answers; for ten minutes from the first
   such answer (counted in memory: a restart starts the ten minutes again, so live only waits
   longer). An hour after the leg opened without that, the leg ends `skipped` ("staging"), and the
@@ -27,10 +27,15 @@ between a release's merge and its tag loses nothing):
 - **The deploy.** `dispatching` is journaled before the dispatch (the intent first), then
   `deploying`. The run is found by its name, `deploy-live <unit> <version>` (R3), created after
   the dispatch; none found ten minutes after it (AD3) means dispatch again, twice at most.
-- **Its end (AD7).** Green: `live`. Red with no new `live` deployment for the version (it failed
-  before deploying): `failed`, live unchanged. Red after deploying: the workflow rolls back itself
-  (R1, one owner): its run `deploy-live <unit> <earlier> (no rollback)` ends `rolled-back`, or
-  `failed` when it fails or never starts within ten minutes. The engine never rolls back itself.
+- **Its end (AD7),** read with the `live` deployments read again after the run. Green, and the
+  newest successful deployment is this version: `live`; green with nothing deployed (the deploy is
+  switched off): `skipped`. Red with no new `live` deployment for the version (it failed before
+  deploying): `failed`, live unchanged. Red after deploying: the workflow rolls back itself (R1, one
+  owner): its run `deploy-live <unit> <the version live ran before> (no rollback)`, looked for from
+  the dispatch on (the workflow starts it before its own run ends), ends `rolled-back`, or `failed`
+  when it fails or never starts within ten minutes. The engine never rolls back itself.
+- **A version live had once opens no leg,** whatever that deployment's state: a person who went
+  back from it meant to (GitHub's record decides, not the engine's day of memory).
 
 **Restarts.** Every journal event holds every leg of the last day (head `convergence.live`); at
 start the engine reads the newest back, and the next look picks each open leg up where it was,
@@ -60,6 +65,7 @@ HEALTHY_FOR = 600.0  # staging healthy this long before live (design: ten minute
 GATE_HOURS = 1.0  # R2: the gate's own deadline, from the leg's opening
 NO_RUN = 600.0  # AD3: a dispatch with no run after this is dispatched again
 ATTEMPTS = 2
+COMPARE_FILES = 300  # the most files GitHub's comparison lists
 KEEP_SECONDS = 86400.0
 WAITING = ("waiting-staging",)
 WORKING = ("dispatching", "deploying", "rolling-back")
@@ -165,6 +171,7 @@ class Live:
         self.legs: list[dict[str, Any]] = []
         self.first_healthy: dict[str, float] = {}  # leg id -> the first healthy answer since this pod started
         self.lock = threading.Lock()
+        self.loaded = False  # the journal was read back: until then nothing is written, and each look tries again
 
     # --- The journal
 
@@ -172,9 +179,11 @@ class Live:
         """The legs of the last day, as the newest event left them."""
         try:
             document = self.ledger.load() or {}
-        except Exception as e:  # noqa: BLE001 - the engine starts all the same, with no earlier leg
-            self.log(f"convergence: live: the journal could not be read back ({type(e).__name__})")
+        except Exception as e:  # noqa: BLE001 - the engine starts all the same; the next look tries again
+            self.log(f"convergence: live: the journal could not be read back ({type(e).__name__}); "
+                     "tried again at the next look")
             return
+        self.loaded = True
         self.legs = [leg for leg in document.get("legs") or [] if isinstance(leg, dict)]
         if open_ := [leg["id"] for leg in self.legs if leg.get("state") in OPEN]:
             self.log(f"convergence: live: {len(open_)} open leg(s) brought back from the journal")
@@ -215,6 +224,10 @@ class Live:
 
     def tick(self) -> list[str]:
         """One look at every declaration: what each leg did."""
+        if not self.loaded:
+            self.start()
+            if not self.loaded:
+                return ["the journal could not be read back"]
         found, _, _ = self.read(self.engine, FILE, declarations, lambda said: self.log(f"convergence: live: {said}"))
         said = []
         with self.lock:
@@ -248,6 +261,8 @@ class Live:
         live = next((x["version"] for x in lives if x["state"] == "success"), "")
         if live and version_key(version) <= version_key(live):
             return []
+        if any(x["version"] == version for x in lives):  # AK1: live had it once (a person may have gone back)
+            return []
         mine = [x for x in self.legs if x["repository"] == d["repository"]]
         if any(x["version"] == version for x in mine):
             return []
@@ -256,7 +271,7 @@ class Live:
             if self._move(older, "superseded", now, reason=f"{version} was released"):
                 said.append(f"{older['id']}: superseded")
         leg = {"id": f"{d['unit']}-{version}", "repository": d["repository"], "unit": d["unit"],
-               "version": version, "sha": sha, "at": iso(now), "attempts": 0}
+               "version": version, "sha": sha, "was": live, "at": iso(now), "attempts": 0}
         self.legs.append(leg)
         if not self._move(leg, "waiting-staging", now):
             self.legs.remove(leg)
@@ -268,7 +283,7 @@ class Live:
         if state == "waiting-staging":
             return self._gate(d, leg, lives, now)
         if state in ("dispatching", "deploying"):
-            return self._follow(d, leg, lives, now)
+            return self._follow(d, leg, now)
         return self._rollback(d, leg, now)
 
     # --- The gate
@@ -295,14 +310,17 @@ class Live:
         """Why staging does not pass the gate now; empty when it does."""
         repository = d["repository"]
         branch = self.github.default_branch(repository)
-        done = [r for r in self.github.runs(repository, d["staging_workflow"])
-                if r["status"] == "completed" and r["head_branch"] == branch]
-        if not done:
+        on_main = [r for r in self.github.runs(repository, d["staging_workflow"]) if r["head_branch"] == branch]
+        if not on_main:
             return "no staging deploy has finished"
-        newest = max(done, key=lambda r: r["created_at"])
+        newest = max(on_main, key=lambda r: r["created_at"])
+        if newest["status"] != "completed":  # AK4: an older green run may have left staging to this one
+            return "a newer staging deploy is running"
         if newest["conclusion"] != "success":
             return f"staging's last deploy was {newest['conclusion']}"
         status, files = self.github.changed(repository, leg["sha"], newest["head_sha"])
+        if len(files) >= COMPARE_FILES:  # GitHub lists 300 at most: a full list may hide release code
+            return "staging runs release code changed since the tag"
         if status not in ("identical", "ahead"):
             return "staging is not on the release's commit or later"
         code = self.github.code(repository, leg["sha"])
@@ -336,7 +354,7 @@ class Live:
                  if matches(r["name"]) and epoch(r["created_at"]) >= after]
         return min(found, key=lambda r: r["created_at"], default=None)
 
-    def _follow(self, d: dict[str, str], leg: dict[str, Any], lives: list[dict[str, Any]], now: float) -> str:
+    def _follow(self, d: dict[str, str], leg: dict[str, Any], now: float) -> str:
         name = run_name(leg["unit"], leg["version"])
         run = self._run(d, leg["dispatched"], lambda n: n == name)
         if run is None:
@@ -347,9 +365,14 @@ class Live:
             self._move(leg, "deploying", now, run=run["id"], url=run["url"])
         if run["status"] != "completed":
             return "deploying"
+        lives = self.github.deployments(d["repository"], "live")  # read again: the run ran after the first read
         if run["conclusion"] == "success":
-            self._move(leg, "live", now)
-            return "live"
+            newest = next((x for x in lives if x["state"] == "success"), None)
+            if newest is not None and newest["version"] == leg["version"]:
+                self._move(leg, "live", now)
+                return "live"
+            self._move(leg, "skipped", now, reason="the run deployed nothing (is the deploy switched on?)")
+            return "skipped"
         dispatched = epoch(leg["dispatched"])
         if not any(x["version"] == leg["version"] and epoch(x["created_at"]) >= dispatched - 60 for x in lives):
             self._move(leg, "failed", now, reason="the deploy failed before deploying; live is unchanged")
@@ -358,8 +381,10 @@ class Live:
         return "rolling back"
 
     def _rollback(self, d: dict[str, str], leg: dict[str, Any], now: float) -> str:
-        prefix = f"deploy-live {leg['unit']} "
-        run = self._run(d, leg["failed_at"], lambda n: n.startswith(prefix) and n.endswith(" (no rollback)"))
+        # AK2: the workflow dispatches its rollback before its own run ends, so look from the dispatch,
+        # for the version live ran before
+        name = f"{run_name(leg['unit'], leg.get('was') or '')} (no rollback)"
+        run = self._run(d, leg["dispatched"], lambda n: n == name)
         if run is None:
             if now - epoch(leg["failed_at"]) < NO_RUN:
                 return "no rollback run yet"
