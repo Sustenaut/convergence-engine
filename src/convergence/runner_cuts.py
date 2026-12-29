@@ -311,6 +311,13 @@ class RunnerCuts(Cuts):
 
     # --- the corpus token, revoked -------------------------------------------------------------
 
+    def give_up(self, release: Any, reason: str) -> None:
+        """A release whose leg is over ends `failed`, unless its bundle came after all."""
+        with self._lock:
+            if release.state == "cutting":
+                self._tokens.pop(release.id, None)
+                self._end(release, "failed", reason)
+
     def _end(self, release: Any, state: str, reason: str) -> None:
         self._revoke(release)
         self.releases.end(release, state, reason)

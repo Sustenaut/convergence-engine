@@ -190,7 +190,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
             repositories.look_again(slugs)  # their versions are new
             fleet_runs.ending()  # that job was the run's last, and the next wave waits for the run's end
 
-        waves.on_done = wave_done
+        waves.on_done, waves.end_cut = wave_done, cuts.give_up
         waves.start()
         from .whole_waves import HEAD as WHOLE_WAVES, WholeWaves
         # Everything that is due, tier after tier, on one approval (pubrules' whole-wave workflow).

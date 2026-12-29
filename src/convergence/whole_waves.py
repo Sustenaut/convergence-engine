@@ -68,6 +68,7 @@ NIGHTLY = ".github/workflows/fleet-nightly.yml"  # the controlplane's
 EVENTS = ("workflow_dispatch",)
 TIERS = 8  # the workflow holds so many
 MAX_LIST = 200  # a run's matrix takes 256
+WHY = 300  # of a reason, which is a line on a page: pubfleet joins every one `pubrel ready` gave
 KEEP = 20
 RESTORE_EVENTS = 200  # the journal events read back at start: a wave writes one for each tier, and four or five more
 RESTORED = 24 * 3600
@@ -250,6 +251,8 @@ class WholeWaves:
             return "it was stopped"
         if self.clock() - whole.since("approved") > LASTS:
             return f"{LASTS / 3600:.0f} hours passed since its approval"
+        if any(id_ and id_ not in self.waves.waves for id_ in whole.tiers):
+            return "what an earlier tier released is not known any more"
         return f"it had its {TIERS} tiers" if len(whole.tiers) >= TIERS else ""
 
     # --- Start -----------------------------------------------------------------------------------
@@ -383,12 +386,12 @@ class WholeWaves:
         return self._of_run(id_, requester)
 
     def answer(self, whole: Whole, tier: int = 0) -> dict[str, Any]:
-        """The wave as its run reads it. `next` says whether another tier may be opened; `opened` is the
-        tier just asked for, as waves.py answers a wave, null when it holds nothing."""
+        """The wave as its run reads it. `next` says whether another tier may be opened, and `tier`
+        its number; `opened` is the one just asked for, as waves.py answers a wave, null when it holds nothing."""
         over = self._over(whole)
         opened = self.waves.waves.get(whole.tiers[tier - 1]) if 0 < tier <= len(whole.tiers) else None
         return {"id": whole.id, "sha256": whole.sha256, "state": whole.state, "run": whole.run_url,
-                "approver": whole.approver, "next": not over, "why": whole.why or over,
+                "approver": whole.approver, "next": not over, "tier": len(whole.tiers) + 1, "why": whole.why or over,
                 "packages": [{**r.approved(), "version": r.version, "tier": r.tier, "why": why,
                               "outcome": "failed" if outcome == "releasing" else outcome}
                              for r, outcome, why in self.outcomes(whole)],
@@ -425,52 +428,69 @@ class WholeWaves:
         with self._lock:
             if number <= len(whole.tiers):  # its answer was lost, and it asks again
                 if whole.tiers[number - 1]:
-                    self.waves.release_tier(self.waves.waves[whole.tiers[number - 1]])
+                    opened = self.waves.waves.get(whole.tiers[number - 1])
+                    if opened is None:
+                        return whole, 0
+                    self.waves.release_tier(opened)
                 return whole, number
             if number != len(whole.tiers) + 1:
                 raise Refused(409, "not-the-next-tier")
             if self._over(whole):
                 return whole, 0
             before = [(r.outcome, r.why) for r in whole.rows]
-            self._keep_outcomes(whole)
-            listed = {r.repository: r for r in whole.rows}
-            for each in [*rows, *out, *held]:
-                if listed[each["repository"]].outcome != "waiting":
-                    for row, was in zip(whole.rows, before, strict=True):
-                        row.outcome, row.why = was
-                    raise Refused(403, "not-waiting-its-turn")
-            for each in out:
-                listed[each["repository"]].outcome = each["outcome"]
-                listed[each["repository"]].why = each["why"]
-            for each in held:
-                listed[each["repository"]].why = each["why"]
-            going = []
-            for each in rows:
-                mine = listed[each["repository"]]
-                if bigger(mine.version, each["version"], mine.size):
-                    mine.outcome, mine.why = "left-out", f"{each['version']} is a bigger step than was approved"
-                else:
-                    mine.why = ""
-                    going.append(Row(**each))
-            if not going:
-                if rows:  # each was left out here: what needs them, and what doesn't, is the next plan's to say
-                    whole.tiers.append("")
-                    self._journal(whole)
-                else:
-                    self._settle(whole, "done")
-                return whole, 0
-            if not self.waves.in_squad(whole.repository, whole.approver):
-                self._settle(whole, "ended", f"{whole.approver} is not in the release squad any more")
-                return whole, 0
-            opened = self.waves.open_tier(requester, going, whole.approver, whole.id)
-            whole.tiers.append(opened.id)
             try:
-                self._journal(whole)
-            except Refused:  # a tier nobody knows of releases nothing: it is asked for again
-                whole.tiers.pop()
+                opened = self._open(whole, requester, rows, out, held)
+            except Refused:  # nothing was opened: the same plan may be posted again
+                for row, was in zip(whole.rows, before, strict=True):
+                    row.outcome, row.why = was
                 raise
+            if opened is None:
+                return whole, 0
             self.waves.release_tier(opened)
         return whole, number
+
+    def _open(self, whole: Whole, requester: Requester, rows: list[dict[str, str]], out: list[dict[str, str]],
+              held: list[dict[str, str]]) -> Wave | None:
+        """What a tier's plan says kept on the list, and the tier it holds journaled, or None for none."""
+        self._keep_outcomes(whole)
+        listed = {r.repository: r for r in whole.rows}
+        if any(listed[each["repository"]].outcome != "waiting" for each in [*rows, *out, *held]):
+            raise Refused(403, "not-waiting-its-turn")
+        for each in out:
+            listed[each["repository"]].outcome = each["outcome"]
+            listed[each["repository"]].why = each["why"]
+        for each in held:
+            listed[each["repository"]].why = each["why"]
+        going = []
+        for each in rows:
+            mine = listed[each["repository"]]
+            if bigger(mine.version, each["version"], mine.size):
+                mine.outcome, mine.why = "left-out", f"{each['version']} is a bigger step than was approved"
+            else:
+                mine.why = ""
+                going.append(Row(**each))
+        if not going:
+            if rows:  # each was left out here: what needs them, and what doesn't, is the next plan's to say
+                whole.tiers.append("")
+                self._journal_tier(whole)
+            else:
+                self._settle(whole, "done")
+            return None
+        if not self.waves.in_squad(whole.repository, whole.approver):
+            self._settle(whole, "ended", f"{whole.approver} is not in the release squad any more")
+            return None
+        opened = self.waves.open_tier(requester, going, whole.approver, whole.id)
+        whole.tiers.append(opened.id)
+        self._journal_tier(whole)
+        return opened
+
+    def _journal_tier(self, whole: Whole) -> None:
+        """The wave with its newest tier; one that nobody knows of releases nothing, and is asked for again."""
+        try:
+            self._journal(whole)
+        except Refused:
+            whole.tiers.pop()
+            raise
 
     def _asked(self, whole: Whole, body: Any) -> tuple[int, list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
         """A tier's plan, once each package it names is of the list, and at its approved commit."""
@@ -487,7 +507,7 @@ class WholeWaves:
             for row in body[key]:
                 if not isinstance(row, dict) or set(row) != keys or not all(isinstance(v, str) for v in row.values()) \
                         or not REPOSITORY.fullmatch(row["repository"]) or not PACKAGE.fullmatch(row["package"]) \
-                        or row["repository"] in named or len(row.get("why", "")) > 2000:
+                        or row["repository"] in named:
                     raise bad
                 named.add(row["repository"])
                 mine = listed.get(row["repository"])
@@ -500,7 +520,8 @@ class WholeWaves:
                         raise bad
                     if row["sha"] != mine.sha:
                         raise Refused(403, "not-the-approved-commit")
-        return body["tier"], body["packages"], body["out"], body["held"]
+        out, held = ([{**row, "why": row["why"][:WHY]} for row in body[key]] for key in ("out", "held"))
+        return body["tier"], body["packages"], out, held
 
     # --- A person ----------------------------------------------------------------------------------
 

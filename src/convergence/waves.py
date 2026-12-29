@@ -215,6 +215,8 @@ class Waves:
         self.waves: dict[str, Wave] = {}
         # Called with a wave's repositories as it ends, before anyone reads that it did (repositories.py).
         self.on_done: Callable[[list[str]], None] = lambda repositories: None
+        # A release that is still being cut once every leg of its run is over (runner_cuts.py ends the hand-off too).
+        self.end_cut: Callable[[Any, str], None] = lambda release, reason: releases.end(release, "failed", reason)
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -473,6 +475,12 @@ class Waves:
                     or each["repository"] not in rows or not isinstance(each["tag"], str) or len(each["tag"]) > 100 \
                     or not places(each["registry"]) or not isinstance(each["found"], bool):
                 raise Refused(400, "not-what-was-found")
+        out = {each["repository"] for each in found if each["found"]}
+        # The done job waited for every leg, so one that died says nothing more, and a tier's run goes on for long.
+        for row in wave.rows if wave.whole else []:
+            release = self.releases.get(row.release) if row.release and row.repository not in out else None
+            if release is not None and release.state == "cutting":
+                self.end_cut(release, "its cut ended without a bundle")
         self.on_done(sorted(rows))
         with self._lock:
             if wave.state == "done":

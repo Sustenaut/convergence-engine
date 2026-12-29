@@ -184,6 +184,39 @@ Feature: Everything that is due, tier after tier, on one approval
       Then the tier releases apart and base for "schryer", at their approved commits
       And 2 releases were made
 
+    Scenario Outline: A plan with a package out may be posted again when <what>
+      Given <what>
+      When tier 1 posts apart, with base out as "moved"
+      Then the engine refuses the run with 503 "<reason>"
+      And 0 releases were made
+      When that is over
+      And tier 1 posts apart, with base out as "moved"
+      Then the tier releases apart for "schryer", at their approved commits
+      And 1 release was made
+
+      Examples:
+        | what                                   | reason             |
+        | GitHub doesn't say who is in the squad  | github-unavailable |
+        | the wave's journal refuses a row       | journal-refused    |
+
+    Scenario: A long reason is cut short, and stops nobody
+      When tier 1 posts apart, with base out for 5000 letters of reasons
+      Then the tier releases apart for "schryer", at their approved commits
+      And the reason kept for base has 300 letters
+
+    Scenario: A cut that died is over once its tier's done job has spoken
+      Given tier 1 posted apart and base, with middle held
+      And the cut of base is under way
+      When tier 1 ends without a word of what it found
+      Then the release of base is "failed", since "its cut ended without a bundle"
+
+    Scenario: A tier the engine has forgotten is followed by none
+      Given tier 1 posted apart and base, with middle held
+      And the engine lost what it knew of that tier
+      When tier 1 posts apart and base, with middle held
+      Then nothing is opened
+      And the run is told the wave is "approved", and to stop
+
     Scenario Outline: A tier that isn't of the approved run and list is refused
       When tier 1 posts <posted>
       Then the engine refuses the run with <status> "<reason>"

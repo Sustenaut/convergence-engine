@@ -290,6 +290,7 @@ TROUBLE = {"another package became due": _late, "main of apart moved": _moved, "
            "someone started the nightly on GitHub": lambda w: w.fleet.shown.update({"fleet-nightly.yml": "queued"}),
            "GitHub doesn't show its runs": lambda w: w.fleet.shown.update({"fleet-nightly.yml": "silent"}),
            "the wave's journal refuses a row": _refuses,
+           "GitHub doesn't say who is in the squad": lambda w: w.gh.silent.add(MEMBER),
            "GitHub answers the start with 422": lambda w: w.gh.answer("POST", START, 422, {"message": "no"}),
            "the App may not start workflows": lambda w: setattr(w, "may_start", False),
            "GitHub's answer to the start is lost": lambda w: w.gh.silent.add(START)}
@@ -385,6 +386,8 @@ POSTS = {
     "nothing": ({}, {}), "nothing, with middle held": (HELD, {}), "middle": ({"packages": [row("middle")]}, {}),
     "base": ({"packages": [row("base")]}, {}),
     'apart, with base out as "moved"': ({"packages": [row("apart")], "out": [out("base", "moved")], **HELD}, {}),
+    "apart, with base out for 5000 letters of reasons": (
+        {"packages": [row("apart")], "out": [{**out("base", "moved"), "why": "x" * 5000}], **HELD}, {}),
     "base from the run 6666": ({"packages": [row("base")]}, {"run_id": "6666"}),
     "base from the approve job's own workflow": ({"packages": [row("base")]}, {"job_workflow_ref": WHOLE}),
     "base from another tag of the workflow": ({"packages": [row("base")]}, {"job_workflow_ref": TIER.replace("0.60.0", "0.61.0")}),
@@ -433,6 +436,38 @@ def base_failed(w: Whole) -> None:
 @given("GitHub doesn't say where main of base is")
 def base_silent(w: Whole) -> None:
     w.gh.silent.add("/repos/Sustenaut/base/commits/main")
+
+
+@when("that is over")
+def over_again(w: Whole) -> None:
+    w.gh.silent.clear()
+    w.wholes.ledger.__dict__.pop("append", None)
+
+
+@given("the cut of base is under way")
+def base_cutting(w: Whole) -> None:
+    w.ww.rel.releases.get(next(r["release"] for r in w.tier["packages"] if r["package"] == "base")).state = "cutting"
+
+
+@given("the engine lost what it knew of that tier")
+def tier_lost(w: Whole) -> None:
+    w.ww.waves.waves.clear()
+
+
+@then(parsers.parse('the release of base is "{state}", since "{reason}"'))
+def base_ended(w: Whole, state: str, reason: str) -> None:
+    release = w.ww.rel.releases.get(next(r["release"] for r in w.tier["packages"] if r["package"] == "base"))
+    assert (release.state, release.reason) == (state, reason)
+
+
+@then("nothing is opened")
+def none_opened(w: Whole) -> None:
+    assert w.answer.status_code == 200 and w.answer.json()["opened"] is None, w.answer.text
+
+
+@then(parsers.parse("the reason kept for base has {count:d} letters"))
+def reason_kept(w: Whole, count: int) -> None:
+    assert len(next(r.why for r in w.whole.rows if r.package == "base")) == count
 
 
 @when("GitHub answers again")
@@ -593,7 +628,7 @@ def can(w: Whole, what: str) -> None:
 def told(w: Whole, state: str, on: str) -> None:
     w.run("GET")
     found = w.answer.json()
-    assert (found["state"], found["next"]) == (state, on == "go on"), found
+    assert (found["state"], found["next"], found["tier"]) == (state, on == "go on", len(w.whole.tiers) + 1), found
 
 
 @then(parsers.parse('the journal says "{login}" approved it'))
@@ -607,7 +642,7 @@ def no_release(w: Whole) -> None:
     assert not w.ww.rel.releases.releases
 
 
-@then(parsers.parse("{count:d} releases were made"))
+@then(parsers.re(r"(?P<count>\d+) releases? (?:were|was) made$"), converters={"count": int})
 def made(w: Whole, count: int) -> None:
     assert len(w.ww.rel.releases.releases) == count
 
