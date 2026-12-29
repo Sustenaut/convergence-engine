@@ -71,10 +71,35 @@ class Declaration:
     deadline_minutes: int
 
     def open_at(self, moment: float) -> bool:
-        now = time.gmtime(moment)
-        minute = now.tm_hour * 60 + now.tm_min
-        start, end = self.window
-        return start <= minute < end if start < end else minute >= start or minute < end
+        return open_at(self.window, moment)
+
+
+def open_at(window: tuple[int, int], moment: float) -> bool:
+    now = time.gmtime(moment)
+    minute = now.tm_hour * 60 + now.tm_min
+    start, end = window
+    return start <= minute < end if start < end else minute >= start or minute < end
+
+
+def read(engine: Any, file: str, parse: Callable[[str, str], list[Any]], says: Callable[[str], None]) -> tuple[list[Any], str]:
+    """What every state repository declares in `file`, and the commit each was read at. A file that
+    does not parse is said, and declares nothing."""
+    found: list[Any] = []
+    commits = []
+    for repository in engine.settings.states:
+        clone = engine.clones.path(repository)
+        try:
+            text = (clone / file).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        try:
+            found += parse(text, f"{repository}/{file}")
+        except ValueError as e:
+            says(str(e))
+            continue
+        ran = engine.clones.runner(["git", "rev-parse", "HEAD"], clone, engine.clones.base_env, 30)
+        commits.append(f"{repository}@{ran.stdout.strip()}")
+    return found, " ".join(commits)
 
 
 def declarations(text: str, where: str = FILE) -> list[Declaration]:
@@ -151,6 +176,7 @@ class Upgrades:
         self.site, self.log, self.clock = site, log, clock
         self.rows: list[dict[str, Any]] = []
         self.lock = threading.RLock()
+        self.first: Callable[[], str] = lambda: ""  # why another restore goes first (drills.py), asked under the lock
         self.threads: list[threading.Thread] = []
         runs.ended_hooks.append(self.ended)
 
@@ -177,22 +203,10 @@ class Upgrades:
 
     def declared(self) -> tuple[list[Declaration], str]:
         """The declarations of every state repository, and the commit each was read at."""
-        found: list[Declaration] = []
-        commits = []
-        for repository in self.engine.settings.states:
-            clone = self.engine.clones.path(repository)
-            try:
-                text = (clone / FILE).read_text(encoding="utf-8")
-            except OSError:
-                continue
-            try:
-                found += declarations(text, f"{repository}/{FILE}")
-            except ValueError as e:
-                self.log(f"convergence: upgrade check: {e}")
-                continue
-            ran = self.engine.clones.runner(["git", "rev-parse", "HEAD"], clone, self.engine.clones.base_env, 30)
-            commits.append(f"{repository}@{ran.stdout.strip()}")
-        return found, " ".join(commits)
+        return read(self.engine, FILE, declarations, lambda said: self.log(f"convergence: upgrade check: {said}"))
+
+    def running(self) -> dict[str, Any] | None:
+        return next((r for r in self.rows if r["state"] == "started"), None)
 
     def tick(self) -> str:
         """One look: the run it started, or why none."""
@@ -202,8 +216,10 @@ class Upgrades:
         if not open_:
             return "no declaration's window is open"
         with self.lock:
-            if any(r["state"] == "started" for r in self.rows):
+            if self.running() is not None:
                 return "a check is running"
+            if other := self.first():
+                return other
         for declaration in open_:
             try:
                 started = self._one(declaration, commit, now)
@@ -225,7 +241,7 @@ class Upgrades:
             return self._start(declaration, number, sha, commit, now)
         return ""
 
-    def _night(self, moment: float) -> str:
+    def night(self, moment: float) -> str:
         """The night a moment belongs to: the day the window opened (a window past midnight UTC)."""
         return time.strftime("%Y-%m-%d", time.gmtime(moment - 12 * 3600))
 
@@ -235,27 +251,26 @@ class Upgrades:
         if not rows or rows[-1].get("again"):
             return False
         last = rows[-1]
-        return not (last["state"] == "error" and last["night"] != self._night(now))
+        return not (last["state"] == "error" and last["night"] != self.night(now))
 
     def _start(self, declaration: Declaration, number: int, sha: str, commit: str, now: float) -> str:
         image = f"{declaration.image}:candidate-{sha}"
         operation = {"kind": KIND, "need": declaration.need, "address": image, "account": declaration.account}
-        taken = self.approvals.operate_automatic(declaration.repository, declaration.unit, operation, commit,
-                                                 declaration.deadline_minutes * 60)
         row = {"repository": declaration.repository, "pr": number, "head": sha, "image": image,
-               "declaration": commit, "night": self._night(now),
+               "declaration": commit, "night": self.night(now),
                "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
-        if isinstance(taken, str):
-            row.update(run="", state="error", why=taken)
-            with self.lock:
-                self.rows.append(row)
-                self._write()
-            self.log(f"convergence: upgrade check: {declaration.repository}#{number}: not started: {taken}")
-            return ""
-        row.update(run=taken.id, state="started")
-        with self.lock:
+        with self.lock:  # GitHub was asked outside it, so a drill may have begun since
+            if other := self.first():
+                return other
+            taken = self.approvals.operate_automatic(declaration.repository, declaration.unit, operation, commit,
+                                                     declaration.deadline_minutes * 60)
+            row.update({"run": "", "state": "error", "why": taken} if isinstance(taken, str) else
+                       {"run": taken.id, "state": "started"})
             self.rows.append(row)
             self._write()
+        if isinstance(taken, str):
+            self.log(f"convergence: upgrade check: {declaration.repository}#{number}: not started: {taken}")
+            return ""
         self._status(row, "pending")
         self.log(f"convergence: upgrade check: {declaration.repository}#{number} {sha[:12]}: run {taken.id}")
         return taken.id

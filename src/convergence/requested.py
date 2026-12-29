@@ -27,7 +27,7 @@ KINDS = {"check": "check", "fulfil": "heal", "gate": "gate"}  # approvals.py's k
 JOBS = {"check": CHECK, "heal": HEAL}
 # What an operation does (runs.py), as a person says it.
 OPERATIONS = {"access-remove": "Switch off an account", "access-restore": "Put an account back",
-              "access-resend": "Send an invitation again", "upgrade-check": "Check an upgrade"}
+              "access-resend": "Send an invitation again", "upgrade-check": "Check an upgrade", "drill": "Try the backup"}
 STATES = {"planning": ("running", "Looking at what it needs"), "awaiting": ("waiting", "Waits for approval"),
           "approved": ("running", "Approved: starting"), "running": ("running", "Running"),
           "done": ("done", "Done"), "failed": ("failed", "Failed"), "declined": ("stopped", "Declined"),
@@ -153,6 +153,8 @@ def _ended(ask: Ask, steps: list[dict[str, Any]], now: float) -> list[dict[str, 
     """What the latest one of a unit leads to: a heal of what a check found, or the same again."""
     if now - calendar.timegm(time.strptime(ask.changes[-1]["at"], ISO)) > AGAIN:
         return []
+    if ask.operation.get("kind") == "drill":
+        return [{"do": "again", "title": "Try it again", "send": {}}] if ask.state in ("failed", "stopped") else []
     if ask.operation:
         return [{"do": "again", "title": "Check it again", "send": {}}] \
             if ask.operation.get("kind") == "upgrade-check" and ask.state == "failed" else []
@@ -190,8 +192,9 @@ def of_ask(ask: Ask, run: Any, latest: bool, now: float, whole: bool = False) ->
     decided = next((c for c in ask.changes if c["state"] in ("approved", "declined")), None)
     state = "done" if ask.kind == "gate" and ask.state == "approved" else STATES[_state(ask, run)][0]
     area = "approvals" if kind == "gate" else \
-        "access" if ask.operation.get("kind", "").startswith("access-") else "services"
-    job = "" if kind == "gate" or ask.operation else JOBS[kind]
+        "access" if ask.operation.get("kind", "").startswith("access-") else \
+        "health" if ask.operation.get("kind") == "drill" else "services"
+    job = "backup.drill" if area == "health" else "" if kind == "gate" or ask.operation else JOBS[kind]
     out = {"id": run_id(ask), "kind": kind, "area": area, "action": job or f"{area}.{kind}",
            "permission": {"check": "needs-check", "heal": "needs-heal", "gate": "approve"}[kind],
            "about": [ask.repository] if ask.repository else [], "title": _title(ask), "state": state,

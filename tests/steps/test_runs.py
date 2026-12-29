@@ -31,6 +31,7 @@ from convergence.runs import HEAD, Runs
 from .fakes import Storage, journal
 from .needs_steps import *  # noqa: F403 - console-needs.feature's steps, on this module's live world
 from .upgrade_steps import *  # noqa: F403 - upgrades.feature's steps, on this module's live world
+from .drill_steps import *  # noqa: F403 - drills.feature's steps, on this module's live world
 from .world import REPOSITORY, SITE, WHO, World, answered, person
 
 scenarios("runs.feature")
@@ -40,6 +41,7 @@ scenarios("jobs.feature")
 scenarios("removals.feature")
 scenarios("putback.feature")
 scenarios("upgrades.feature")
+scenarios("drills.feature")
 
 WARNING = "it migrates the database"
 

@@ -69,7 +69,7 @@ CHANGED = "plan changed since approval"
 # Why a fulfil cannot be asked for (Engine.can_fulfil's names), as said on a page.
 # The operations the engine may start by itself, each with a declaration of its own in the state
 # repository (upgrades.py's upgrade-checks.json): never a person's operation, such as Remove person.
-AUTOMATIC = frozenset({"upgrade-check"})
+AUTOMATIC = frozenset({"upgrade-check", "drill"})
 REASONS = {"not-walked": "that service has not been walked yet",
            "no-such-unit": "that service has no such unit",
            "fulfils-nothing": "this engine fulfils nothing: it has no installation token that may write",
@@ -480,12 +480,13 @@ class Approvals:
         return taken
 
     def operate_automatic(self, repository: str, unit: str, operation: dict[str, Any], declared: str,
-                          seconds: float) -> Ask | str:
-        """An operation the engine starts by itself (upgrades.py): no person approves it. Allowed
+                          seconds: float, by: str = "") -> Ask | str:
+        """An operation the engine starts by itself (upgrades.py, drills.py): no person approves it. `by`
+        is the person who pressed for it, whose press approves it as planned: the run is the same. Allowed
         only for a kind with a declaration of its own in the state repository (AUTOMATIC), named
         by the declaration's commit (`declared`), and only as the unit's Job, whose pubdeploy
         refuses (operate --read-only) any operation the need type does not mark read. Its
-        requester and approver are "engine"; it expires, and its Job ends, after `seconds`.
+        requester and approver are "engine", or that person; it expires, and its Job ends, after `seconds`.
         The run, or why not."""
         if operation.get("kind") not in AUTOMATIC or not declared:
             return f"the engine starts no {operation.get('kind')} by itself without a declaration of its own"
@@ -500,8 +501,8 @@ class Approvals:
             return "this engine has no live runs"
         now = self.clock()
         new = Ask(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", "fulfil",
-                  Requester("engine", "engine", sha=declared), repository, unit, now, now + seconds,
-                  approve_on_plan="engine", mode="live",
+                  Requester("person", by, actor=by, sha=declared) if by else Requester("engine", "engine", sha=declared),
+                  repository, unit, now, now + seconds, approve_on_plan=by or "engine", mode="live",
                   operation={**operation, "automatic": True, "deadline_seconds": int(seconds)})
         with self._lock:
             try:

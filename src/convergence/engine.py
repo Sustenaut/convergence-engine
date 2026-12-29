@@ -81,6 +81,7 @@ class Engine:
         # The installation token that may write: a Fulfil's alone. Rounds read with github_token.
         self.fulfil_token = fulfil_token
         self.journals = journals  # the walks storage holds, shown until a round walks a service
+        self.more_facts: Any = None  # drills.py's states: what a walk sends to observability besides its needs
         self.freezes: Any = None  # freezes.py, set by main: a frozen unit is neither fulfilled nor run
         self.status = Status()
         self.started = clock()
@@ -418,9 +419,11 @@ class Engine:
     def _publish(self, document: dict[str, Any]) -> None:
         if self.buffer is None:
             return
-        data = facts.encode(facts.rows([document]))
         service = document["service"]
         try:
+            if self.more_facts is not None:
+                document = {**document, "needs": [*document["needs"], *self.more_facts(document)]}
+            data = facts.encode(facts.rows([document]))
             self.buffer.put_buffer(facts.place(service["repository"], service["unit"],
                                                document["walk"]["started_at"], data), data)
         except Exception as e:  # noqa: BLE001 - facts are best effort; the journal is the record
