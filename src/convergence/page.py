@@ -337,7 +337,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                changes: Any = None, upgrades: Any = None, audits: Any = None, releases: Any = None,
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
                waves: Any = None, repository_jobs: Any = None, consents: Any = None,
-               settings: Any = None, standing: Any = None) -> FastAPI:
+               settings: Any = None, standing: Any = None, drills: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -365,7 +365,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                                             '<a href="/access">Team access</a> is open to every team member.</p>', 403)
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
-    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, repository_jobs, consents,
+    sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, drills, repository_jobs, consents,
                                  settings, standing)
 
     def token(*parts: str) -> str:
@@ -973,7 +973,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
 
     catalogue.add(app, sources, catalogue.Asker(address_of, roles_of, subject_of), HEADERS,
                   lambda: open_now()["open"], clock)
-    services.add(app, engine, journals, approvals, service, HEADERS)
+    services.add(app, engine, journals, approvals, service, HEADERS, drills)
     packages.add(app, sources, HEADERS)
     repository_settings.add(app, sources, HEADERS)
     consenting.add(app, consents, address_of, catalogue.asked, HEADERS)

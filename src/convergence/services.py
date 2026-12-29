@@ -8,7 +8,8 @@ them). For the person whose token the console's server passes on; page.py's gate
     GET /console/services/OWNER/NAME/walks/HASH    what one of them found
 
 A unit's `jobs` are {id, values, blocked}: what to start, with what, and why it can't be started
-now. Names and states only, never a value.
+now. Its `backup` is when its database's backup was last tried (drills.py), or null for a unit with no
+such database. Names and states only, never a value.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ def _counted(service: Any) -> dict[str, Any]:
 
 
 def add(app: FastAPI, engine: Any, journals: Any, approvals: Any, service: Callable[[str, str], Any],
-        headers: dict[str, str]) -> None:
+        headers: dict[str, str], drills: Any = None) -> None:
     """The services' paths, added to the engine's own; `service` finds one, or is a 404."""
 
     def answer(body: dict[str, Any]) -> JSONResponse:
@@ -89,7 +90,8 @@ def add(app: FastAPI, engine: Any, journals: Any, approvals: Any, service: Calla
     def one(owner: str, name: str) -> JSONResponse:
         s = service(owner, name)
         return answer({**_counted(s), "walked": [
-            {"unit": d["service"]["unit"], "walk": _walk(d), "needs": _needs(d), "jobs": _jobs(approvals, s.repository, d)}
+            {"unit": d["service"]["unit"], "walk": _walk(d), "needs": _needs(d), "jobs": _jobs(approvals, s.repository, d),
+             "backup": drills.of(s.repository, d["service"]["unit"], d["needs"]) if drills is not None else None}
             for d in (s.last.documents if s.last else [])]})
 
     @app.get(f"{PREFIX}/{{owner}}/{{name}}/walks")

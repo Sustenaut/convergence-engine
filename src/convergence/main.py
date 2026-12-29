@@ -113,8 +113,13 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     upgrades = Upgrades(approvals, runs, engine, UpgradeGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read,
                                                                tokens.status),
                         Ledger(plane, head=UPGRADES, name="upgrade-check.json"), site=s.site)
+    from .drills import HEAD as DRILLS, Drills
+    # Drills of the backups: once in a while by itself, or when a person asks; never beside an upgrade check.
+    drills = Drills(approvals, runs, engine, Ledger(plane, head=DRILLS, name="drill.json"), upgrades)
     upgrades.start()
+    drills.start()
     threading.Thread(target=upgrades.loop, args=(stop,), daemon=True, name="upgrade checks").start()
+    threading.Thread(target=drills.loop, args=(stop,), daemon=True, name="drills").start()
     from .dispatches import GitHub as DispatchGitHub
     from .fleetruns import HEAD as FLEET_RUNS, TENANT as FLEET_FACTS, FleetRuns
     # Fleet runs: the fleet-wide workflows a state repository's fleet-runs.json asks to start on time.
@@ -205,7 +210,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
                       freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents,
-                      settings=setting, standing=standing)
+                      settings=setting, standing=standing, drills=drills)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

@@ -466,3 +466,20 @@ head's row, with the `fact:` lines the operation printed, is journaled in storag
 `convergence.upgrade-checks`; an error is tried again the next night, and a person may ask any head
 again from its run page. The Job gets no GitHub token, so a declared repository must be public; a status
 GitHub refused is logged and recorded on the row (`status_not_set`).
+
+## Drills of the backups
+
+A state repository declares one in `drills.json` beside state.json (drills.py's docstring has the
+shape): the repository, unit and need (`pg.database:postgres`), `every_days`, a UTC window, the Job's
+ServiceAccount and a deadline. A drill restores the newest backup beside the live database, checks it and
+deletes it: the need's operation `drill` with `latest`, in the same stripped Job as the upgrade check's.
+The engine starts one by itself inside the window when none passed in `every_days`, once a night; a person
+starts one at any time with the console's job `backup.drill` (area Health), as themselves, and no state
+repository's declaration means no job. Drills and upgrade checks restore into the same scratch namespace,
+so one of them runs at a time, and a drill that is due goes first.
+
+Each drill's row, with who asked and the facts pg-backup printed, is journaled in storage's head
+`convergence.drills`. `/console/services/OWNER/NAME` gives it as `backup`, and each walk tells
+observability one state more, `drill:postgres` of type `pg.drill`: `drift` from a drill that failed until
+one passes, or when none passed in `every_days` and 10 days more. Declare a drill only once the service's
+pinned pg-backup and pubdeploy both know the operation.

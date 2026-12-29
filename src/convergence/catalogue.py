@@ -45,7 +45,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, fleetruns, operations, packages, repojobs, requested, services, settings_changes
+from . import callers, drills, fleetruns, operations, packages, repojobs, requested, services, settings_changes
 from .approvals import REASONS
 from .dispatches import OPEN
 from .freezes import Refused
@@ -181,6 +181,8 @@ def document(of: operations.Sources) -> dict[str, Any]:
         wrong.append(fleet_runs.problem)
     if of.approvals is not None and of.approvals.runs is not None:
         jobs += _of_needs(of.approvals)
+    if of.drills is not None:
+        jobs.append(of.drills.job())
     if of.repository_jobs is not None:
         theirs, said = of.repository_jobs.view()
         jobs += theirs
@@ -281,6 +283,10 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             raise Refused("The journal refused it: nothing was started" if e.reason == "journal-refused"
                           else REASONS.get(e.reason, e.reason)) from None
 
+    def tried(unit: str, by: str) -> str:
+        """A drill of a unit's backup, by a person: the id of its run."""
+        return requested.run_id(approvals.asks[sources.drills.begin(unit, by)])
+
     def press(run: dict[str, Any], do: str, body: dict[str, Any], request: Request) -> str:
         """One of a request's buttons: the id of the run to show now."""
         by, ask = who.address(request), approvals.asks[run["id"].partition(":")[2]]
@@ -295,6 +301,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         elif do == "break-off":
             name = str(body.get("need"))
             approvals.runs.cancel(approvals.runs.runs[ask.id], name, {"confirm": name}, by)
+        elif ask.operation.get("kind") == drills.KIND:
+            return tried(services.value(ask.repository, ask.unit), by)
         elif ask.operation:
             refused = sources.upgrades.again(ask.id) if sources.upgrades is not None else \
                 "This engine runs no upgrade checks"
@@ -342,6 +350,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         try:
             if id_ in requested.JOBS.values():
                 return begun(look(id_, *values["unit"].split(" ", 1), by), request)
+            if id_ == drills.JOB:
+                return begun(tried(values["unit"], by), request)
             if id_.startswith("fleet-run."):
                 return begun(fleet(id_.removeprefix("fleet-run."), values, by), request)
             if id_ == settings_changes.JOB:

@@ -235,6 +235,7 @@ class Sources:
     fleet_runs: Any = None
     approvals: Any = None
     upgrades: Any = None
+    drills: Any = None  # drills.py
     repository_jobs: Any = None
     consents: Any = None
     settings: Any = None  # settings_changes.py
