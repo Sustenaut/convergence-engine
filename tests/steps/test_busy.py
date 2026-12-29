@@ -23,6 +23,7 @@ from convergence.clones import Clones
 from convergence.config import settings
 from convergence.engine import Engine
 from convergence.journals import Journals
+from convergence.live import Live
 from convergence.page import create_app
 from convergence.releases import Release
 from convergence.runs import Run
@@ -46,8 +47,10 @@ class World:
         self.releases = SimpleNamespace(releases={}, on_verified=lambda release: None)
         self.waves = SimpleNamespace(waves={})
         self.freezes = SimpleNamespace(current=None)
+        self.live = Live(engine, None, lambda url: True, None)
         self.client = TestClient(create_app(engine, Journals(storage), self.approvals, runs=self.runs,
-                                            releases=self.releases, waves=self.waves, freezes=self.freezes))
+                                            releases=self.releases, waves=self.waves, freezes=self.freezes,
+                                            live=self.live))
 
     def release(self, state: str, wave: str = "") -> None:
         id_ = f"r{len(self.releases.releases)}"
@@ -103,6 +106,12 @@ def a_request(world: World, state: str) -> None:
 @given(parsers.parse('a gate that is "{state}"'))
 def a_gate(world: World, state: str) -> None:
     world.ask(state, "gate")
+
+
+@given(parsers.parse('a live deploy that is "{state}"'))
+def a_live_deploy(world: World, state: str) -> None:
+    world.live.legs.append({"id": "integrations-0.29.4", "repository": "Sustenaut/integrations", "version": "0.29.4",
+                            "state": state, "at": "2026-12-29T20:00:00Z"})
 
 
 @given(parsers.re(r'(a|an) (?P<kind>freeze|admin window) that is "(?P<state>[^"]+)"'))

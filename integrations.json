@@ -118,6 +118,13 @@
         "pubrules.json"
       ],
       "mode": "required"
+    },
+    {
+      "plugin": "web.links",
+      "paths": [
+        "src/convergence/main.py"
+      ],
+      "mode": "required"
     }
   ],
   "exclude": [

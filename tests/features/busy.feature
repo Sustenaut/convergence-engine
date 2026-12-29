@@ -45,6 +45,14 @@ Feature: The engine's deploy waits while a restart would break something
       | an admin window | closing         | window closing    |
       | an admin window | open            | nothing           |
 
+    Examples: a live deploy
+      | what          | state           | open                     |
+      | a live deploy | waiting-staging | nothing                  |
+      | a live deploy | dispatching     | live dispatching         |
+      | a live deploy | deploying       | live deploying           |
+      | a live deploy | rolling-back    | live rolling-back        |
+      | a live deploy | live            | nothing                  |
+
   Scenario: A wave is open while one of its releases is
     Given an approved wave with a release "merging" and a release "released"
     When I GET "/busy"

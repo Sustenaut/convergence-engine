@@ -206,11 +206,19 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                     image=os.environ["CONVERGENCE_RELEASE_IMAGE"], engine_url=s.site)
         releases.on_verified = cuts.start
         threading.Thread(target=cuts.loop, args=(stop,), daemon=True, name="release cuts").start()
+    from integrations.clients.links import Links
+    from .live import HEAD as LIVE, GitHub as LiveGitHub, Live
+    # Released packages go live by themselves once staging ran them healthily (live.json).
+    links = Links(caller)
+    live = Live(engine, LiveGitHub(GitHub(caller, tokens.read, tokens.propose), tokens.read, tokens.dispatch),
+                lambda url: links.resolve(url).ok, Ledger(plane, head=LIVE, name="live-deploy.json"))
+    live.start()
+    threading.Thread(target=live.loop, args=(stop,), daemon=True, name="live deploys").start()
     return create_app(engine, walks, approvals, callers, site=s.site, console=s.console, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
                       freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents,
-                      settings=setting, standing=standing, drills=drills)
+                      settings=setting, standing=standing, drills=drills, live=live)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None
