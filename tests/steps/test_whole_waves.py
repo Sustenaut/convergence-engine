@@ -8,17 +8,19 @@ import json
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from fastapi.testclient import TestClient
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from convergence import packages
+from convergence import packages, whole_waves
 from convergence.approvals import JournalRefused, Ledger
 from convergence.callers import CONSOLE_CLIENT
 from convergence.consents import HEAD as CONSENTS, Consents
 from convergence.dispatches import Dispatches
+from convergence.freezes import Refused as Said
 from convergence.journals import Journals
 from convergence.page import create_app
-from convergence.whole_waves import HEAD, NIGHTLY, WAVE_WORKFLOW, WholeWaves
+from convergence.whole_waves import HEAD, NIGHTLY, SCHEMA, WAVE_WORKFLOW, WholeWaves
 
 from . import test_waves
 from .test_waves import CONTROLPLANE, RUN, SUB, WaveWorld, release_json
@@ -126,7 +128,7 @@ class Whole:
         """The engine started, with what its journals hold."""
         b = self.ww.rel.base
         self.ww.boot()
-        self.ww.waves.on_done = lambda slugs: None
+        self.ww.waves.on_done, self.ww.waves.end_cut = lambda slugs: None, self.ww.cuts.give_up
         self.wholes = WholeWaves(self.ww.waves, self.repositories, self.fleet, Ledger(b.storage, head=HEAD, name="whole.json"),
                                  self.token, app="engine", clock=lambda: b.now, log=self.ww.rel.lines.append)
         self.wholes.start()
@@ -230,6 +232,7 @@ def takes_none(w: Whole) -> None:
     w.boot(wholes=False)
 
 
+@when("the engine starts again")
 @given("the engine started again")
 def again(w: Whole) -> None:
     w.boot()
@@ -291,6 +294,9 @@ TROUBLE = {"another package became due": _late, "main of apart moved": _moved, "
            "GitHub doesn't show its runs": lambda w: w.fleet.shown.update({"fleet-nightly.yml": "silent"}),
            "the wave's journal refuses a row": _refuses,
            "GitHub doesn't say who is in the squad": lambda w: w.gh.silent.add(MEMBER),
+           "GitHub doesn't show the controlplane": lambda w: w.gh.silent.add(f"/repos/{CONTROLPLANE}"),
+           "all of it was released a moment ago": lambda w: setattr(w.repositories, "look_again", lambda _: _none(w)),
+           "GitHub doesn't cancel the run": lambda w: w.gh.silent.add(f"{RUN}/cancel"),
            "GitHub answers the start with 422": lambda w: w.gh.answer("POST", START, 422, {"message": "no"}),
            "the App may not start workflows": lambda w: setattr(w, "may_start", False),
            "GitHub's answer to the start is lost": lambda w: w.gh.silent.add(START)}
@@ -394,6 +400,8 @@ POSTS = {
     "base from an environment": ({"packages": [row("base")]}, ELSEWHERE),
     "base at another commit": ({"packages": [row("base", sha="9" * 40)]}, {}),
     "a package that isn't on the list": ({"packages": [row("late")]}, {}),
+    "a word instead of packages": ({"packages": "base"}, {}),
+    "base out for no reason": ({"out": [{k: v for k, v in out("base", "moved").items() if k != "why"}]}, {}),
     "base twice": ({"packages": [row("base")], "out": [out("base", "moved")]}, {}),
     "base as tier 2": ({"packages": [row("base")], "tier": 2}, {}),
     "base as tier 9": ({"packages": [row("base")], "tier": 9}, {}),
@@ -436,6 +444,90 @@ def base_failed(w: Whole) -> None:
 @given("GitHub doesn't say where main of base is")
 def base_silent(w: Whole) -> None:
     w.gh.silent.add("/repos/Sustenaut/base/commits/main")
+
+
+@when("I ask for the question")
+def asks_question(w: Whole) -> None:
+    w.me("POST", "jobs/wave.start/question", {"values": {}})
+
+
+def _said(w: Whole, what) -> None:
+    """What the engine answers a request that got past the console's own look at the wave."""
+    with pytest.raises(Said) as refused:
+        what()
+    w.said = str(refused.value)
+
+
+@when("a second start with the same list comes in at the same moment")
+def second_start(w: Whole) -> None:
+    _said(w, lambda: w.wholes.begin(w.seen, ME))
+
+
+@when("a second Stop comes in at the same moment")
+def second_stop(w: Whole) -> None:
+    _said(w, lambda: w.wholes.stop(w.id, ME))
+
+
+@then(parsers.parse('that is refused with "{why}"'))
+def that_refused(w: Whole, why: str) -> None:
+    assert w.said == why
+
+
+@then(parsers.parse('the stop is refused with "{why}"'))
+def stop_refused(w: Whole, why: str) -> None:
+    assert (w.answer.status_code, w.answer.json().get("refused")) == (409, why), w.answer.text
+
+
+@given("20 waves went before")
+def went_before(w: Whole) -> None:
+    w.wholes.wholes.update({
+        f"old-{n}": whole_waves.Whole(f"old-{n}", ME, [whole_waves.Listed("Sustenaut/base", "base", commit("base"), "fix", "1.0.0", 1)], "", 0,
+                                       state="done", changes=[{"state": "done", "at": "2026-01-01T00:00:00Z"}]) for n in range(20)})
+
+
+@then("20 waves are known, and the oldest is not")
+def twenty_known(w: Whole) -> None:
+    assert len(w.wholes.wholes) == 20 and "old-0" not in w.wholes.wholes and w.id in w.wholes.wholes
+
+
+@given("the journal holds a wave with no rows")
+def odd_event(w: Whole) -> None:
+    w.wholes.ledger.append({"schema": SCHEMA, "id": "odd", "state": "approved", "approve": None})
+
+
+@then("I am not sent to GitHub")
+def not_sent(w: Whole) -> None:
+    assert w.answer.status_code == 200 and "go" not in w.answer.json(), w.answer.text
+
+
+@then("nothing was cancelled on GitHub")
+def none_cancelled(w: Whole) -> None:
+    assert not [c for c in w.gh.calls if c["path"].endswith("/cancel")]
+
+
+@given("the pull request of base is open")
+def base_merging(w: Whole) -> None:
+    w.ww.rel.releases.get(next(r["release"] for r in w.tier["packages"] if r["package"] == "base")).state = "merging"
+
+
+@given("the release of base failed twice today")
+def base_failed_twice(w: Whole) -> None:
+    w.ww.waves._failed_twice = lambda: {"Sustenaut/base"}
+
+
+@given("base had no version when the wave started")
+def base_new(w: Whole) -> None:
+    next(r for r in w.whole.rows if r.package == "base").version = ""
+
+
+@when("an approval is posted to that engine")
+def approval_posted(w: Whole) -> None:
+    w.approve("0" * 64)
+
+
+@when("a tier is posted to that engine")
+def tier_posted(w: Whole) -> None:
+    w.post(1, {})
 
 
 @when("that is over")
@@ -498,6 +590,11 @@ def run_ends(w: Whole, conclusion: str) -> None:
 @when("I press Stop on the wave")
 def stop(w: Whole) -> None:
     assert w.me("POST", f"jobs/runs/wave:{w.id}/stop").status_code == 200, w.answer.text
+
+
+@when("I try to stop the wave")
+def try_stop(w: Whole) -> None:
+    w.me("POST", f"jobs/runs/wave:{w.id}/stop")
 
 
 @when("the run looks at the list")

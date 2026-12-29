@@ -84,6 +84,39 @@ Feature: Everything that is due, tier after tier, on one approval
       And the engine looks
       Then the wave is "stopped": "Not released", since "no run of it was found on GitHub"
 
+    Scenario: A start GitHub ran but didn't tell of is found when its run asks
+      Given GitHub's answer to the start is lost
+      And I started the wave
+      When GitHub shows its run, and later another with the same name
+      And the run looks at the list
+      Then it is the list that was journaled
+      And the run of the wave is 5555
+
+    Scenario: There is no question while a repository can't be read
+      Given a repository can't be read
+      When I ask for the question
+      Then the start is refused with "Sustenaut/apart could not be read (HTTPError)."
+
+    Scenario: There is no question once a fresh look finds nothing due
+      Given all of it was released a moment ago
+      When I ask for the question
+      Then the start is refused with "Nothing is due"
+
+    Scenario: Of two starts at the same moment, one is taken
+      Given I started the wave
+      When a second start with the same list comes in at the same moment
+      Then that is refused with "A release wave is going"
+
+    Scenario: The twenty newest waves are kept
+      Given 20 waves went before
+      When I start the wave
+      Then 20 waves are known, and the oldest is not
+
+    Scenario: A wave in the journal that can't be read is passed over
+      Given the journal holds a wave with no rows
+      When the engine starts again
+      Then no wave is open
+
   Rule: One approval, by the person who starts it
 
     Scenario: The start leads to GitHub, and the approval is given once the run waits for it
@@ -103,6 +136,38 @@ Feature: Everything that is due, tier after tier, on one approval
       And GitHub sends me back to the wave
       Then my approval of it is "refused"
       And the wave can be asked to "approve, stop"
+
+    Scenario: A start whose approval can't be begun leaves the button on the wave
+      Given the engine has the approvals App for whole waves
+      And GitHub doesn't show the controlplane
+      When I start the wave
+      Then I am not sent to GitHub
+      And the wave can be asked to "approve, stop"
+
+    Scenario: The approve job may ask again when GitHub doesn't say who is in the squad
+      Given I started the wave
+      And "schryer" approved the run
+      And GitHub doesn't say who is in the squad
+      When the approve job approves the list
+      Then the engine refuses the run with 503 "github-unavailable"
+      When that is over
+      And the approve job approves the list
+      Then the run is told the wave is "approved", and to go on
+
+    Scenario: A run that ends before its approval ends the wave
+      Given I started the wave
+      When the run ends on GitHub as "cancelled"
+      And the engine looks
+      Then the wave is "stopped": "Not released", since "its run on GitHub ended before it was approved: cancelled"
+      When the engine looks
+      Then no wave is open
+
+    Scenario: What happened stands when the journal doesn't take it
+      Given I started the wave
+      And the wave's journal refuses a row
+      When the run ends on GitHub as "cancelled"
+      And the engine looks
+      Then no wave is open
 
     Scenario: The approve job brings the approval, for the whole list
       Given I started the wave
@@ -147,6 +212,13 @@ Feature: Everything that is due, tier after tier, on one approval
       When 61 minutes pass
       And the engine looks
       Then the wave is "waiting": "Waits for approval on GitHub"
+
+    Scenario: An approval that no job brought in another hour is given up
+      Given I started the wave
+      And "schryer" approved the run
+      When 121 minutes pass
+      And the engine looks
+      Then the wave is "stopped": "Not released", since "nobody approved it within an hour"
 
   Rule: The tiers release the list, and only that
 
@@ -210,6 +282,23 @@ Feature: Everything that is due, tier after tier, on one approval
       When tier 1 ends without a word of what it found
       Then the release of base is "failed", since "its cut ended without a bundle"
 
+    Scenario: One that is merging still when its tier ends counts as failed
+      Given tier 1 posted apart and base, with middle held
+      And the pull request of base is open
+      When tier 1 ends without a word of what it found
+      Then the run is told base is "failed" and middle is "waiting"
+
+    Scenario: One that failed twice today is not tried a third time
+      Given the release of base failed twice today
+      When tier 1 posts apart and base, with middle held
+      Then the tier releases apart for "schryer", at their approved commits
+      And the run is told base is "left-out" and middle is "waiting"
+
+    Scenario: The first version of a package is no bigger step
+      Given base had no version when the wave started
+      When tier 1 posts base as version 1.0.0
+      Then base is "waiting" in the wave
+
     Scenario: A tier the engine has forgotten is followed by none
       Given tier 1 posted apart and base, with middle held
       And the engine lost what it knew of that tier
@@ -231,6 +320,8 @@ Feature: Everything that is due, tier after tier, on one approval
         | base at another commit                    | 403    | not-the-approved-commit        |
         | a package that isn't on the list          | 403    | not-on-the-list                |
         | base twice                                | 400    | not-a-tier                     |
+        | a word instead of packages                | 400    | not-a-tier                     |
+        | base out for no reason                    | 400    | not-a-tier                     |
         | base as tier 2                            | 409    | not-the-next-tier              |
         | base as tier 9                            | 400    | not-a-tier                     |
         | base without a plan SHA-256               | 400    | not-a-tier                     |
@@ -321,6 +412,34 @@ Feature: Everything that is due, tier after tier, on one approval
       Then the wave is "stopped": "Not released", since "stopped by someone@example.org before it was approved"
       And its run was cancelled on GitHub
 
+    Scenario: Before GitHub showed its run, there is nothing to cancel
+      Given GitHub's answer to the start is lost
+      And I started the wave
+      When I press Stop on the wave
+      Then the wave is "stopped": "Not released", since "stopped by someone@example.org before it was approved"
+      And nothing was cancelled on GitHub
+
+    Scenario: A run that can't be cancelled releases nothing either
+      Given I started the wave
+      And "schryer" approved the run
+      And GitHub doesn't cancel the run
+      When I press Stop on the wave
+      And the approve job approves the list
+      Then the run is told the wave is "ended", and to stop
+
+    Scenario: A Stop that isn't journaled doesn't count
+      Given I started the wave
+      And the wave's journal refuses a row
+      When I try to stop the wave
+      Then the stop is refused with "The journal refused it: it goes on"
+      And the wave can be asked to "stop"
+
+    Scenario: A second Stop at the same moment changes nothing
+      Given I started the wave
+      When I press Stop on the wave
+      And a second Stop comes in at the same moment
+      Then that is refused with "This wave can't be stopped now"
+
     Scenario: After it, the tier under way is the last
       Given I started the wave
       And "schryer" approved the run
@@ -351,7 +470,13 @@ Feature: Everything that is due, tier after tier, on one approval
       When run 6666 looks at the list
       Then the engine refuses the run with 403 "not-your-wave"
 
-    Scenario: An engine without them says so
+    Scenario Outline: An engine without them says so
       Given the engine takes no whole waves
-      When the run looks at the list
+      When <what>
       Then the engine refuses the run with 503 "no-waves"
+
+      Examples:
+        | what                                 |
+        | the run looks at the list            |
+        | an approval is posted to that engine |
+        | a tier is posted to that engine      |

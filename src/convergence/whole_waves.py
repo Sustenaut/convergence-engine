@@ -77,6 +77,7 @@ APPROVE_SECONDS = 3600.0  # from Start to the approval
 LASTS = 6 * 3600.0  # from the approval to the last tier's start
 LOST = 600.0  # a start with no run found after this long started none
 OPEN = ("starting", "waiting", "approved")
+PLAIN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")  # a version whose steps can be told apart
 OUT = ("nothing", "moved", "left-out")  # what a tier's plan may say of a package that can't go
 
 
@@ -161,12 +162,9 @@ def bigger(before: str, after: str, size: str) -> bool:
     version.rs: from 1.0 a break is a major step, a feature a minor one; below it each is one place on)."""
     if not before:
         return False
-    try:
-        old, new = ([int(n) for n in v.split(".")] for v in (before, after))
-    except ValueError:
+    if not all(PLAIN.fullmatch(v) for v in (before, after)):
         return True
-    if len(old) != 3 or len(new) != 3:
-        return True
+    old, new = ([int(n) for n in v.split(".")] for v in (before, after))
     same = next((n for n in range(3) if old[n] != new[n]), 3)  # how many places stay as they are
     least = {BREAKING: 0, NEW: 1, FIX: 2}[size] if old[0] else {BREAKING: 1, NEW: 2, FIX: 2}[size]
     return same < least
