@@ -148,10 +148,11 @@ class Drills:
 
     def declared(self) -> tuple[list[Declaration], str]:
         """The declarations of every state repository, and the commit each was read at. One not seen
-        before is kept with the time, and one that is gone is forgotten."""
-        found, commit = read(self.engine, FILE, declarations, lambda said: self.log(f"convergence: drill: {said}"))
-        units = {d.value for d in found}
+        before is kept with the time. One that is gone is forgotten, but only when every file was read:
+        else one bad look would begin its days anew, and nobody would hear that none ever passed."""
+        found, commit, whole = read(self.engine, FILE, declarations, lambda said: self.log(f"convergence: drill: {said}"))
         with self.lock:
+            units = {d.value for d in found} | (set() if whole else set(self.first))
             if units != set(self.first):
                 now = time.strftime(ISO, time.gmtime(self.clock()))
                 self.first = {unit: self.first.get(unit, now) for unit in sorted(units)}

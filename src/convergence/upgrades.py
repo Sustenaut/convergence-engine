@@ -81,25 +81,30 @@ def open_at(window: tuple[int, int], moment: float) -> bool:
     return start <= minute < end if start < end else minute >= start or minute < end
 
 
-def read(engine: Any, file: str, parse: Callable[[str, str], list[Any]], says: Callable[[str], None]) -> tuple[list[Any], str]:
-    """What every state repository declares in `file`, and the commit each was read at. A file that
-    does not parse is said, and declares nothing."""
+def read(engine: Any, file: str, parse: Callable[[str, str], list[Any]], says: Callable[[str], None]) -> tuple[list[Any], str, bool]:
+    """What every state repository declares in `file`, the commit each was read at, and whether that is
+    all: False when a clone or its file could not be read, or a file does not parse, which is said and
+    declares nothing. A clone that has no such file declares nothing, and is read."""
     found: list[Any] = []
     commits = []
+    whole = True
     for repository in engine.settings.states:
         clone = engine.clones.path(repository)
-        try:
-            text = (clone / file).read_text(encoding="utf-8")
-        except OSError:
-            continue
-        try:
-            found += parse(text, f"{repository}/{file}")
-        except ValueError as e:
-            says(str(e))
-            continue
-        ran = engine.clones.runner(["git", "rev-parse", "HEAD"], clone, engine.clones.base_env, 30)
+        with engine.clones.held(repository):  # git takes a file away before it writes the new one
+            try:
+                text = (clone / file).read_text(encoding="utf-8")
+            except OSError as e:
+                whole = whole and isinstance(e, FileNotFoundError) and clone.is_dir()
+                continue
+            try:
+                found += parse(text, f"{repository}/{file}")
+            except ValueError as e:
+                says(str(e))
+                whole = False
+                continue
+            ran = engine.clones.runner(["git", "rev-parse", "HEAD"], clone, engine.clones.base_env, 30)
         commits.append(f"{repository}@{ran.stdout.strip()}")
-    return found, " ".join(commits)
+    return found, " ".join(commits), whole
 
 
 def declarations(text: str, where: str = FILE) -> list[Declaration]:
@@ -203,7 +208,7 @@ class Upgrades:
 
     def declared(self) -> tuple[list[Declaration], str]:
         """The declarations of every state repository, and the commit each was read at."""
-        return read(self.engine, FILE, declarations, lambda said: self.log(f"convergence: upgrade check: {said}"))
+        return read(self.engine, FILE, declarations, lambda said: self.log(f"convergence: upgrade check: {said}"))[:2]
 
     def running(self) -> dict[str, Any] | None:
         return next((r for r in self.rows if r["state"] == "started"), None)

@@ -422,12 +422,19 @@ class Engine:
         service = document["service"]
         try:
             if self.more_facts is not None:
-                document = {**document, "needs": [*document["needs"], *self.more_facts(document)]}
+                document = {**document, "needs": [*document["needs"], *self._more(document)]}
             data = facts.encode(facts.rows([document]))
             self.buffer.put_buffer(facts.place(service["repository"], service["unit"],
                                                document["walk"]["started_at"], data), data)
         except Exception as e:  # noqa: BLE001 - facts are best effort; the journal is the record
             self.log(f"convergence: {service['repository']} {service['unit']}: no facts put ({type(e).__name__})")
+
+    def _more(self, document: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            return self.more_facts(document)
+        except Exception as e:  # noqa: BLE001 - the walk's own needs are told without it
+            self.log(f"convergence: {document['service']['repository']}: no state of its drill ({type(e).__name__})")
+            return []
 
     def healthy(self) -> bool:
         """A round has ended within a round's wait and the longest round this many

@@ -71,6 +71,28 @@ Feature: Drills: the newest backup restored beside the live database, checked an
     When the drills start again
     Then observability is told the drill is "drift"
 
+  Scenario Outline: One look that could not read the declarations doesn't begin the days anew: <why>
+    Given it is now "2027-01-24 01:20"
+    When the engine walks the service while <why>
+    Then observability is told the drill is "drift"
+
+    Examples:
+      | why                         |
+      | drills.json is no JSON      |
+      | the clone is gone           |
+      | drills.json can't be opened |
+
+  Scenario: A declaration taken out and put back begins its days anew
+    Given it is now "2027-01-24 01:20"
+    When the engine walks the service while drills.json is taken out
+    Then observability is told the drill is "ready"
+
+  Scenario: A drill whose state can't be told leaves the walk's own needs told
+    Given the drills' state can't be told
+    When the engine walks the service
+    Then observability is told of the needs alone
+    And the log says "no state of its drill (KeyError)"
+
   Scenario: A person tries the backup at once, as themselves, with the same stripped Job
     Given it is now "2026-12-15 12:00"
     When the person tries the backup

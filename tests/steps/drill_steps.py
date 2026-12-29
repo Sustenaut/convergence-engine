@@ -160,6 +160,40 @@ def walks(live: Any) -> None:
     live.world.engine.round()
 
 
+@when(parsers.parse("the engine walks the service while {why}"))
+def walks_while(live: Any, why: str) -> None:
+    path, w = _file(live), live.world
+    text, aside = path.read_text(), path.parent.with_name("aside")
+    w.engine.buffer = w.storage
+    if why == "the clone is gone":  # looked at before the round, which clones it again
+        path.parent.rename(aside)
+        assert live.drills.declared() == ([], "")
+        aside.rename(path.parent)
+        return
+    path.unlink()
+    if why == "drills.json is no JSON":
+        path.write_text("{")
+    elif why == "drills.json can't be opened":
+        path.mkdir()
+    w.engine.round()
+    if path.is_dir():
+        path.rmdir()
+    path.write_text(text)
+
+
+@given("the drills' state can't be told")
+def cannot_tell(live: Any) -> None:
+    def fails(_: Any) -> None:
+        raise KeyError("first")
+    live.world.engine.more_facts = fails
+
+
+@then("observability is told of the needs alone")
+def needs_alone(live: Any) -> None:
+    assert _told(live) == []
+    assert live.world.storage.buffer
+
+
 @when("the upgrade check passes")
 def check_passes(live: Any) -> None:
     from .test_runs import walks_to_ready_saying  # noqa: PLC0415
