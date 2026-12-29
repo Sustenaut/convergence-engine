@@ -122,7 +122,7 @@ class Consents:
     def __init__(self, waves: Any, ledger: Any, client_id: str, secret: Callable[[], str], console: str,
                  clock: Callable[[], float] = time.time, log: Callable[[str], None] = print):
         self.waves, self.ledger, self.client_id, self.secret = waves, ledger, client_id, secret
-        self.back = f"{console}/releases/approved"
+        self.back = f"{console}/releases/return"
         self.clock, self.log = clock, log
         self.rounds: dict[str, Round] = {}  # by state
         self.current: dict[str, str] = {}  # each person's own state, that of their last press
