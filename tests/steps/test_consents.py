@@ -384,7 +384,7 @@ def sent(me: SimpleNamespace) -> None:
 def challenged(me: SimpleNamespace) -> None:
     made = base64.urlsafe_b64encode(hashlib.sha256(me.verifiers[0].encode()).digest()).rstrip(b"=").decode()
     assert (me.go["code_challenge"], me.go["code_challenge_method"]) == (made, "S256")
-    assert me.go["redirect_uri"] == f"{CONSOLE}/releases/approved"
+    assert me.go["redirect_uri"] == f"{CONSOLE}/releases/return"
     assert me.verifiers[0] not in me.answer.text and me.verifiers[0] not in repr(me.consents.rounds)
 
 
@@ -430,7 +430,7 @@ def got_approval(ww: WaveWorld, me: SimpleNamespace) -> None:
     assert mine(ww)[1]["body"] == {"environment_ids": [72], "state": "approved", "comment": "Approved in the console"}
     trade = next(c["body"] for c in ww.gh.calls if c["path"] == TRADE)
     assert trade == {"client_id": CLIENT, "client_secret": SECRET, "code": CODE, "code_verifier": me.verifiers[0],
-                     "redirect_uri": f"{CONSOLE}/releases/approved", "repository_id": "77"}
+                     "redirect_uri": f"{CONSOLE}/releases/return", "repository_id": "77"}
 
 
 @then(parsers.parse('the log says "{said}"'))
