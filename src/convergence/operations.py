@@ -84,7 +84,9 @@ WAVE_WAITS = 24 * 3600  # for its approval: a restarted engine forgets an older 
 WAVE_ENDS = 3 * 3600  # from its approval to its done job's word, which waits 45 minutes for the registries
 # A release's states (releases.py), as a wave's package shows them.
 PACKAGE_STATES = {"verifying": "running", "verified": "running", "cutting": "running", "merging": "running",
-                  "released": "done", "failed": "failed", "refused": "failed"}
+                  "released": "running", "failed": "failed", "refused": "failed"}
+MERGED = "merged, not on its registry yet"  # `released` is that merge; its CI then tags and publishes it
+UNCONFIRMED = "not confirmed on its registry"
 DROPPED = {"moved": "its main moved, so the next wave plans it again",
            "failed-twice": "it failed twice in the last day",
            "not-enrolled": "its release.json holds no key of the approver"}
@@ -176,10 +178,11 @@ def _package(row: Any, release: Any) -> dict[str, Any]:
     if row.state == "dropped":
         state, said = "stopped", f"left out: {DROPPED.get(row.reason, row.reason)}"
     elif release is not None:  # an engine restarted since knows the wave, not its releases
-        state, said = PACKAGE_STATES.get(release.state, "running"), release.reason or release.state
+        state = PACKAGE_STATES.get(release.state, "running")
+        said = MERGED if release.state == "released" else release.reason or release.state
     if row.found and state != "failed":
         out = row.found["found"]
-        state, said = ("done", "released") if out else ("stopped", "not confirmed on its registry")
+        state, said = ("done", "released") if out else ("stopped", UNCONFIRMED)
     return {"name": f"{row.package} {row.version}", "state": state, "at": "", "said": said}
 
 
@@ -196,7 +199,7 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
     elif wave.state == "approved":
         state = "running"
         step = f"Approved by {wave.approver}: " + (
-            "releasing" if any(p["state"] == "running" for p in packages) else "waiting for the registries")
+            "releasing" if any(p["state"] == "running" and p["said"] != MERGED for p in packages) else "waiting for the registries")
         since = calendar.timegm(time.strptime(moved["approved"], ISO)) if "approved" in moved else wave.at
         if not latest or now - since > WAVE_ENDS:
             state, step = "stopped", f"Approved by {wave.approver}: its run never said how it ended"
@@ -211,6 +214,8 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
     if state in ("waiting", "running") and start is not None and start["state"] not in OPEN:
         state, step = "stopped", f"Its run on GitHub ended before the wave did: {start['state']}"
         ended = start.get("ended_at")
+    if state not in ("waiting", "running"):  # nobody looks for it on its registry any more
+        packages = [{**p, "state": "stopped", "said": UNCONFIRMED} if p["said"] == MERGED else p for p in packages]
     count = len(packages)
     began = None if start is None else {"id": start_id(start), "action": f"fleet-run.{start['run']}"}
     return {"id": f"wave:{wave.id}", "kind": "wave", "area": "releases", "permission": "release",

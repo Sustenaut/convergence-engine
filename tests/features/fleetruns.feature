@@ -188,6 +188,20 @@ Feature: Fleet runs, started by the engine at their times
     And "fleet-nightly.yml" was dispatched 1 time
     And the last fleet row of "nightly" is "dispatched", for the time 2026-12-18T02:41:00Z, by "schedule"
 
+  Scenario Outline: The end of a run is seen <when>
+    Given the fleet runner started "nightly", run 501 of "fleet-nightly.yml", at 2026-12-18T02:42:00Z
+    And <before>
+    And GitHub's run 501 ended "success"
+    When <seconds> seconds pass in the fleet runner's loop
+    Then the last fleet row of "nightly" is "<state>", its GitHub run 501
+
+    Examples:
+      | when                                     | before                                     | seconds | state       |
+      | within seconds once it said it is ending | the run said it is at its last step        | 5       | success     |
+      | at the next look, when it said nothing   | nothing is heard of the run                | 5       | in_progress |
+      | at the next look, when it said nothing   | nothing is heard of the run                | 60      | success     |
+      | at the next look, long after it said so  | the run said it is at its last step early  | 5       | in_progress |
+
   Scenario: A followed run GitHub no longer lists keeps its last state
     When the fleet runner looks at 2026-12-18T02:42:00Z
     And GitHub shows the engine's run 501 of "fleet-nightly.yml", created at 2026-12-18T02:42:03Z, "in_progress"

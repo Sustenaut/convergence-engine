@@ -180,7 +180,12 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # The night's releases in waves, one approval each (pubrules' release-wave workflow); runner cuts only.
         waves = Waves(Workflows(reads), reads, releases, tokens.approvals, tokens.members, tokens.read,
                       Ledger(plane, head=WAVES, name="wave.json"))
-        waves.on_done = repositories.look_again
+
+        def wave_done(slugs: list[str]) -> None:
+            repositories.look_again(slugs)  # their versions are new
+            fleet_runs.ending()  # that job was the run's last, and the next wave waits for the run's end
+
+        waves.on_done = wave_done
         waves.start()
         if s.approvals_client_id and s.approvals_secret.is_file():
             from .consents import HEAD as CONSENTS, Consents

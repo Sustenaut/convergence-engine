@@ -6,7 +6,8 @@ starts them hours late. The file's shape, and when a run falls due, are pubfleet
     {"version": 1, "runs": {"nightly": {"workflow": "Sustenaut/release-controlplane/.github/workflows/fleet-nightly.yml",
                                         "inputs": {}, "at": ["02:41"], "late_after_minutes": 360}}}
 
-Every EVERY seconds the loop looks:
+Every EVERY seconds the loop looks, and for a while after a run said it is at its last step (`ending`)
+it follows the open rows every SOON seconds:
 
 - One row per start, through the journal (head `convergence.fleet-runs`), never GitHub's run
   list alone: GitHub does not show a dispatched run's inputs, so its list can't tell one run's
@@ -69,6 +70,8 @@ FILE = "fleet-runs.json"
 HEAD = "convergence.fleet-runs"
 KEEP = 500  # rows kept in the journal's head document
 EVERY = 60.0  # how often the loop looks, in seconds
+SOON = 5.0  # how often the open rows are followed while a run is about to end
+ENDING = 120.0  # for how long after `ending` that is
 TRIES = 3  # dispatches of one time, at most, a cancelled or refused one included
 ALL = "*"  # a person's choice of everything: the workflow gets no such input
 RETRY = ("cancelled", "not-started")  # a time's row that does not end the time; lost might have run
@@ -131,6 +134,8 @@ class FleetRuns(Dispatches):
         self.blobs: dict[str, str] = {}  # NAME:PATH -> the blob last seen at main
         self.since = ""  # when this engine first looked: no time before it is skipped
         self.problem = ""  # why the file could not be read, for the page
+        self.next_look = clock() + EVERY
+        self.soon_until = 0.0
 
     # --- The journal
 
@@ -237,6 +242,21 @@ class FleetRuns(Dispatches):
         return ran.stdout.strip() if ran.code == 0 else ""
 
     # --- Each look
+
+    def ending(self) -> None:
+        """A run said it is at its last step: its end is looked for every few seconds, since a person
+        may be waiting to start the next one."""
+        self.soon_until = self.clock() + ENDING
+
+    def beat(self) -> None:
+        """What the loop does every SOON seconds: a look when one is due, else the open rows followed
+        while one is about to end."""
+        now = self.clock()
+        if now >= self.next_look:
+            self.next_look = now + EVERY
+            self.tick()
+        elif now < self.soon_until:
+            self._follow(now)
 
     def tick(self) -> list[str]:
         """One look: the runs it started, or waited on, or skipped, each said."""
@@ -349,9 +369,9 @@ class FleetRuns(Dispatches):
                         "next": iso_of(upcoming.timestamp()) if upcoming else "", "rows": rows})
         return out
 
-    def loop(self, stop: threading.Event, every: float = EVERY) -> None:  # pragma: no cover - the pod's thread
+    def loop(self, stop: threading.Event, every: float = SOON) -> None:  # pragma: no cover - the pod's thread
         while not stop.wait(every):
             try:
-                self.tick()
+                self.beat()
             except Exception as e:  # noqa: BLE001 - looked at again next time
                 self.log(f"convergence: fleet runs: {type(e).__name__}: {e}")
