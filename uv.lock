@@ -162,8 +162,8 @@ dependencies = [
 requires-dist = [
     { name = "fastapi" },
     { name = "pubdeploy", url = "https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl" },
-    { name = "pubfleet", url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.16.0/pubfleet-0.16.0-py3-none-any.whl" },
-    { name = "pubint", extras = ["github-app", "storage-sink"], url = "https://github.com/Sustenaut/integrations/releases/download/v0.29.1/pubint-0.29.1-py3-none-any.whl" },
+    { name = "pubfleet", url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.17.2/pubfleet-0.17.2-py3-none-any.whl" },
+    { name = "pubint", extras = ["github-app", "storage-sink"], url = "https://github.com/Sustenaut/integrations/releases/download/v0.29.2/pubint-0.29.2-py3-none-any.whl" },
     { name = "pubrules", specifier = "==0.78.0" },
     { name = "uvicorn" },
 ]
@@ -369,19 +369,19 @@ requires-dist = [
 
 [[package]]
 name = "pubfleet"
-version = "0.16.0"
-source = { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.16.0/pubfleet-0.16.0-py3-none-any.whl" }
+version = "0.17.2"
+source = { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.17.2/pubfleet-0.17.2-py3-none-any.whl" }
 dependencies = [
     { name = "pubint" },
     { name = "pubrules" },
 ]
 wheels = [
-    { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.16.0/pubfleet-0.16.0-py3-none-any.whl", hash = "sha256:f8fcd9f39ef36e6ea9c5c359b73eda22be1b45744f2049cdcd620f25a30975c3" },
+    { url = "https://github.com/Sustenaut/pubfleet/releases/download/v0.17.2/pubfleet-0.17.2-py3-none-any.whl", hash = "sha256:604f28bf906a08eb3cab839bd12ddeab262fe4d0db01772a52c767b36e409a5f" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "pubdep", extras = ["external"], marker = "extra == 'third-party'", specifier = ">=0.2.2" },
+    { name = "pubdep", extras = ["external", "source"], marker = "extra == 'third-party'", specifier = ">=0.4.0" },
     { name = "pubint", specifier = ">=0.29.1" },
     { name = "pubrules", specifier = ">=0.78.0" },
 ]
@@ -389,10 +389,10 @@ provides-extras = ["third-party"]
 
 [[package]]
 name = "pubint"
-version = "0.29.1"
-source = { url = "https://github.com/Sustenaut/integrations/releases/download/v0.29.1/pubint-0.29.1-py3-none-any.whl" }
+version = "0.29.2"
+source = { url = "https://github.com/Sustenaut/integrations/releases/download/v0.29.2/pubint-0.29.2-py3-none-any.whl" }
 wheels = [
-    { url = "https://github.com/Sustenaut/integrations/releases/download/v0.29.1/pubint-0.29.1-py3-none-any.whl", hash = "sha256:c1f1f744e658fbf1e3589d46237edffac41cda2b0f9c9250b041f361bc10b2f4" },
+    { url = "https://github.com/Sustenaut/integrations/releases/download/v0.29.2/pubint-0.29.2-py3-none-any.whl", hash = "sha256:185f5f764e996934c322f240362ddf019a1262208bff5a1654236e5851e77498" },
 ]
 
 [package.optional-dependencies]
@@ -405,6 +405,7 @@ storage-sink = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", marker = "extra == 'evidence'" },
     { name = "cryptography", marker = "extra == 'github-app'" },
     { name = "cryptography", marker = "extra == 'ingest'" },
     { name = "fastapi", marker = "extra == 'ingest'" },
@@ -416,7 +417,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'ingest'" },
     { name = "uvicorn", marker = "extra == 'service'" },
 ]
-provides-extras = ["github-app", "service", "storage-sink", "testing", "ingest"]
+provides-extras = ["github-app", "evidence", "service", "storage-sink", "testing", "ingest"]
 
 [[package]]
 name = "pubrules"
