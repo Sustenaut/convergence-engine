@@ -38,6 +38,7 @@ FORMAT = "packages/1"
 PATH = "/console/releases"
 RELEASE = "release.json"
 WAVE = WORKFLOW.rpartition("/")[2]  # the workflow a wave is a run of
+BREAKING, NEW, FIX = SIZES = ("breaking", "new", "fix")  # how big a step a change is, biggest first
 INTERNAL = "internal"  # the category of a change that nothing users run shows
 DUE = "due"  # where a fleet run's `asks` takes the name of a package that is due (pubfleet.fleet_runs.PLACES)
 AREA = "releases"  # the area of the jobs a package offers here
@@ -157,6 +158,27 @@ def due(repositories: Any) -> list[str]:
     return sorted(r.packages[0].name for r in _looked(repositories)[1].values() if _goes(r, r.packages[0]))
 
 
+def size_of(waits: Iterable[Mapping[str, str]]) -> str:
+    """How big a step these changes are together, by pubrel's categories (its version.rs)."""
+    named = {row["category"] for row in waits}
+    return BREAKING if named & {"changed", "removed"} else NEW if "added" in named else FIX
+
+
+def due_now(repositories: Any) -> tuple[list[dict[str, Any]], str]:
+    """Every package that a whole wave would take, in the order it goes (whole_waves.py), and why there
+    is no saying now, if there isn't: one that can't be read could change every tier."""
+    seen, releases, said = _looked(repositories)
+    if said:
+        return [], " ".join(said)
+    taken, _ = forecast(releases)
+    rows = []
+    for slug in sorted(taken, key=lambda slug: (taken[slug], slug)):
+        package, look = releases[slug].packages[0], seen[slug]
+        rows.append({"repository": slug, "package": package.name, "sha": look.commit, "size": size_of(package.waits),
+                     "version": look.versions[0] if look.versions else "", "tier": taken[slug]})
+    return rows, ""
+
+
 def look_again(repositories: Any, names: Iterable[Any]) -> None:
     """Reads the repositories of these packages again: one may have been released since the last look."""
     repositories.look_again([slug for slug, seen in repositories.seen.items() if seen.releases is not None
@@ -193,6 +215,8 @@ def add(app: FastAPI, sources: Any, headers: dict[str, str]) -> None:
         jobs, fleet_runs = sources.repository_jobs, sources.fleet_runs
         starts = {f"fleet-run.{run['name']}": [name for name, place in run["asks"].items() if place == DUE]
                   for run in (fleet_runs.view() if fleet_runs is not None else []) if run["workflow"].endswith(f"/{WAVE}")}
+        whole = [sources.wholes.job()["id"]] if sources.wholes is not None else []
         if jobs is None:
-            return JSONResponse({"format": FORMAT, "problem": "", "jobs": list(starts), "packages": []}, headers=headers)
-        return JSONResponse(document(jobs.repositories, jobs, starts), headers=headers)
+            return JSONResponse({"format": FORMAT, "problem": "", "jobs": whole or list(starts), "packages": []}, headers=headers)
+        found = document(jobs.repositories, jobs, starts)
+        return JSONResponse({**found, "jobs": whole or found["jobs"]}, headers=headers)

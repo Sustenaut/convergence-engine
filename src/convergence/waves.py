@@ -53,6 +53,10 @@ everywhere its configuration publishes it (its tag, the GitHub release, PyPI, th
 posts what it found, those places comma-joined as `registry`; the engine journals it as the
 wave's end. A package not found by then is "not confirmed", not failed.
 
+**A tier of a whole wave** (whole_waves.py) is a wave here too, opened by that module as approved
+already (`open_tier`), so its cut legs, its releases and its done job are as any other's. Its requester
+and its `approve` are both the tier's plan job, whose run a person approved as a whole.
+
 A repository releases in waves only with one package (release.json's `name`): a workspace
 of several packages is released by hand.
 """
@@ -80,6 +84,7 @@ from .workflows import SHA, GitHubReads, Workflows, minted
 HEAD = "convergence.waves"
 SCHEMA = "convergence-wave/1"
 WORKFLOW = ".github/workflows/release-wave.yml"
+TIER_WORKFLOW = ".github/workflows/release-tier.yml"  # a tier of a whole wave (whole_waves.py)
 EVENTS = ("repository_dispatch", "workflow_dispatch")
 ENVIRONMENT = "release-wave"
 CONTROLPLANE = "Sustenaut/release-controlplane"
@@ -132,15 +137,30 @@ class Wave:
     reason: str = ""
     approve: Requester | None = None  # the approve job, whose run's legs take the hand-offs
     changes: list[dict[str, Any]] = field(default_factory=list)
+    whole: str = ""  # the whole wave this is a tier of (whole_waves.py)
 
     @property
     def run_url(self) -> str:
-        return f"https://github.com/{self.requester.repository}/actions/runs/{self.requester.run_id}"
+        return f"https://github.com/{self.repository}/actions/runs/{self.run_id}"
+
+    @property
+    def repository(self) -> str:
+        return self.requester.repository
+
+    @property
+    def run_id(self) -> str:
+        return self.requester.run_id
+
+    @property
+    def awaits(self) -> bool:
+        """Whether an approval is what it needs now."""
+        return self.state == "planned"
 
     def record(self) -> dict[str, Any]:
         return {"id": self.id, "requester": self.requester.record(), "run": self.run_url, "sha256": self.sha256,
                 "at": self.at, "state": self.state, "approver": self.approver, "reason": self.reason,
                 **({"approve": self.approve.record()} if self.approve else {}),
+                **({"whole": self.whole} if self.whole else {}),
                 "rows": [{**r.plan(), "state": r.state, "reason": r.reason, "release": r.release,
                           **({"found": r.found} if r.found else {})} for r in self.rows],
                 "changes": self.changes}
@@ -160,7 +180,7 @@ class Wave:
                        float(at), state=str(record["state"]), approver=str(record.get("approver", "")),
                        reason=str(record.get("reason", "")),
                        approve=Requester.from_record(approve) if isinstance(approve, dict) else None,
-                       changes=list(record.get("changes") or []))
+                       changes=list(record.get("changes") or []), whole=str(record.get("whole", "")))
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
 
@@ -222,14 +242,22 @@ class Waves:
 
     # --- the run -------------------------------------------------------------------------------
 
-    def _run(self, requester: Requester) -> None:
-        self.workflows.check(requester, WORKFLOW, EVENTS)
+    def check_run(self, requester: Requester, path: str = WORKFLOW, events: tuple[str, ...] = EVENTS) -> None:
+        """Refuses unless this is a job of pubrules' workflow `path`, run once, by the controlplane on main."""
+        self.workflows.check(requester, path, events)
         if requester.repository != self.controlplane:
             raise Refused(403, "not-the-controlplane")
         if requester.ref != MAIN:
             raise Refused(403, "not-main")
         if requester.run_attempt != "1":
             raise Refused(409, "start-a-fresh-run")
+
+    @staticmethod
+    def check_environment(requester: Requester) -> None:
+        """Refuses unless this is a job in the environment a squad member approves."""
+        if requester.environment != ENVIRONMENT or not requester.sub_is(f"environment:{ENVIRONMENT}") \
+                or not requester.sub.startswith(f"repo:{requester.repository.split('/', 1)[0]}@"):
+            raise Refused(403, "not-this-environment")
 
     def _of_run(self, id_: str, requester: Requester) -> Wave:
         found = self.waves.get(id_)
@@ -241,7 +269,7 @@ class Waves:
 
     def plan(self, requester: Requester, body: Any) -> Wave:
         """The wave the run's plan job found, journaled; a repository that failed twice is dropped."""
-        self._run(requester)
+        self.check_run(requester)
         if requester.environment or not requester.sub_is(f"ref:{MAIN}") \
                 or not requester.sub.startswith(f"repo:{requester.repository.split('/', 1)[0]}@"):
             raise Refused(403, "not-the-plan-job")
@@ -268,14 +296,19 @@ class Waves:
             for row in taken:
                 if row.repository in failed:
                     row.state, row.reason = "dropped", "failed-twice"
-            wave = Wave(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(self.clock()))}-{secrets.token_hex(4)}",
-                        requester, taken, wave_sha256([r.plan() for r in taken]), self.clock())
+            wave = Wave(self._new_id(), requester, taken, wave_sha256([r.plan() for r in taken]), self.clock())
             self._move(wave, "planned")
-            self.waves[wave.id] = wave
-            while len(self.waves) > KEEP:
-                self.waves.pop(next(iter(self.waves)))
+            self._keep(wave)
         self.log(f"convergence: wave {wave.id}: {len(taken)} packages planned")
         return wave
+
+    def _new_id(self) -> str:
+        return f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(self.clock()))}-{secrets.token_hex(4)}"
+
+    def _keep(self, wave: Wave) -> None:
+        self.waves[wave.id] = wave
+        while len(self.waves) > KEEP:
+            self.waves.pop(next(iter(self.waves)))
 
     def _failed_twice(self) -> set[str]:
         since = self.clock() - FAILED_WINDOW
@@ -307,11 +340,9 @@ class Waves:
 
     def approve(self, id_: str, requester: Requester, body: Any) -> Wave:
         """The wave approved by one squad member, its packages released, or refused."""
-        self._run(requester)
+        self.check_run(requester)
         wave = self._of_run(id_, requester)
-        if requester.environment != ENVIRONMENT or not requester.sub_is(f"environment:{ENVIRONMENT}") \
-                or not requester.sub.startswith(f"repo:{requester.repository.split('/', 1)[0]}@"):
-            raise Refused(403, "not-this-environment")
+        self.check_environment(requester)
         sha = body.get("sha256") if isinstance(body, dict) else None
         if not isinstance(sha, str) or sha != wave.sha256:
             raise Refused(403, "not-the-planned-wave")
@@ -321,7 +352,7 @@ class Waves:
             if wave.state != "planned":
                 return wave
             try:
-                approver = self._approver(requester)
+                approver = self.approver_of(requester)
             except Refused as e:
                 if e.status == 503:
                     raise
@@ -335,11 +366,16 @@ class Waves:
             self._settle(wave, "approved")
         return wave
 
-    def _approver(self, run: Requester) -> str:
-        listed = self.github.get(f"/repos/{run.repository}/actions/runs/{quote(run.run_id)}/approvals",
-                                 minted(self.actions_token, run.repository.split("/", 1)[1]))
-        entries = [e for e in listed or [] if isinstance(e, dict)
-                   and any(isinstance(env, dict) and env.get("name") == ENVIRONMENT for env in e.get("environments") or [])]
+    def approvals_of(self, repository: str, run_id: str) -> list[dict[str, Any]]:
+        """GitHub's record of who approved or rejected a run."""
+        listed = self.github.get(f"/repos/{repository}/actions/runs/{quote(run_id)}/approvals",
+                                 minted(self.actions_token, repository.split("/", 1)[1]))
+        return [e for e in listed or [] if isinstance(e, dict)]
+
+    def approver_of(self, run: Requester) -> str:
+        """The one squad member who approved the run at GitHub, with no rejection."""
+        entries = [e for e in self.approvals_of(run.repository, run.run_id)
+                   if any(isinstance(env, dict) and env.get("name") == ENVIRONMENT for env in e.get("environments") or [])]
         if any(e.get("state") == "rejected" for e in entries):
             raise Refused(403, "rejected")
         approved = [e for e in entries if e.get("state") == "approved"]
@@ -393,12 +429,39 @@ class Waves:
         release = self.releases.open_wave(run, wave.id, row.repository, row.package, row.plan_sha256, row.sha, approver)
         row.state, row.release = "released", release.id
 
+    # --- a tier of a whole wave (whole_waves.py) ---------------------------------------------------
+
+    def open_tier(self, plan: Requester, rows: list[Row], approver: str, whole: str) -> Wave:
+        """A wave of these rows that is a tier of `whole`, journaled; `release_tier` releases them.
+        whole_waves.py checked the plan job, the list and the approver. Its cut legs are jobs beside
+        that plan job."""
+        with self._lock:
+            failed = self._failed_twice()
+            for row in rows:
+                if row.repository in failed:
+                    row.state, row.reason = "dropped", "failed-twice"
+            wave = Wave(self._new_id(), plan, rows, wave_sha256([r.plan() for r in rows]), self.clock(),
+                        approver=approver, approve=plan, whole=whole)
+            self._move(wave, "planned")
+            self._keep(wave)
+        return wave
+
+    def release_tier(self, wave: Wave) -> None:
+        """The tier's rows released. Asked again after GitHub did not answer, it goes on where it was."""
+        with self._lock:
+            if wave.state != "planned" or wave.approve is None:
+                return
+            for row in wave.rows:
+                if row.state == "planned":
+                    self._release(wave, row, wave.approve, wave.approver)
+            self._settle(wave, "approved")
+
     # --- POST /waves/ID/done (R6) ----------------------------------------------------------------
 
     def done(self, id_: str, requester: Requester, body: Any) -> Wave:
         """What the run's done job found of each package's tag and registry, journaled as the wave's end."""
-        self._run(requester)
         wave = self._of_run(id_, requester)
+        self.check_run(requester, TIER_WORKFLOW if wave.whole else WORKFLOW)
         if requester.environment or wave.approve is None or not is_leg(wave.approve, requester):
             raise Refused(403, "not-the-done-job")
         found = body.get("packages") if isinstance(body, dict) and set(body) == {"packages"} else None

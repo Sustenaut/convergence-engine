@@ -135,6 +135,8 @@ class FleetRuns(Dispatches):
         self.since = ""  # when this engine first looked: no time before it is skipped
         self.problem = ""  # why the file could not be read, for the page
         self.next_look = clock() + EVERY
+        # Why a run of this workflow can't start now, or "": an open release wave (whole_waves.py).
+        self.holds: Callable[[str], str] = lambda workflow: ""
         self.soon_until = 0.0
 
     # --- The journal
@@ -324,7 +326,7 @@ class FleetRuns(Dispatches):
             if tries >= TRIES:
                 return ""
         try:
-            waiting = self.in_flight(run["workflow"])
+            waiting = self.holds(run["workflow"]) or self.in_flight(run["workflow"])
         except Exception as e:  # noqa: BLE001 - GitHub not read: looked at again next time
             return f"{name}: GitHub could not be read ({type(e).__name__})"
         if waiting:

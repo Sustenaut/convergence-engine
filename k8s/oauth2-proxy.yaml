@@ -112,6 +112,10 @@ spec:
             - --skip-auth-route=GET=^/waves/[0-9A-Za-z-]+$
             - --skip-auth-route=POST=^/waves/[0-9A-Za-z-]+/approve$
             - --skip-auth-route=POST=^/waves/[0-9A-Za-z-]+/done$
+            # Its whole-wave workflow's run (whole_waves.py), the same way.
+            - --skip-auth-route=GET=^/whole-waves/[0-9A-Za-z-]+$
+            - --skip-auth-route=POST=^/whole-waves/[0-9A-Za-z-]+/approve$
+            - --skip-auth-route=POST=^/whole-waves/[0-9A-Za-z-]+/tiers$
             # A live run's remote executor (pubdeploy executor, in the run's Job): the run's own
             # bearer token, which the engine checks; it reads no X-Forwarded-* header there.
             - --skip-auth-route=GET=^/runs/[0-9A-Za-z-]+/executor$

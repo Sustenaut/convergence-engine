@@ -3,7 +3,8 @@ the console draws a new one with no change of its own. For the person whose toke
 server passes on; page.py's gate has checked it, and that they hold the role `convergence`.
 
     GET  /console/jobs                    every job, and what it asks
-    POST /console/jobs/ID/start           {"values": {...}}: its run
+    POST /console/jobs/ID/start           {"values": {...}}: its run, and for a whole release wave where to
+                                          `go` on GitHub to approve it
     POST /console/jobs/ID/question        {"values": {...}}: for a job with `asks_first`, its question
                                           and `seen`, which its start sends back
     GET  /console/jobs/runs               every run, as /operations gives them (operations.py)
@@ -45,7 +46,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, drills, fleetruns, operations, packages, repojobs, requested, services, settings_changes
+from . import callers, drills, fleetruns, operations, packages, repojobs, requested, services, settings_changes, whole_waves
 from .approvals import REASONS
 from .dispatches import OPEN
 from .freezes import Refused
@@ -123,20 +124,25 @@ def _when(run: dict[str, Any]) -> str:
     return ". ".join(said) or "Only when someone runs it"
 
 
-def _of_fleet_run(run: dict[str, Any], due: list[str]) -> dict[str, Any]:
-    """`due` are the packages that a run which asks for one may name: any that has something to release."""
+def _of_fleet_run(run: dict[str, Any], due: list[str], whole: Any = None) -> dict[str, Any]:
+    """`due` are the packages that a run which asks for one may name: any that has something to release.
+    Every one of them together is a whole wave's (whole_waves.py), where the engine has those."""
     name = run["name"]
     asks = [{"name": asked, "kind": "choice", "label": "Release",
-             "help": "One package goes by itself, with the versions its own lock names. Every package that is due "
-                     "goes in order: those that need another due one follow in a later wave.",
-             "options": [{"value": fleetruns.ALL, "label": "every package that is due", "max": {}},
+             "help": "One package goes by itself, with the versions its own lock names." + (
+                 "" if whole is not None else " Every package that is due goes in order: those that need another due one "
+                                              "follow in a later wave."),
+             "options": [*([] if whole is not None else [{"value": fleetruns.ALL, "label": "every package that is due", "max": {}}]),
                          *({"value": package, "label": package, "max": {}} for package in due)]}
             for asked, place in sorted(run["asks"].items()) if place == packages.DUE]
     going = any(row["state"] in OPEN for row in run["rows"])
+    held = "A release wave is going. Press Stop after this tier on it first, if this can't wait." \
+        if whole is not None and whole.holds(run["workflow"]) else ""
+    held = held or ("Nothing is due" if any(not ask["options"] for ask in asks) else "")
     return {"id": f"fleet-run.{name}", "title": f"Run {name} now", "help": run["description"], "words": ["fleet run"],
             "area": operations.AREA, "permission": operations.PERMISSION, "care": "changes", "cancel": "none",
             "when": _when(run), "next": run["next"], "asks": asks,
-            "blocked": f"A run of {name} is going: wait for it to end." if going else "",
+            "blocked": f"A run of {name} is going: wait for it to end." if going else held,
             "question": {"title": f"Run {name} now?", "confirm": "Run it now", "note": "",
                          "lines": [*(f"It releases {{{ask['name']}}}, once a member of the release squad approves it."
                                      for ask in asks), "It starts the workflow on GitHub, as at its own time. Its next time stays as it "
@@ -177,7 +183,7 @@ def document(of: operations.Sources) -> dict[str, Any]:
         wrong.append(view["problem"])
     if fleet_runs is not None:
         due = packages.due(of.repository_jobs.repositories) if of.repository_jobs is not None else []
-        jobs += [_of_fleet_run(run, due) for run in fleet_runs.view()]  # reads the files: their problem is this look's
+        jobs += [_of_fleet_run(run, due, of.wholes) for run in fleet_runs.view()]  # reads the files: their problem is this look's
         wrong.append(fleet_runs.problem)
     if of.approvals is not None and of.approvals.runs is not None:
         jobs += _of_needs(of.approvals)
@@ -189,6 +195,8 @@ def document(of: operations.Sources) -> dict[str, Any]:
         wrong.append(said)
     if of.settings is not None:
         jobs.append(of.settings.job())
+    if of.wholes is not None:
+        jobs.append(of.wholes.job())
     return {"format": FORMAT, "jobs": jobs, "problem": " ".join(w for w in wrong if w)}
 
 
@@ -271,6 +279,18 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         """One of a repository's jobs, by a person: the id of its run."""
         return operations.start_id(sources.repository_jobs.begin(id_, values, by), repojobs.KIND)
 
+    def whole_wave(seen: Any, by: str, request: Request) -> JSONResponse:
+        """A whole wave started by a person, and where GitHub asks them for its approval. Where that can't be
+        asked from here, the wave waits, and its run's page on GitHub is where it is approved."""
+        whole = sources.wholes.begin(seen, by)
+        go = {}
+        if sources.consents is not None and sources.consents.offer(whole):
+            try:
+                go = {"go": sources.consents.begin(whole.id, whole.sha256, by)}
+            except Refused:  # the wave has started, and carries the button
+                pass
+        return answer({"run": run_of(f"wave:{whole.id}", request), **go})
+
     def look(job: str, repository: str, unit: str, by: str) -> str:
         """A check or a heal of a unit's needs, by a person: the id of its run."""
         why = requested.blocked(approvals, job, repository, unit)
@@ -333,7 +353,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         try:
             if refused := job["blocked"] or problem(job["asks"], body.get("values")):
                 raise Refused(refused)
-            return answer(sources.settings.question(body["values"]))
+            return answer(sources.wholes.question() if id_ == whole_waves.JOB else sources.settings.question(body["values"]))
         except Refused as e:
             return answer({"refused": str(e)}, 409)
 
@@ -356,6 +376,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return begun(fleet(id_.removeprefix("fleet-run."), values, by), request)
             if id_ == settings_changes.JOB:
                 return begun(sources.settings.begin(values, body.get("seen"), by), request)
+            if id_ == whole_waves.JOB:
+                return whole_wave(body.get("seen"), by, request)
             if id_.startswith(repojobs.PREFIX):
                 return begun(repository_job(id_, values, by), request)
             ask = freezes.open_window if id_ == "window.open" else freezes.freeze
@@ -375,6 +397,9 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             return answer({"refused": f"{run['title']} can't be asked that now. It is: {run['step']}"}, 409)
         by, kind, ref = who.address(request), run["kind"], id_.split(":", 1)[1]
         try:
+            if kind == "wave" and do == "stop":
+                sources.wholes.stop(ref, by)
+                return begun(id_, request)
             if kind == "wave":
                 return answer({"run": run, "go": sources.consents.begin(run["id"].split(":", 1)[1], body.get("sha256"), by)})
             if kind in requested.KINDS.values():
