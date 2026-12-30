@@ -82,6 +82,7 @@ MB = 1024 * 1024
 FRESH = "15m"  # only the sidecar's lines this recent count: a hung sidecar shows its last line for ever
 FALLBACK_BLIND = 30 * 60  # without a size this long, the fall-back ends as if it were over its limit
 FALLBACK_TRIES = 3  # each of the fall-back's two Jobs, each try under its own name
+START_MOST_MB = 1024  # a first size counts as the start up to this; above it, the rest is growth (review)
 NOTE_MB = 64  # a size is journaled when it moved this much, or once an hour
 MISSES = 3  # a read of the cluster that fails this many times in a row, `follow` seconds apart, is an error
 JOB_SECONDS = 1800  # a scale waits for a Keycloak's migration; a seed copies the database
@@ -257,6 +258,7 @@ class Switches:
         self.lock = threading.RLock()
         self.threads: list[threading.Thread] = []
         self.ending = ""  # the switch whose fall-back is being ended now, in a thread
+        self.looked: dict[str, float] = {}  # switch id -> this engine's first look at its fall-back
         self.problem = ""
         self.versions: dict[str, str] = {}  # commit -> Keycloak version
         self.waiting: dict[str, dict[str, Any]] = {}  # repository -> what the need says
@@ -955,6 +957,13 @@ class Switches:
         """The need of each declared repository; a switch's declare pull request one step on."""
         waiting = {}
         for repository, d in self.declared().items():
+            try:  # first, and whatever else can't be read (review BJ2)
+                fallback = self.fallback(d)
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: switch: {repository}: fall-back not read ({type(e).__name__})")
+                fallback = ""
+            if fallback:
+                waiting[repository] = {"unit": d.unit, "summary": f"{fallback[0].upper()}{fallback[1:]}."}
             try:
                 serving = self.declared_slot(d)
                 if serving not in d.slots:
@@ -968,17 +977,10 @@ class Switches:
                 continue
             if versions[standby] and versions[serving] and newer(versions[standby], versions[serving]):
                 # Only a newer one: after a switch the old slot keeps the older version until it is rebuilt
-                waiting[repository] = {"unit": d.unit, "summary": (
-                    f"Keycloak {versions[standby]} waits in slot {standby}; slot {serving} serves {versions[serving]}. "
-                    f"Switch it in the console's Jobs area ({self.site}).")}
-            try:
-                said = self.fallback(d)
-            except Exception as e:  # noqa: BLE001 - looked at again next time
-                self.log(f"convergence: switch: {repository}: fall-back not read ({type(e).__name__})")
-                said = ""
-            if said:
-                summary = waiting.get(repository, {}).get("summary", "")
-                waiting[repository] = {"unit": d.unit, "summary": f"{summary} {said[0].upper()}{said[1:]}.".strip()}
+                summary = (f"Keycloak {versions[standby]} waits in slot {standby}; slot {serving} serves "
+                           f"{versions[serving]}. Switch it in the console's Jobs area ({self.site}).")
+                waiting[repository] = {"unit": d.unit, "summary": f"{summary} {fallback[:1].upper()}{fallback[1:]}"
+                                                                  f"{'.' if fallback else ''}".strip()}
         self.waiting = waiting
         try:
             self.declare_step()
@@ -996,39 +998,55 @@ class Switches:
 
     def fallback(self, d: Declaration) -> str:
         """The old slot after a switch: the WAL its PostgreSQL keeps, read from its sidecar and journaled,
-        and the fall-back ended (both to 0) once it grew past the limit or can't be read for
-        FALLBACK_BLIND. What a person must know, else ""."""
+        and the fall-back ended (both to 0) once it grew past the limit or gave no size for
+        FALLBACK_BLIND. A read that fails is no size, never an end of the watch (review BJ1, BJ2).
+        What a person must know, else ""."""
         with self.lock:
             row = self.watched(d.repository)
             if row is None:
                 return ""
             now = self.clock()
             f = row.setdefault("fallback", {"state": "up", "since": _iso(now), "since_at": now, "most": d.fallback_wal_mb})
-            if f["state"] in ("ended", "left"):
-                return ""
-            if f["state"] == "ending":
-                if not self.ending:
+            looked = self.looked.setdefault(row["id"], now)  # blind time counts from this engine's first look
+        if f["state"] == "ended":
+            return ""
+        old = d.slots[row["from"]]
+        serving = self._serves(d)  # "" when it can't be read: then nothing is concluded from it
+        said = []
+        archiving = row["steps"].get("archive", {}).get("state") == "started"
+        if serving and not (serving == row["to"] and archiving):  # the sidecar reads ConfigMap slot a minute late
+            size = self._quietly(lambda: self._standby_bytes(d, serving))
+            if size is not None:  # it serves and archives nothing: reported, never scaled
+                said.append(f"slot {serving} serves but its sidecar says standby, and its PostgreSQL keeps "
+                            f"{size // MB} MB of WAL: ConfigMap {d.configmap} must name it (`switch.py archive {serving}`)")
+        if f["state"] == "left":
+            return "; ".join(said)
+        if serving and serving != row["to"]:
+            self._fallback_is(row, "left", why=f"Service keycloak selects slot {serving}, not {row['to']}: not watched")
+            return "; ".join(said)
+        if f["state"] == "ending":
+            with self.lock:
+                if not self.ending:  # its Jobs are followed again, as after a restart (review BJ3)
                     self._start_ending(row, d)
-                return ""
-        old, new = d.slots[row["from"]], d.slots[row["to"]]
-        if self._serves(d) != row["to"]:
-            self._fallback_is(row, "left", why=f"Service keycloak no longer selects slot {row['to']}: not watched")
-            return ""
-        size = self._standby_bytes(d, row["to"])
-        if size is not None:  # ConfigMap slot did not move: the new slot keeps its WAL, never scaled here
-            return (f"slot {row['to']} serves but its sidecar says standby, and its PostgreSQL keeps "
-                    f"{size // MB} MB of WAL: ConfigMap {d.configmap} must name it (`switch.py archive {row['to']}`)")
-        replicas = [int((((self._read(lambda k=k, n=n: self.kube.workload(d.namespace, k, n)) or {})
-                          .get("spec") or {}).get("replicas") or 0))
-                    for k, n in (("deployment", old["keycloak"]), ("statefulset", old["postgres"]))]
-        if not any(replicas):
+            f = row["fallback"]
+            minutes = int((now - f.get("ending_at", now)) // 60)
+            if f["state"] == "ending" and minutes > FALLBACK_BLIND // 60:
+                said.append(f"the fall-back in slot {row['from']} has been ending for {minutes} minutes "
+                            f"({f.get('error') or f.get('why', '')}): scale {old['keycloak']} and {old['postgres']} "
+                            "to 0 by hand")
+            return "; ".join(said)
+        replicas = self._quietly(lambda: [int((((self._read(lambda k=k, n=n: self.kube.workload(d.namespace, k, n)) or {})
+                                                .get("spec") or {}).get("replicas") or 0))
+                                          for k, n in (("deployment", old["keycloak"]), ("statefulset", old["postgres"]))])
+        if replicas is not None and not any(replicas):
             self._fallback_is(row, "ended", why="at 0 replicas: a deploy or a person ended it")
-            return ""
-        size = self._standby_bytes(d, row["from"])
-        failed = f["state"] == "failed"
+            return "; ".join(said)
+        size = self._quietly(lambda: self._standby_bytes(d, row["from"]))
         if size is not None:
             mb = size // MB
-            start = f.get("start_mb", mb)  # PostgreSQL may keep up to max_wal_size for itself: the growth counts
+            # PostgreSQL may keep up to max_wal_size (1 GB) for itself, so the growth counts; a late first
+            # look may already hold some growth, so the start is at most that much
+            start = f.get("start_mb", min(mb, START_MOST_MB))
             if "start_mb" not in f or abs(mb - f.get("mb", mb)) >= NOTE_MB or now - f.get("noted_at", 0) >= 3600:
                 self._fallback_is(row, f["state"], mb=mb, start_mb=start, sized_at=now, noted_at=now)
             else:
@@ -1036,18 +1054,26 @@ class Switches:
                     f["sized_at"] = now
             over = mb - start > d.fallback_wal_mb and f"its WAL grew by {mb - start} MB, past {d.fallback_wal_mb} MB"
         else:
-            blind = now - f.get("sized_at", f["since_at"])
-            over = blind > FALLBACK_BLIND and f"its sidecar gave no size for {int(blind // 60)} minutes"
-        if failed:
-            f = row["fallback"]
-            return (f"the fall-back in slot {row['from']} keeps {f.get('mb', '?')} MB of WAL and was not ended "
-                    f"({f.get('why', '')}): scale {old['keycloak']} and {old['postgres']} to 0 by hand")
-        if over:
-            self._fallback_is(row, "ending", why=over)
+            blind = now - max(f.get("sized_at", f["since_at"]), looked)
+            over = blind > FALLBACK_BLIND and f"no size from its sidecar for {int(blind // 60)} minutes"
+        f = row["fallback"]
+        if f["state"] == "failed":
+            said.append(f"the fall-back in slot {row['from']} keeps {f.get('mb', '?')} MB of WAL and was not ended "
+                        f"({f.get('why', '')}): scale {old['keycloak']} and {old['postgres']} to 0 by hand")
+        elif over:
+            self._fallback_is(row, "ending", why=over, ending_at=now)
             self.log(f"convergence: switch {row['id']}: the fall-back in slot {row['from']}: {over}: ended")
             with self.lock:
                 self._start_ending(row, d)
-        return ""
+        return "; ".join(said)
+
+    def _quietly(self, read: Callable[[], Any]) -> Any:
+        """A read of the cluster, None when it fails (after _read's tries): said in the engine's log."""
+        try:
+            return read()
+        except Exception as e:  # noqa: BLE001 - no answer is no size
+            self.log(f"convergence: switch: fall-back: not read ({type(e).__name__})")
+            return None
 
     def _standby_bytes(self, d: Declaration, slot: str) -> int | None:
         """The WAL a slot's PostgreSQL keeps when its sidecar says standby in the last FRESH (review BG2)."""
@@ -1069,27 +1095,38 @@ class Switches:
     def _end_fallback(self, row: dict[str, Any], d: Declaration) -> None:
         """The old slot's Keycloak, then its PostgreSQL, to 0, each tried FALLBACK_TRIES times under its own
         Job name and each Job followed to its end; PostgreSQL even when Keycloak failed, since that alone
-        stops the growth (review BG4)."""
-        problems = []
+        stops the growth (review BG4). An error (a read, a Job not made) leaves it `ending`, and the next
+        round follows the same Jobs (review BJ3); one put at 0 by hand meanwhile is done."""
+        problems, errors = [], []
         try:
-            for kind in ("keycloak", "postgres"):
-                said = ""
-                for attempt in range(1, FALLBACK_TRIES + 1):
-                    ok, said = self._recorder(row, d, f"fallback-{kind}-{row['id']}-{attempt}",
-                                              ["scale", kind, row["from"], "0", "--wait", "300"], "scaled", leave=False)
-                    if ok:
-                        break
-                else:
-                    problems.append(f"{d.slots[row['from']][kind]} not at 0 after {FALLBACK_TRIES} tries: {said}")
-        except Exception as e:  # noqa: BLE001 - said, for a person
-            problems.append(f"{type(e).__name__}: {e}")
+            for kind, what in (("keycloak", "deployment"), ("postgres", "statefulset")):
+                workload = d.slots[row["from"]][kind]
+                try:
+                    said, done = "", False
+                    for attempt in range(1, FALLBACK_TRIES + 1):
+                        name = f"fallback-{kind}-{row['id']}-{attempt}"
+                        if attempt == 1 and self._read(lambda n=name: self.kube.job(d.namespace, n)) is None and not int(
+                                (((self._read(lambda: self.kube.workload(d.namespace, what, workload)) or {})
+                                  .get("spec") or {}).get("replicas") or 0)):
+                            done = True  # at 0 already, and no Job of ours acts on it
+                            break
+                        done, said = self._recorder(row, d, name, ["scale", kind, row["from"], "0", "--wait", "300"],
+                                                    "scaled", leave=False)
+                        if done:
+                            break
+                    if not done:
+                        problems.append(f"{workload} not at 0 after {FALLBACK_TRIES} tries: {said}")
+                except Exception as e:  # noqa: BLE001 - tried again next round, the other workload still now
+                    errors.append(f"{workload}: {type(e).__name__}: {e}")
         except BaseException:  # the engine stops: still `ending`, and a restart follows the same Jobs
             self.ending = ""
             raise
-        if problems:
-            self._fallback_is(row, "failed", why="; ".join(problems))
+        if errors:
+            self._fallback_is(row, "ending", error="; ".join(errors))
+        elif problems:
+            self._fallback_is(row, "failed", why="; ".join(problems), error="")
         else:
-            self._fallback_is(row, "ended", why=f"{row['fallback'].get('why', '')}: scaled to 0")
+            self._fallback_is(row, "ended", why=f"{row['fallback'].get('why', '')}: scaled to 0", error="")
         self.ending = ""  # only once its state is written: a switch waits for it (review BG3)
 
     def loop(self, stop: threading.Event, every: float = 60.0) -> None:  # pragma: no cover - the pod's thread

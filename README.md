@@ -506,9 +506,12 @@ old slot runs on, frozen, as the fall-back until the next deploy, and its Postgr
 WAL. From the switch's archive step on, whatever its state, each round reads the size from the old
 slot's wal-g sidecar (only lines of the last 15 minutes), journals it on the switch, and scales the
 old Keycloak and then PostgreSQL to 0 with the recorder's Jobs once it grew by more than
-`fallback_wal_mb` (default 1024, about an hour at the worst rate) or gave no size for 30 minutes.
-Each Job is tried three times under its own name, PostgreSQL even when Keycloak's failed; no switch
-starts while they may act, and `/busy` lists them. One it can't end, or a new slot whose sidecar
+`fallback_wal_mb` (default 1024, about an hour at the worst rate; a first size counts as the start up
+to 1024 MB) or gave no size for 30 minutes since this engine's first look. A read that fails is no
+size and never ends the watch; only a Service that names another slot does.
+Each Job is tried three times under its own name, PostgreSQL even when Keycloak's failed; an error
+keeps it ending and the next round follows the same Jobs (after 30 minutes the need says so); no
+switch starts while they may act, and `/busy` lists them. One it can't end, or a new slot whose sidecar
 still says standby, makes the need missing, saying what to do by hand.
 
 ## Live deploys

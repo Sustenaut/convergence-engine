@@ -61,6 +61,7 @@ class Kube:
                          '{"fact": "wal_archive", "slot": "b", "last_backup": "2026-12-30T10:10:00Z", "failed_count": 9}')
         self.hooks: dict[str, Callable[[], None]] = {}
         self.refuse_pod_log = self.old_walg_stale = False
+        self.service_misses = 0
         self.old_walg_log = ""  # slot a's sidecar: the fall-back once b serves
         self.slow: dict[str, int] = {}  # Job name -> looks for which it still runs
         self.fail_reads: dict[str, int] = {}  # Job name -> reads of it that fail first
@@ -129,6 +130,9 @@ class Kube:
         return self.output(job)[1].replace("\\n", "\n") + "\n"
 
     def service(self, namespace: str, name: str) -> dict[str, Any] | None:
+        if self.service_misses:
+            self.service_misses -= 1
+            raise RuntimeError("kubectl get service: the server is currently unable to handle the request")
         if self.refuse_service or (self.refuse_service_after_move and any(
                 m["metadata"]["name"].startswith("serve-") for m in self.made)):
             raise RuntimeError("kubectl get service: forbidden")
@@ -1290,3 +1294,42 @@ def busy_one(world: World, text: str) -> None:
 @given("the old slot's PostgreSQL has no pod")
 def old_no_pod(world: World) -> None:
     world.kube.no_postgres_pod = True
+
+
+@given(parsers.parse("Service keycloak can't be read for the next {n:d} reads"))
+def service_misses(world: World, n: int) -> None:
+    world.kube.service_misses = n
+
+
+@given("the old slot's PostgreSQL pod log can't be read")
+@when("the old slot's PostgreSQL pod log can't be read")
+def old_log_unread(world: World) -> None:
+    world.kube.refuse_pod_log = True
+
+
+@when("the old slot's PostgreSQL pod log can be read again")
+def old_log_read(world: World) -> None:
+    world.kube.refuse_pod_log = False
+
+
+@when("someone scales keycloak-a to 0 by hand")
+def keycloak_a_zero(world: World) -> None:
+    world.kube.replicas[("deployment", "keycloak-a")] = 0
+
+
+@when("the old slot's sidecar gives no size")
+def old_no_size(world: World) -> None:
+    world.kube.old_walg_log = '{"fact": "wal_archive", "slot": "a", "standby": true, "pg_wal_bytes": null}'
+
+
+@given(parsers.parse('the switcher looks while "{name}" runs'))
+def look_while(world: World, name: str) -> None:
+    def look() -> None:
+        world.switches.tick()
+        world.shown.append(dict(world.switches.waiting))
+    world.kube.hooks[name] = look
+
+
+@then("the look during it said nothing of a slot that says standby")
+def said_nothing(world: World) -> None:
+    assert len(world.shown) == 1 and all("says standby" not in w["summary"] for w in world.shown[0].values()), world.shown
