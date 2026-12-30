@@ -1255,6 +1255,19 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return refusal(e)
         return JSONResponse(found, headers=HEADERS)
 
+    @app.post("/whole-waves/{id_}/updates")
+    async def whole_wave_updates(id_: str, request: Request) -> JSONResponse:
+        """What the run between two tiers did of each package it was to update (wave_updates.py)."""
+        try:
+            if wholes is None:
+                raise Refused(503, "no-waves")
+            requester = requester_of(request)
+            body = await wave_body(request, TIER_BYTES)
+            await run_in_threadpool(lambda: wholes.updates.report(id_, requester, body))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse({"id": id_}, headers=HEADERS)
+
     @app.get("/requests/{id_}")
     def poll(id_: str, request: Request) -> JSONResponse:
         try:
