@@ -3,6 +3,56 @@
   "floors": [
     {
       "ecosystem": "npm",
+      "package": "glob",
+      "min": "15.0.1",
+      "added": "2026-12-30",
+      "advisories": [
+        {
+          "id": "GHSA-hp5p-9wvv-f553",
+          "affected": [
+            {
+              "introduced": "14.0.6",
+              "fixed": "14.0.8"
+            },
+            {
+              "introduced": "15.0.0",
+              "fixed": "15.0.1"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-162277"
+          ],
+          "source": "ghsa-reviewed"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "package": "js-yaml",
+      "min": "4.3.3",
+      "added": "2026-12-30",
+      "advisories": [
+        {
+          "id": "GHSA-2xrw-5p2q-h55j",
+          "affected": [
+            {
+              "introduced": "3.0.0",
+              "fixed": "3.15.3"
+            },
+            {
+              "introduced": "4.0.0",
+              "fixed": "4.3.3"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-162278"
+          ],
+          "source": "ghsa-reviewed"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
       "package": "minimatch",
       "min": "11.0.25",
       "added": "2026-12-30",
