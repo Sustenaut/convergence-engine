@@ -245,9 +245,17 @@ def still_waits(world: SimpleNamespace) -> None:
 
 @given("an access change is being walked")
 def being_walked(world: SimpleNamespace) -> None:
-    held = threading.Thread(target=world.changes.lock.acquire)
-    held.start()
-    held.join()
+    # The holder lives on: once a thread ends, its identity may go to the next one started, and an
+    # RLock lets in whoever has its owner's identity.
+    taken = threading.Event()
+
+    def hold() -> None:
+        with world.changes.lock:
+            taken.set()
+            threading.Event().wait()
+
+    threading.Thread(target=hold, daemon=True).start()
+    assert taken.wait(5)
 
 
 @then(parsers.parse("the journal has {count:d} rows"))
