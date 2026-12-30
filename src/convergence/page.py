@@ -136,6 +136,7 @@ CONSOLE = "/console/"  # what the console's server asks, with the signed-in pers
 OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz|busy)$")
 CONSOLE_OPEN = re.compile(r"^/console/access(/.*)?$")  # the access page's data, for the console
 BODY_BYTES = 16384
+TIER_BYTES = 16 * BODY_BYTES  # a whole wave's tier says why each other package of the list waits
 
 
 def _page(title: str, body: str, status: int = 200, script: str = "", refresh: int = 0) -> HTMLResponse:
@@ -338,7 +339,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
                waves: Any = None, repository_jobs: Any = None, consents: Any = None,
                settings: Any = None, standing: Any = None, drills: Any = None, live: Any = None,
-               switches: Any = None) -> FastAPI:
+               wholes: Any = None, switches: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -367,7 +368,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
     sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, drills, repository_jobs, consents,
-                                 settings, standing, switches)
+                                 settings, standing, wholes, switches)
 
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
@@ -1162,9 +1163,9 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
             return refusal(e)
         return JSONResponse({**found.answer(), **({"cut": cut} if cut else {})}, headers=HEADERS)
 
-    async def wave_body(request: Request) -> Any:
+    async def wave_body(request: Request, most: int = BODY_BYTES) -> Any:
         raw = await request.body()
-        if len(raw) > BODY_BYTES:
+        if len(raw) > most:
             raise Refused(413, "too-large")
         try:
             return json.loads(raw)
@@ -1216,6 +1217,43 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         except Refused as e:
             return refusal(e)
         return JSONResponse(waves.answer(found), headers=HEADERS)
+
+    @app.get("/whole-waves/{id_}")
+    def whole_wave(id_: str, request: Request) -> JSONResponse:
+        """A whole wave's list and what became of it, for its run and no one else (whole_waves.py)."""
+        try:
+            if wholes is None:
+                raise Refused(503, "no-waves")
+            found = wholes.answer(wholes.get(id_, requester_of(request)))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(found, headers=HEADERS)
+
+    @app.post("/whole-waves/{id_}/approve")
+    async def whole_wave_approve(id_: str, request: Request) -> JSONResponse:
+        """Its approve job, once a squad member approved the run at GitHub."""
+        try:
+            if wholes is None:
+                raise Refused(503, "no-waves")
+            requester = requester_of(request)
+            body = await wave_body(request)
+            found = await run_in_threadpool(lambda: wholes.answer(wholes.approve(id_, requester, body)))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(found, headers=HEADERS)
+
+    @app.post("/whole-waves/{id_}/tiers")
+    async def whole_wave_tier(id_: str, request: Request) -> JSONResponse:
+        """A tier's plan job: the tier it found, which is released at once."""
+        try:
+            if wholes is None:
+                raise Refused(503, "no-waves")
+            requester = requester_of(request)
+            body = await wave_body(request, TIER_BYTES)
+            found = await run_in_threadpool(lambda: wholes.answer(*wholes.tier(id_, requester, body)))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(found, headers=HEADERS)
 
     @app.get("/requests/{id_}")
     def poll(id_: str, request: Request) -> JSONResponse:

@@ -12,6 +12,10 @@ approvals"; Deployments write on the controlplane alone):
    code for the person's token. With it GitHub is asked who they are and given their approval.
 3. The person's grant is deleted, with every token of it, whatever came before.
 
+A whole wave (whole_waves.py) is approved the same way, by the press that starts it. Its run is only
+then starting, so whether GitHub waits for an approval is asked when the person is back, for up to
+WAITS seconds; an approval that was not given then has its own button on the wave.
+
 Then nothing is different from an approval on GitHub's own page: the run goes on, and waves.py reads
 the approver from GitHub. This never tells it who approved.
 
@@ -41,7 +45,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -52,6 +56,7 @@ from .approvals import JournalRefused
 from .callers import Refused as Unread
 from .freezes import Refused
 from .waves import ENVIRONMENT, SQUAD, Wave
+from .whole_waves import Whole
 from .workflows import API, PLUGIN, minted
 
 HEAD = "convergence.wave-approvals"
@@ -64,6 +69,8 @@ OPEN_SECONDS = 300.0  # from the press to GitHub's return
 START_SECONDS = 1800.0  # an approved wave whose approve job has not run for so long may be stuck
 KEPT_SECONDS = 3600.0  # a round that ran out, for a code that still comes
 SQUAD_SECONDS = 300.0  # how long the squad's members are taken as read
+WAITS = 60.0  # from a person's return to GitHub waiting for the approval of a run that just started
+LOOKS = 2.0  # between two looks at that
 COMMENT = "Approved in the console"
 CODE = 200  # the most characters of a code or a state
 # GitHub's names for why it gives no token, and what each says to the person. Any other word of its
@@ -84,9 +91,9 @@ class Round:
     sha256: str
     repository: str
     repository_id: str
-    run: str
+    run: str  # "" while the engine doesn't know it yet
     url: str
-    environment: int
+    environment: int  # 0 while GitHub is not known to wait
     at: float
     turn: int  # presses in their order: a later one has more
     verifier: str = field(repr=False)
@@ -120,10 +127,11 @@ class Outcome:
 
 class Consents:
     def __init__(self, waves: Any, ledger: Any, client_id: str, secret: Callable[[], str], console: str,
-                 clock: Callable[[], float] = time.time, log: Callable[[str], None] = print):
+                 clock: Callable[[], float] = time.time, log: Callable[[str], None] = print,
+                 wholes: Any = None, sleep: Callable[[float], None] = time.sleep):
         self.waves, self.ledger, self.client_id, self.secret = waves, ledger, client_id, secret
         self.back = f"{console}/releases/return"
-        self.clock, self.log = clock, log
+        self.clock, self.log, self.wholes, self.sleep = clock, log, wholes, sleep
         self.rounds: dict[str, Round] = {}  # by state
         self.current: dict[str, str] = {}  # each person's own state, that of their last press
         self.outcomes: dict[str, Outcome] = {}  # each person's, of their latest press that came back
@@ -157,18 +165,25 @@ class Consents:
         except ValueError:
             return int(response.status), None
 
-    def _run(self, of: Round | Wave, rest: str) -> Any:
+    def _wave(self, id_: str) -> Wave | Whole | None:
+        return self.waves.waves.get(id_) or (self.wholes.wholes.get(id_) if self.wholes is not None else None)
+
+    def _run(self, repository: str, run: str, rest: str) -> Any:
         """The wave's run on GitHub, read by the engine itself."""
-        repository, run = (of.repository, of.run) if isinstance(of, Round) else (of.requester.repository, of.requester.run_id)
         return self.waves.github.get(f"/repos/{repository}/actions/runs/{quote(run)}/{rest}",
                                      minted(self.waves.actions_token, repository.split("/", 1)[1]))
 
-    def _alone(self, wave: Wave, now: bool = False) -> bool:
+    def _waiting(self, wave: Wave | Whole) -> int:
+        """The environment whose approval GitHub waits for in the wave's run, or 0."""
+        waiting = self._run(wave.repository, wave.run_id, "pending_deployments") or [] if wave.run_id else []
+        return next((int(e["environment"]["id"]) for e in waiting if e["environment"]["name"] == ENVIRONMENT), 0)
+
+    def _alone(self, wave: Wave | Whole, now: bool = False) -> bool:
         """Whether the release squad has one member, as last read, or as it is `now`."""
         with self._lock:
             count, until = self._squad
             if now or self.clock() >= until:
-                owner = wave.requester.repository.split("/", 1)[0]
+                owner = wave.repository.split("/", 1)[0]
                 try:
                     count = len(self.waves.github.get(f"/orgs/{quote(owner)}/teams/{SQUAD}/members?per_page=2",
                                                       minted(self.waves.members_token)) or [])
@@ -179,7 +194,7 @@ class Consents:
 
     # --- The press
 
-    def taken(self, wave: Wave) -> str:
+    def taken(self, wave: Wave | Whole) -> str:
         """How a wave stands that was approved here and GitHub took it, or "". The wave itself says so only
         once its approve job runs, which can take minutes."""
         with self._lock:
@@ -190,14 +205,15 @@ class Consents:
         return f"Approved by {found.login}: " + (
             "GitHub has not started the release yet, its run may say why" if late else "GitHub is starting the release")
 
-    def offer(self, wave: Wave) -> list[dict[str, Any]]:
+    def offer(self, wave: Wave | Whole) -> list[dict[str, Any]]:
         """What a person may do with a wave that waits: approve it here, once they have said so. Nothing
         while an approval of it is with the engine."""
         with self._lock:
             finishing = any(id_ == wave.id for id_, _ in self.finishing.values())
         if finishing or not self._alone(wave):
             return []
-        packages = [f"{r.package} {r.version}" for r in wave.rows if r.state == "planned"]
+        packages = [f"{r.package} {r.version}" for r in wave.rows if r.state == "planned"] if isinstance(wave, Wave) \
+            else [r.package for r in wave.rows]
         return [{"do": "approve", "title": "Approve this wave", "send": {"sha256": wave.sha256}, "question": {
             "title": f"Release {_and(packages)}, signed with your key?", "confirm": "Continue to GitHub", "type": "",
             "lines": ["GitHub asks you to authorise Sustenaut console approvals, and brings you back here.",
@@ -205,26 +221,25 @@ class Consents:
 
     def begin(self, id_: str, sha256: Any, by: str) -> str:
         """The address where GitHub asks the person: the start of their round."""
-        wave = self.waves.waves.get(id_)
-        if wave is None or wave.state != "planned":
+        wave = self._wave(id_)
+        if wave is None or not wave.awaits:
             raise Refused("This wave waits for no approval")
         if sha256 != wave.sha256:
             raise Refused("The wave is not the one you were shown. Look at it again.")
         try:
-            waiting = self._run(wave, "pending_deployments") or []
-        except Unread:
+            environment = 0 if isinstance(wave, Whole) else self._waiting(wave)
+            repository_id = str(self.waves.github.get(f"/repos/{wave.repository}")["id"]) if isinstance(wave, Whole) \
+                else wave.requester.repository_id
+        except (Unread, TypeError, KeyError):
             raise Refused("GitHub could not be read: nothing was started") from None
-        environment = next((e["environment"]["id"] for e in waiting if e["environment"]["name"] == ENVIRONMENT), None)
-        if environment is None:
+        if not environment and isinstance(wave, Wave):
             raise Refused("GitHub is not waiting for an approval of this wave now. Try again in a minute.")
         state, verifier, now = secrets.token_urlsafe(32), secrets.token_urlsafe(48), self.clock()
-        requester = wave.requester
         with self._lock:
             self.rounds = {s: r for s, r in self.rounds.items() if now - r.at < KEPT_SECONDS}
             self._presses += 1
-            self.rounds[state] = Round(by, id_, wave.sha256, requester.repository, requester.repository_id,
-                                       requester.run_id, wave.run_url, int(environment), now, self._presses,
-                                       verifier)
+            self.rounds[state] = Round(by, id_, wave.sha256, wave.repository, repository_id, wave.run_id,
+                                       wave.run_url, environment, now, self._presses, verifier)
             self.current[by] = state
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         return f"{GITHUB}/login/oauth/authorize?" + urlencode({
@@ -269,7 +284,7 @@ class Consents:
                 outcome.state, outcome.said = "unknown", "Something went wrong here. Look at the run on GitHub."
             newer.standing = outcome.standing  # one grant, whichever press it came from
             outcome.over = True
-        self.log(f"convergence: wave {round_.wave}: approval in the console: {outcome.state}, run {round_.run}")
+        self.log(f"convergence: wave {round_.wave}: approval in the console: {outcome.state}, run {outcome.url.rpartition('/')[2]}")
         return outcome
 
     def _finish(self, round_: Round, code: str, late: str, outcome: Outcome) -> None:
@@ -301,20 +316,23 @@ class Consents:
         """The person's approval given to GitHub, when all that was true at the press still is."""
         if late:
             raise Refused(late)
-        wave = self.waves.waves.get(round_.wave)
-        if wave is None or wave.state != "planned" or wave.sha256 != round_.sha256:
+        wave = self._wave(round_.wave)
+        if wave is None or not wave.awaits or wave.sha256 != round_.sha256:
             raise Refused("The wave changed since you pressed Approve.")
         _, who = self._ask("GET", f"{API}/user", f"Bearer {token}")
         login = str(who.get("login") or "") if isinstance(who, dict) else ""
         if not login:
             raise Refused("GitHub did not say who you are.")
         outcome.login = login
-        if not self.waves.in_squad(wave.requester.repository, login):
+        if not self.waves.in_squad(wave.repository, login):
             raise Refused(f"{login} is not in {SQUAD}, whose members approve waves.")
         if strangers := self.waves.not_enrolled(wave, login):
             raise Refused(f"{_and(strangers)} would be left out: no key of {login} is in its release.json.")
         if not self._alone(wave, now=True):
             raise Refused(f"{SQUAD} has more than one member now, or could not be read. Approve on GitHub.")
+        if not round_.environment:
+            round_ = self._waits(round_, wave)
+            outcome.url = round_.url
         self._journal(round_, outcome)  # before the review: what was asked in their name is never unsaid
         status, _ = self._ask("POST", f"{API}/repos/{round_.repository}/actions/runs/{quote(round_.run)}/pending_deployments",
                               f"Bearer {token}", {"environment_ids": [round_.environment], "state": "approved",
@@ -325,10 +343,20 @@ class Consents:
         except JournalRefused:  # the row before it stands, and GitHub's record says the rest
             self.log(f"convergence: wave {round_.wave}: its approval's outcome is not in the journal")
 
+    def _waits(self, round_: Round, wave: Wave | Whole) -> Round:
+        """The round, once GitHub waits for the approval of the run it is about, which has just started."""
+        until = self.clock() + WAITS
+        while True:
+            if environment := self._waiting(wave):
+                return replace(round_, run=wave.run_id, url=wave.run_url, environment=environment)
+            if self.clock() >= until or not wave.awaits:
+                raise Refused("GitHub is not waiting for an approval of this wave yet. Press Approve on it in a minute.")
+            self.sleep(LOOKS)
+
     def _read_back(self, round_: Round, status: int, outcome: Outcome) -> None:
         """GitHub's own record of the run, which says whether the approval is there."""
         try:
-            entries = [e for e in self._run(round_, "approvals") or []
+            entries = [e for e in self._run(round_.repository, round_.run, "approvals") or []
                        if any(env.get("name") == ENVIRONMENT for env in e.get("environments") or [])]
         except Unread:
             outcome.state = "approved" if status == 200 else "unknown"
