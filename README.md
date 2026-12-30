@@ -519,7 +519,7 @@ journals the intent and dispatches the workflow with the version, with a token m
 repository alone. It finds the run by its name (`deploy-live <unit> <version>`) and reads its end:
 `live`; `failed` when it failed before deploying; or, when it failed after, the workflow's own
 rollback run, which ends the leg `rolled-back` or `failed`. The engine never rolls back itself. After
-an hour without a passing staging the leg ends `skipped`; a person's own deploy of live ends a waiting
+an hour without a passing staging the leg ends `skipped`, with the gate's last reason; a person's own deploy of live ends a waiting
 leg (`overtaken`), a newer release ends it too (`superseded`). Every leg of the last day is journaled
 in storage's head `convergence.live`; a restart reads it back and asks GitHub before it acts, and
 /busy holds the engine's own deploy while a leg dispatches, deploys or rolls back.

@@ -31,7 +31,8 @@ between a release's merge and its tag loses nothing):
   deploy to a newer one still running: then the gate waits). That commit is the tag's or a later
   one whose release code (release.json `code` at the tag) is unchanged since the tag, and the staging health route answers; for ten minutes from the first
   such answer (counted in memory: a restart starts the ten minutes again, so live only waits
-  longer). An hour after the leg opened without that, the leg ends `skipped` ("staging"), and the
+  longer). An hour after the leg opened without that, the leg ends `skipped`, saying the gate's last
+  reason (such as "staging is held at <commit>"; "staging" when it was counting), and the
   release stays released.
 - **The deploy.** `dispatching` is journaled before the dispatch (the intent first), then
   `deploying`. The run is found by its name, `deploy-live <unit> <version>` (R3), created after
@@ -326,7 +327,7 @@ class Live:
             self._move(leg, "overtaken", now, reason="live was deployed by hand")
             return "overtaken"
         if now - opened >= GATE_HOURS * 3600:
-            self._move(leg, "skipped", now, reason="staging")
+            self._move(leg, "skipped", now, reason=leg.get("staging") or "staging")
             return "skipped"
         why = self._staging(d, leg)
         if why:

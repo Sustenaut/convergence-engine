@@ -116,13 +116,18 @@ Feature: A released package goes live by itself once staging ran it healthily
     And 10 minutes pass and the live deployer looks
     Then deploy-live.yml was dispatched with the version "0.29.4"
 
-  Scenario: A staging that never passes skips the leg after an hour; the release stays released
-    Given staging's health route does not answer
+  Scenario Outline: A staging that never passes skips the leg after an hour, saying why; the release stays released
+    Given <staging>
     When the live deployer looks
     And 60 minutes pass and the live deployer looks
-    Then the leg "integrations-0.29.4" is "skipped" in the journal, saying "staging"
+    Then the leg "integrations-0.29.4" is "skipped" in the journal, saying "<why>"
     When the live deployer looks
     Then no other leg was opened
+
+    Examples:
+      | staging                                          | why                                    |
+      | staging's health route does not answer           | staging's health route does not answer |
+      | staging went back to "aaa111" and is held there  | staging is held at aaa111              |
 
   Scenario: A person's deploy of live ends a leg still waiting
     When the live deployer looks
