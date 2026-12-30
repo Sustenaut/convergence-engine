@@ -190,6 +190,15 @@ def at_most(site: Site, minutes: int) -> None:
     site.env["WAIT"] = str(minutes)
 
 
+@given(parsers.parse("the engine went back after the deploy had asked {times:d} times"))
+def went_back(site: Site, tmp_path: Path, times: int) -> None:
+    """k8s-deploy.yml's own program in HELD: `stops` ends 0 once a hold keeps this deploy back."""
+    held = tmp_path / "held"
+    held.write_text(f'#!/bin/sh\n[ "$1" = stops ] || exit 2\necho >> "$0.asked"\n[ "$(wc -l < "$0.asked")" -gt {times} ]\n')
+    held.chmod(0o755)
+    site.env["HELD"] = str(held)
+
+
 @given('the deploy was started with "anyway"')
 def anyway(site: Site) -> None:
     site.env["DEPLOY_ANYWAY"] = "true"

@@ -12,6 +12,9 @@ A release starts its publishing workflow by itself, so of each job that publishe
 look also reads the newest release's own run. One that failed is read at each look, since a person
 may run it again on GitHub.
 
+Of a repository whose deploys can go back to an earlier version, each look also reads what its units
+run and whether they are held (ran.py): a deploy pushes nothing.
+
 Which jobs those are is `pubrules.api.repository_jobs`' answer, through the hooks of the pub*
 packages this engine pins (pubrules, pubdeploy). They get texts alone: nothing of a repository's is
 run or checked out. A repository that can't be read keeps what was read of it last, and is said.
@@ -28,14 +31,16 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote
 
+from pubdeploy.units import deploys
 from pubrules.api import repository_jobs
 
 from . import packages
 from .dispatches import epoch
+from .ran import Ran, Reader
 
 STATE = "state.json"
 EVERY = 300.0  # how often it looks, in seconds
@@ -43,8 +48,16 @@ SETTLES = 3600.0  # for so long after a push a repository is read again at each 
 AT_ONCE = 8  # how many are read at a time when some are asked for
 VERSIONS = 10  # the newest released versions offered
 RELEASE = re.compile(r"v(\d+\.\d+\.\d+)")
-HELD = ("jobs", "said", "releases", "ships", "config", "broken", "workflows", "state", "texts")  # what of Seen comes from the commit's files alone
+HELD = ("jobs", "said", "releases", "ships", "config", "broken", "workflows", "state", "texts", "rolls")  # what of Seen comes from the commit's files alone
 WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
+
+
+@dataclass(frozen=True)
+class Rolls:
+    """The workflow that deploys a repository's units, where it can go back to an earlier version."""
+    workflow: str
+    lines: list[tuple[str, str]]  # each unit's directory, and the unit
+    after: str  # nobody goes back to before this commit; "" where any may be
 
 
 @dataclass(frozen=True)
@@ -67,6 +80,8 @@ class Seen:
     workflows: list[str] = field(default_factory=list)  # their texts
     state: Any = None  # a state repository's state.json
     texts: dict[str, str] = field(default_factory=dict)  # what all this was read from, by blob
+    rolls: Rolls | None = None  # its deploys that can go back
+    ran: Ran = field(default_factory=Ran)  # what those did
 
 
 class Repositories:
@@ -82,6 +97,7 @@ class Repositories:
         self.unread: dict[str, str] = {}  # what can't be read now -> why
         # The ones a release wave reads: governed, and public. None before GitHub first listed them.
         self.waves: frozenset[str] | None = None
+        self.reader = Reader(get)
         self.lock = threading.Lock()  # a look of the loop's, and one a start asks for
 
     def declared(self) -> dict[str, bool]:
@@ -115,6 +131,8 @@ class Repositories:
             if (before is None or slug in self.unread or before.pushed != pushed or self.clock() - epoch(pushed) < SETTLES
                     or any(run["state"] != "success" for run in before.published.values())):
                 self.look(slug, str(shown[slug].get("default_branch") or "main"), pushed, bool(shown[slug].get("private")))
+            elif before.rolls is not None:
+                self._look_at_deploys_of(slug, before)
 
     def _shown(self) -> dict[str, dict[str, Any]]:
         """The App's repositories that are not archived, by OWNER/NAME."""
@@ -129,8 +147,26 @@ class Repositories:
 
     def look(self, slug: str, branch: str, pushed: str, private: bool) -> None:
         """Reads one repository again."""
+        self._keep(slug, lambda: self._read(slug, branch, pushed, private, self.seen.get(slug)))
+
+    def look_at_deploys(self, slug: str) -> Ran:
+        """What the repository's units run now, read again. Raises where GitHub can't be read."""
+        seen = self.seen[slug]
+        ran = self._ran(slug, seen.rolls, seen.commit)
+        with self.lock:
+            self.seen = {**self.seen, slug: replace(self.seen.get(slug, seen), ran=ran)}
+        return ran
+
+    def _look_at_deploys_of(self, slug: str, seen: Seen) -> None:
+        self._keep(slug, lambda: replace(seen, ran=self._ran(slug, seen.rolls, seen.commit)))
+
+    def _ran(self, slug: str, rolls: Rolls | None, main: str) -> Ran:
+        return self.reader.read(slug, rolls.lines, rolls.after, main) if rolls is not None else Ran()
+
+    def _keep(self, slug: str, read: Callable[[], Seen]) -> None:
+        """What `read` gives is what was seen of the repository. When it can't, what was seen before is."""
         try:
-            now = self._read(slug, branch, pushed, private, self.seen.get(slug))
+            now = read()
             with self.lock:
                 self.seen = {**self.seen, slug: now}
                 self.unread = {other: why for other, why in self.unread.items() if other != slug}
@@ -170,7 +206,8 @@ class Repositories:
                         if (m := RELEASE.fullmatch(r["tag_name"])) and not r.get("draft") and not r.get("prerelease")]
         tags = self._tags(slug) if releases is not None and not releases.alone else []
         return Seen(pushed, branch, commit, subject, private, versions=versions[:VERSIONS], tags=tags,
-                    published=self._published(slug, jobs, versions[0]) if versions else {}, **held)
+                    published=self._published(slug, jobs, versions[0]) if versions else {},
+                    ran=self._ran(slug, held["rolls"], commit), **held)
 
     def _published(self, slug: str, jobs: list[dict[str, Any]], version: str) -> dict[str, dict[str, str]]:
         """The run that this release started of each workflow that publishes one, as GitHub has it."""
@@ -211,7 +248,7 @@ class Repositories:
             return texts[blob]
 
         workflows = {path: text(path) for path in files if WORKFLOW.fullmatch(path)}
-        held: dict[str, Any] = {"jobs": [], "said": [], "ships": packages.RELEASE in files, "config": None, "broken": False, "state": None, "workflows": list(workflows.values()),
+        held: dict[str, Any] = {"jobs": [], "said": [], "ships": packages.RELEASE in files, "config": None, "broken": False, "state": None, "rolls": None, "workflows": list(workflows.values()),
                                 "texts": texts, "releases": None if private else packages.read(slug, set(files), text)}
         if STATE in files and slug in self.engine.settings.states:
             try:
@@ -225,7 +262,9 @@ class Repositories:
         except ValueError:
             return {**held, "broken": True, "said": ["pubrules.json is not JSON"]}
         jobs, said = repository_jobs(config, workflows)
-        return {**held, "jobs": jobs, "said": said, "config": config}
+        back = next((job["workflow"] for job in jobs if any(asked["values"] == "ran" for asked in job["inputs"])), "")
+        rolls = Rolls(back, deploys(workflows[back]) or [], (config["deploy"].get("go_back") or {}).get("after", "")) if back else None
+        return {**held, "jobs": jobs, "said": said, "config": config, "rolls": rolls}
 
     def _text(self, slug: str, blob: str) -> str:
         found = self.get(f"/repos/{slug}/git/blobs/{blob}")

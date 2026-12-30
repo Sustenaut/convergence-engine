@@ -103,6 +103,12 @@ Feature: The engine's deploy waits while a restart would break something
     When the deploy asks whether it may go on
     Then it goes on, having asked 0 times and saying "Deployed without asking"
 
+  Scenario: The engine goes back to an earlier version while a deploy waits
+    Given an engine that answers busy
+    And the engine went back after the deploy had asked 2 times
+    When the deploy asks whether it may go on
+    Then it goes on, having asked 2 times and saying "not waiting any longer"
+
   Scenario: The deploy asks before the manifests are made, of the address the engine serves
     When I read the deploy workflow
     Then its render step starts with the wait, on the ingress's host

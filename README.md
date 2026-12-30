@@ -410,7 +410,7 @@ signal. A put storage refuses is logged and dropped; the journal is the record.
 
 What a repository can be asked to do is declared by the package that does it, in its entry
 point `sustenaut.jobs`: pubrules (publish a version again, and a repository's own `jobs` block)
-and pubdeploy (deploy again, deploy a released version). The engine reads each repository's
+and pubdeploy (deploy again, go back to an earlier version, deploy main again, deploy a released version). The engine reads each repository's
 `pubrules.json` and workflows at main, through GitHub's API and never a checkout, and asks the
 packages it is built with (`repositories.py`). It looks every five minutes: one call for all the
 repositories of the installation, then only those pushed to since, or within the last hour. One
@@ -428,6 +428,23 @@ question named, and no run of that workflow going. Then a journal row (head
 and followed as a fleet run's is (`dispatches.py`, which both use). Only runs started here are
 in it: one that a release or a person on GitHub starts is not. They are not in `/busy` either,
 since a new pod follows them on from the journal.
+
+### Going back to an earlier version
+
+pubdeploy's `k8s-deploy.yml` records each deploy at GitHub and keeps its image, and where a
+service's own deploy.yml takes `commit` and `end_hold` it can deploy an earlier one again. `ran.py`
+reads those records, at every look since a deploy pushes nothing, and offers up to five versions
+that every unit ran well, that differ from what runs in image or manifests, and that are not from
+before the deploy block's `go_back`. When the newest deploy failed nobody knows what runs, and the
+last version known to work is offered first.
+
+Going back starts though a deploy is running, since that is when it is needed, and holds the service:
+merges are not deployed. While it is held, "Deploy main again" takes the place of "Deploy a service
+again" and says how many merges it brings. All of it is read again as a start is pressed. How either
+one ended is what the records say and not the run, because a run that gave way to a newer one ends
+well too. `GET /console/services/OWNER/NAME` says in `runs` what runs, and what it is held at.
+
+The engine's own deploy waits for a quiet moment; a hold ends that wait (`scripts/wait-until-quiet.sh`).
 
 ## Changing a repository's settings
 

@@ -8,7 +8,9 @@
 # ends 0 once nothing is open. After WAIT minutes (45) with something still open it ends 1,
 # and nothing is deployed. An engine that gives no answer three times in a row is down, or
 # older than /busy: a deploy may be what mends it, so it ends 0. DEPLOY_ANYWAY=true asks
-# nothing and ends 0. INTERVAL and RETRY are the seconds between two looks, and between two
+# nothing and ends 0. At each look it first asks HELD, k8s-deploy.yml's program, whether the
+# engine went back to an earlier version meanwhile: then this deploy won't happen, and the
+# rollback waits behind it, so it ends 0 at once and k8s-deploy.yml stops there. INTERVAL and RETRY are the seconds between two looks, and between two
 # tries after no answer.
 set -euo pipefail
 
@@ -23,6 +25,10 @@ fi
 
 silent=0
 while :; do
+  if [[ -n "${HELD:-}" ]] && "$HELD" stops; then
+    echo "The engine went back to an earlier version meanwhile: not waiting any longer."
+    exit 0
+  fi
   # Only /busy's own answer counts: not a sign-in page, a proxy's error or half a body.
   if answer=$(curl -fsS --max-time 20 "$site/busy") &&
     open=$(jq -er 'select(.format == "busy/1") | [.open[] | "\(.kind) \(.id) (\(.state) since \(.since))"]
