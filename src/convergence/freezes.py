@@ -42,7 +42,9 @@ drift nor unknown, so the freeze pages no one. A plain need id is the declared u
 NEED" names another repository's need (the access converger's auth.access lives in the state
 repository's walk, and reads Keycloak's admin API, which the freeze closes). Past its end, and whenever
 the workflow is found disabled with no freeze current, the unit gets a drift need
-`freeze:workflow`, so it goes red and the alert goes out the usual way.
+`freeze:workflow`, so it goes red and the alert goes out the usual way. With no freeze or
+window current, the workflow read as enabled (and a declared tunnel as closed), the same need
+reads "ready": an alert ends only when a walk says so. What could not be read adds nothing.
 
 Admin closed by default (admin-closed-by-default-design.md): a declaration with "admin": true
 names the namespace whose admin API admits only pods labelled sustenaut/role=admin; the engine's
@@ -219,6 +221,7 @@ class Freezes:
         self.use_threads = threads
         self.current: dict[str, Any] | None = None
         self.ended: list[dict[str, Any]] = []
+        self.sound: set[str] = set()  # the repositories whose workflow and tunnel the last look read, both right
         self.stray: dict[str, str] = {}  # repository -> the workflow found disabled with no freeze current
         self.tunnels: dict[str, str] = {}  # repository -> the unit whose tunnel is open with no window current
         self.lock = threading.RLock()
@@ -260,12 +263,15 @@ class Freezes:
     def overlay(self, repository: str, document: dict[str, Any]) -> None:
         """A round's walk of a frozen unit, before it is published: each of skip_needs is
         "skipped" (neither drift nor unknown); past the freeze's end, or with the workflow left
-        disabled and no freeze, a drift need says so, so the unit goes red."""
+        disabled and no freeze, a drift need says so, so the unit goes red; read and right, with
+        nothing current, the need is ready, which is what ends that alert."""
         unit = document.get("service", {}).get("unit")
         with self.lock:
             c = dict(self.current) if self.current else None
             stray = self.stray.get(repository, "")
             tunnel = self.tunnels.get(repository, "")
+            sound = self.current is None and repository in self.sound
+        declared = self.declared().get(repository) if sound else None
         needs = document.setdefault("needs", [])
         red = ""
         window = c is not None and c.get("kind") == "window"
@@ -285,9 +291,11 @@ class Freezes:
             red = f"the deploy workflow is disabled and no freeze holds it: enable it, or freeze at {self.site}/freezes"
         elif tunnel and tunnel == unit and not red:
             red = f"the admin tunnel is open and no admin window holds it: open one at {self.site}/freezes, or close it"
-        if red:
+        ready = declared is not None and declared.unit == unit
+        if red or ready:
             needs.append({"id": NEED, "type": "freeze", "name": "workflow", "implied_by": None, "after": [],
-                          "grade": "person", "state": "drift", "fulfilled": False, "summary": red, "fix": "",
+                          "grade": "person", "state": "drift" if red else "ready", "fulfilled": False,
+                          "summary": red or "the deploy workflow is on and nothing is frozen", "fix": "",
                           "details": [], "seconds": 0.0, "checked_at": _iso(self.clock())})
         counts = {s: sum(n.get("state") == s for n in needs) for s in ("ready", "missing", "drift", "blocked",
                                                                        "unknown", "skipped")}
@@ -733,26 +741,31 @@ class Freezes:
         if due:
             self._spawn(self._close)
         declared = self.declared()
-        self._tunnels(declared)
-        stray = {}
+        read = self._tunnels(declared)
+        stray, sound = {}, set()
         for repository, d in declared.items():
             with self.lock:
                 if (self.current is not None and self.current.get("kind") != "window"
                         and self.current["repository"] == repository):
                     continue
             try:
-                if self.github.state(repository, d.workflow) == "disabled_manually":
+                state = self.github.state(repository, d.workflow)
+                if state == "disabled_manually":
                     stray[repository] = d.unit
+                elif state == "active" and repository in read:
+                    sound.add(repository)
             except Exception as e:  # noqa: BLE001 - looked at again next time
                 self.log(f"convergence: freeze: {repository}: {d.workflow} not read ({type(e).__name__})")
         with self.lock:
-            self.stray = stray
+            self.stray, self.sound = stray, sound
 
-    def _tunnels(self, declared: dict[str, Declaration]) -> None:
-        """Each declared tunnel, read: open with no window or freeze of it current is drift."""
-        found = {}
+    def _tunnels(self, declared: dict[str, Declaration]) -> set[str]:
+        """Each declared tunnel, read: open with no window or freeze of it current is drift. The
+        repositories with none declared, or theirs read and closed."""
+        found, closed = {}, set()
         for repository, d in declared.items():
             if not d.tunnel:
+                closed.add(repository)
                 continue
             with self.lock:
                 if self.current is not None and self.current["repository"] == repository:
@@ -765,8 +778,11 @@ class Freezes:
             selector = ((service or {}).get("spec") or {}).get("selector") or {}
             if service is not None and CLOSED_KEY not in selector:
                 found[repository] = d.unit
+            elif service is not None:
+                closed.add(repository)
         with self.lock:
             self.tunnels = found
+        return closed
 
     def loop(self, stop: threading.Event, every: float = EVERY) -> None:  # pragma: no cover - the pod's thread
         while not stop.wait(every):

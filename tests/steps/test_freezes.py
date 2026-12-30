@@ -203,6 +203,16 @@ def main_moves(world: World, sha: str) -> None:
     world.github.main_sha = sha
 
 
+@given(parsers.parse('GitHub shows auth.yml "{state}"'))
+def workflow_state(world: World, state: str) -> None:
+    world.github.states["auth.yml"] = state
+
+
+@given("the freezer has looked")
+def has_looked(world: World) -> None:
+    world.freezes.tick()
+
+
 @given("GitHub shows auth.yml disabled")
 def workflow_disabled(world: World) -> None:
     world.github.states["auth.yml"] = "disabled_manually"

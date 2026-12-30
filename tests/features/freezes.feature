@@ -140,6 +140,51 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     And a round walks Sustenaut/auth with "auth.access:team" ready and "k8s.secret:a" ready
     Then the need "freeze:workflow" is "drift"
 
+  Rule: What turned the unit red reads ready again once it is right, which ends its alert
+
+    Scenario: Unfrozen past its end, the need reads ready
+      Given Sustenaut/auth is frozen
+      And it is 2026-12-21T12:16:00Z
+      When a round walks Sustenaut/auth with "auth.access:team" ready and "k8s.secret:a" ready
+      Then the need "freeze:workflow" is "drift"
+      Given the Job "unfreeze-f1-1" will end "Complete" saying "verdict: unfrozen"
+      When owner@example.eu unfreezes "f1"
+      And the freezer looks
+      And a round walks Sustenaut/auth with "auth.access:team" ready and "k8s.secret:a" ready
+      Then the need "freeze:workflow" is "ready"
+      And the round's summary is "3 ready"
+
+    Scenario: A unit that declares no freeze has no such need
+      When the freezer looks
+      And a round walks Sustenaut/release-state with "auth.access:team" ready and "k8s.secret:a" ready
+      Then the round's summary is "2 ready"
+
+    Scenario: While frozen, before its end, the need says nothing
+      Given the freezer has looked
+      And Sustenaut/auth is frozen
+      When a round walks Sustenaut/auth with "k8s.manifests:k8s/keycloak.yaml" ready and "k8s.secret:a" ready
+      Then the round's summary is "2 ready"
+
+    Scenario Outline: What was not read, or is not right, is never called ready
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the Service "keycloak-admin" in "auth" selects <selector>
+      And GitHub shows auth.yml "<workflow>"
+      When the freezer looks
+      And a round walks Sustenaut/auth with "auth.access:team" ready and "k8s.secret:a" ready
+      Then the round's summary is "<summary>"
+
+      Examples:
+        | selector                               | workflow            | summary |
+        | {"sustenaut/admin-tunnel": "closed"}   | active              | 3 ready |
+        | {"sustenaut/admin-tunnel": "closed"}   | disabled_inactivity | 2 ready |
+
+    Scenario: A tunnel or a workflow the freezer cannot read is not called ready
+      Given release-state declares an admin tunnel "keycloak-admin" of Sustenaut/auth
+      And the cluster refuses to read Services
+      When the freezer looks
+      And a round walks Sustenaut/auth with "auth.access:team" ready and "k8s.secret:a" ready
+      Then the round's summary is "2 ready"
+
   Rule: Declarations, refusals and failures
 
     Scenario Outline: A declaration that is not sound declares nothing, and says why
@@ -393,7 +438,7 @@ Feature: The admin freeze: a unit closed to changes while it is updated
       Examples:
         | service                                               | summary          |
         | selects {"app": "keycloak"}                           | 2 ready, 1 drift |
-        | selects {"app": "keycloak", "sustenaut/admin-tunnel": "closed"} | 2 ready |
+        | selects {"app": "keycloak", "sustenaut/admin-tunnel": "closed"} | 3 ready |
         | is missing                                            | 2 ready          |
 
     Scenario: A tunnel the freezer cannot read is looked at again next time
