@@ -227,6 +227,7 @@ class Freezes:
         self.lock = threading.RLock()
         self.threads: list[threading.Thread] = []
         self.problem = ""
+        self.running: Callable[[str], bool] = lambda _switch_id: False  # switches.Switches.running, set by main
 
     # --- The declarations
 
@@ -349,12 +350,16 @@ class Freezes:
 
     # --- A person
 
-    def freeze(self, repository: str, minutes: int, reason: str, by: str) -> dict[str, Any]:
+    def freeze(self, repository: str, minutes: int, reason: str, by: str, owner: str = "",
+               most: int = 0) -> dict[str, Any]:
+        """`owner`: the switch (switches.py) that holds this freeze for its run, with its own `most`
+        minutes; while it runs, a person's Unfreeze and Cancel of the freeze are refused."""
         declaration = self.declared().get(repository)
         if declaration is None:
             raise Refused(f"no state repository declares a freeze of {repository}")
-        if not 1 <= minutes <= declaration.max_minutes:
-            raise Refused(f"a freeze of {repository} lasts 1 to {declaration.max_minutes} minutes")
+        most = most if owner and most else declaration.max_minutes
+        if not 1 <= minutes <= most:
+            raise Refused(f"a freeze of {repository} lasts 1 to {most} minutes")
         reason = " ".join(reason.split())[:200]
         if not reason:
             raise Refused("say why: a freeze needs a reason")
@@ -368,7 +373,7 @@ class Freezes:
                    "secret": list(declaration.secret), "workflow": declaration.workflow,
                    "skip_needs": list(declaration.skip_needs), "by": by, "reason": reason,
                    "at": _iso(now), "until": _iso(until_at), "until_at": until_at, "state": "freezing",
-                   "steps": {}, "unfreezes": 0}
+                   "steps": {}, "unfreezes": 0, **({"owner": owner} if owner else {})}
             try:
                 self.changes.take_hold({k: row[k] for k in ("id", "what", "until", "by")})
             except Busy as e:
@@ -379,11 +384,12 @@ class Freezes:
         self._spawn(self._freeze)
         return self.view_one(row)
 
-    def unfreeze(self, freeze_id: str, by: str) -> dict[str, Any]:
+    def unfreeze(self, freeze_id: str, by: str, owner: str = "") -> dict[str, Any]:
         with self.lock:
             c = self.current
             if c is None or c["id"] != freeze_id or c.get("kind") == "window":
                 raise Refused("that freeze is not current")
+            self._not_owned(c, owner)
             if c["state"] not in ("frozen", "unfreeze-failed"):
                 raise Refused(f"it is {c['state']}: wait for it")
             c.update(state="unfreezing", unfrozen_by=by, unfreezes=c["unfreezes"] + 1)
@@ -392,6 +398,12 @@ class Freezes:
             self._write()
         self._spawn(self._unfreeze)
         return self.view_one(c)
+
+    def _not_owned(self, c: dict[str, Any], owner: str) -> None:
+        """Refused while the switch that holds this freeze runs: it ends the freeze itself, and
+        undoes what it did first. A switch that no longer runs leaves it to people."""
+        if c.get("owner") and owner != c["owner"] and self.running(c["owner"]):
+            raise Refused(f"switch {c['owner']} holds this freeze: cancel the switch, or wait for it")
 
     def open_window(self, repository: str, minutes: int, reason: str, by: str) -> dict[str, Any]:
         """A person's admin window: the declared tunnel open for some minutes, then closed by the engine."""
@@ -437,6 +449,7 @@ class Freezes:
             c = self.current
             if c is None or c["id"] != id_ or c.get("kind", "freeze") != kind:
                 return  # it has ended
+            self._not_owned(c, "")
             if c["state"].endswith("-failed"):
                 raise Refused(f"it is {c['state']}: end it again instead")
             if c.get("cancelled_by") or c["state"] in ("closing", "unfreezing"):
@@ -786,6 +799,7 @@ class Freezes:
             "lines": dict(c.get("lines", {})), "jobs": {j: [dict(s) for s in stages] for j, stages in c.get("jobs", {}).items()},
             "working": c.get("state") in WORKING, "cancelled": bool(c.get("cancelled_by")),
             **({"why": c["why"]} if c.get("why") else {}),
+            **({"owner": c["owner"], "held": self.running(c["owner"])} if c.get("owner") else {}),
             "past": c.get("state") == "frozen" and self.clock() > c.get("until_at", 0)}
 
     def view(self) -> dict[str, Any]:

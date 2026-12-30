@@ -44,7 +44,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from . import requested, settings_changes
+from . import requested, settings_changes, switches
 from .dispatches import OPEN, parts
 from .fleetruns import ALL
 from .repojobs import KIND as REPOSITORY_JOB
@@ -114,7 +114,9 @@ def cancellable(c: dict[str, Any]) -> bool:
 
 
 def _can(c: dict[str, Any]) -> list[dict[str, str]]:
-    """What a person may do now with a freeze or an admin window."""
+    """What a person may do now with a freeze or an admin window. A switch that holds its freeze ends it."""
+    if c.get("held"):
+        return []
     end = ENDS.get(c["state"])
     if end:
         whole = "Close the admin window" if end == "close" else f"Unfreeze {c['what']}"
@@ -139,7 +141,7 @@ def of_freeze(c: dict[str, Any]) -> dict[str, Any]:
             "state": state, "step": step,
             "steps": _steps(c, BEFORE) + stages + _steps(c, AFTER), "by": c["by"], "reason": c["reason"],
             "since": c["at"], "expected_end": c["until"], "ended_at": c.get("ended_at"), "why": c.get("why", ""),
-            "journal": "/freezes"}
+            "journal": "/freezes", **({"note": f"Switch {c['owner']} holds it, and ends it."} if c.get("held") else {})}
 
 
 def start_id(row: dict[str, Any], kind: str = "fleet-run") -> str:
@@ -295,6 +297,7 @@ class Sources:
     settings: Any = None  # settings_changes.py
     standing: Any = None  # standing.py
     wholes: Any = None  # whole_waves.py
+    switches: Any = None  # switches.py
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
@@ -335,6 +338,9 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
         found += [of_repository_job(row, last[row["run"]] is row, now) for row in asked]
     if of.settings is not None:
         found += [settings_changes.run_of(row) for row in of.settings.rows[-STARTS:]]
+    if of.switches is not None:
+        seen = of.switches.view()
+        found += [switches.run_of(c) for c in ([seen["current"]] if seen["current"] else []) + seen["ended"]]
     if of.approvals is not None:
         found += requested.runs(of.approvals, groups, now)
     return {"format": FORMAT, "operations": sorted(found, key=lambda o: o["since"], reverse=True)}

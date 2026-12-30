@@ -339,7 +339,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
                waves: Any = None, repository_jobs: Any = None, consents: Any = None,
                settings: Any = None, standing: Any = None, drills: Any = None, live: Any = None,
-               wholes: Any = None) -> FastAPI:
+               wholes: Any = None, switches: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -368,7 +368,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
     sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, drills, repository_jobs, consents,
-                                 settings, standing, wholes)
+                                 settings, standing, wholes, switches)
 
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()
@@ -502,7 +502,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
 
     def open_now() -> dict[str, Any]:
-        return busy.view(approvals, runs, releases, waves, freezes, consents, live)
+        return busy.view(approvals, runs, releases, waves, freezes, consents, live, switches)
 
     @app.get("/busy")
     def what_is_open() -> JSONResponse:
