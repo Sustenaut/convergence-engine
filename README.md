@@ -500,8 +500,16 @@ on, and what it cannot do leaves it stuck for a person, who ends it once it is p
 request closed). `/busy` lists a switch that is switching or going back. Each step is journaled in
 storage's head `convergence.switches`, and a restarted engine resumes at the first step not done,
 following any Job it had made, and holds state.json again if its pull request is open. A standby
-whose image's Dockerfile names another Keycloak version gives the unit a `switch:<unit>` need,
-missing, until the switch.
+whose image's Dockerfile names a newer Keycloak version gives the unit a `switch:<unit>` need,
+missing, until the switch; step 0 refuses a standby older than the serving slot. After a switch the
+old slot runs on, frozen, as the fall-back until the next deploy, and its PostgreSQL keeps all its
+WAL. From the switch's archive step on, whatever its state, each round reads the size from the old
+slot's wal-g sidecar (only lines of the last 15 minutes), journals it on the switch, and scales the
+old Keycloak and then PostgreSQL to 0 with the recorder's Jobs once it grew by more than
+`fallback_wal_mb` (default 1024, about an hour at the worst rate) or gave no size for 30 minutes.
+Each Job is tried three times under its own name, PostgreSQL even when Keycloak's failed; no switch
+starts while they may act, and `/busy` lists them. One it can't end, or a new slot whose sidecar
+still says standby, makes the need missing, saying what to do by hand.
 
 ## Live deploys
 

@@ -19,6 +19,7 @@ from convergence.approvals import Ledger
 from convergence.engine import Engine, Service
 from convergence import busy
 from convergence.freezes import Refused
+from convergence.switches import MB
 from convergence.ownpull import Went
 from convergence.switches import HEAD, Switches
 from convergence.walker import Walk
@@ -59,6 +60,8 @@ class Kube:
         self.walg_log = ('{"fact": "wal_archive", "slot": "b", "standby": true, "pg_wal_bytes": 1}\n'
                          '{"fact": "wal_archive", "slot": "b", "last_backup": "2026-12-30T10:10:00Z", "failed_count": 9}')
         self.hooks: dict[str, Callable[[], None]] = {}
+        self.refuse_pod_log = self.old_walg_stale = False
+        self.old_walg_log = ""  # slot a's sidecar: the fall-back once b serves
         self.slow: dict[str, int] = {}  # Job name -> looks for which it still runs
         self.fail_reads: dict[str, int] = {}  # Job name -> reads of it that fail first
         self.pinned: set[str] = set()  # workloads a scale does not move
@@ -91,7 +94,8 @@ class Kube:
                 "seed": "step: copy\nverdict: seeded keycloak on postgres-b from postgres (12 MB)",
                 "judge": "verdict: passed", "judge-again": "verdict: passed", "model": "report: 26.9.0\nverdict: reported",
                 "realm": "done", "serve": "verdict: serving b", "serve-back": "verdict: serving a",
-                "archive": "verdict: archiving b"}[kind]
+                "archive": "verdict: archiving b", "fallback-keycloak-s1": "verdict: scaled keycloak-a to 0",
+                "fallback-postgres-s1": "verdict: scaled postgres to 0"}[kind]
         return "Complete", said
 
     def job(self, namespace: str, name: str) -> dict[str, Any] | None:
@@ -143,10 +147,17 @@ class Kube:
         if "app" in labels:
             return [] if self.no_pod else [{"metadata": {"name": "keycloak-b-1"},
                      "status": {"containerStatuses": [{"name": "keycloak", "restartCount": self.restarts}]}}]
-        return [] if self.no_postgres_pod else [{"metadata": {"name": "postgres-b-0"}}]
+        return [] if self.no_postgres_pod else [{"metadata": {"name": labels["statefulset.kubernetes.io/pod-name"]}}]
 
-    def pod_log(self, namespace: str, pod: str, container: str) -> str:
-        return self.keycloak_log if container == "keycloak" else self.walg_log
+    def pod_log(self, namespace: str, pod: str, container: str, since: str = "") -> str:
+        if pod == "postgres-0" and self.old_walg_stale:
+            assert since == "15m"
+            return ""  # its last line is older than that
+        if self.refuse_pod_log:
+            raise RuntimeError("kubectl logs: forbidden")
+        if container == "keycloak":
+            return self.keycloak_log
+        return self.old_walg_log if pod == "postgres-0" else self.walg_log
 
 
 class Freezes:
@@ -1159,3 +1170,123 @@ def end_passes(world: World) -> None:
 @then(parsers.parse('the last switch says "{text}" once'))
 def says_once(world: World, text: str) -> None:
     assert world.last().get("why", "").count(text) == 1, world.last().get("why")
+
+
+# --- The fall-back's WAL
+
+def _switched(world: World) -> None:
+    world.switches.switch(AUTH, "Keycloak 26.9.0", "owner@example.eu")
+    world.pulls.checks = "pass"
+    world.switches.tick()
+    assert world.switches.current is None and world.switches.ended[-1]["state"] == "switched"
+    world.state["repos"]["auth"]["variables"]["AUTH_ACTIVE_SLOT"] = "b"  # as the merged pull request leaves it
+    world.write()
+
+
+def _row(world: World) -> dict[str, Any]:
+    return world.switches.current if world.switches.current is not None else world.switches.ended[-1]
+
+
+@given("a switch from slot a to slot b has ended switched")
+def switched(world: World) -> None:
+    _switched(world)
+
+
+@given(parsers.parse("the old slot's wal-g sidecar says it keeps {mb:d} MB of WAL"))
+@when(parsers.parse("the old slot's wal-g sidecar says it keeps {mb:d} MB of WAL"))
+def old_wal(world: World, mb: int) -> None:
+    world.kube.old_walg_log = (f'{{"fact": "wal_archive", "slot": "a", "standby": true, "pg_wal_bytes": {mb * MB}}}\n'
+                               'not a line\n')
+
+
+@given("the old slot's wal-g sidecar has written nothing for 20 minutes")
+def old_stale(world: World) -> None:
+    world.kube.old_walg_log = '{"fact": "wal_archive", "slot": "a", "standby": true, "pg_wal_bytes": 1}'
+    world.kube.old_walg_stale = True
+
+
+@given(parsers.parse("the new slot's wal-g sidecar says standby, keeping {mb:d} MB of WAL"))
+def new_standby(world: World, mb: int) -> None:
+    world.kube.walg_log += f'\n{{"fact": "wal_archive", "slot": "b", "standby": true, "pg_wal_bytes": {mb * MB}}}'
+
+
+@given("a deploy has put the old slot at 0")
+def deployed(world: World) -> None:
+    world.kube.replicas[("deployment", "keycloak-a")] = world.kube.replicas[("statefulset", "postgres")] = 0
+
+
+@given(parsers.parse('Service keycloak is moved back to slot "{slot}" by hand'))
+def moved_back(world: World, slot: str) -> None:
+    world.kube.selects = slot
+
+
+@given("the old slot's PostgreSQL pod can't be read")
+def old_pod_unread(world: World) -> None:
+    world.kube.refuse_pod_log = True
+
+
+@given(parsers.parse('a switch is asked for, and /busy looked at, while "{name}" runs'))
+def switch_while(world: World, name: str) -> None:
+    def ask() -> None:
+        try:
+            world.switches.switch(AUTH, "again", "owner@example.eu")
+        except Refused as e:
+            world.refused = str(e)
+        world.busy += [r["state"] for r in busy.view(SimpleNamespace(asks={}), switches=world.switches)["open"]]
+    world.kube.hooks[name] = ask
+
+
+@when(parsers.parse("{minutes:d} minutes pass"))
+def minutes_pass(world: World, minutes: int) -> None:
+    world.now += minutes * 60
+
+
+@when("the switcher looks, and the engine stops while ending the fall-back")
+def look_stop(world: World) -> None:
+    def stop() -> None:
+        raise Stopped
+    world.kube.hooks["fallback-postgres-s1-1"] = stop
+    with pytest.raises(Stopped):
+        world.switches.tick()
+
+
+@then(parsers.parse('the switch\'s fall-back is "{state}"'))
+def fallback_is(world: World, state: str) -> None:
+    assert _row(world).get("fallback", {}).get("state") == state, _row(world).get("fallback")
+
+
+@then(parsers.parse('the switch\'s fall-back is "{state}" at {mb:d} MB, from {start:d}, of {most:d}'))
+def fallback_at(world: World, state: str, mb: int, start: int, most: int) -> None:
+    f = _row(world)["fallback"]
+    assert (f["state"], f["mb"], f["start_mb"], f["most"]) == (state, mb, start, most), f
+
+
+@then(parsers.parse('the switch\'s fall-back says "{text}"'))
+def fallback_says(world: World, text: str) -> None:
+    assert text in _row(world)["fallback"].get("why", ""), _row(world)["fallback"]
+
+
+@then("the old slot is at 0 replicas")
+def old_zero(world: World) -> None:
+    assert world.kube.replicas[("deployment", "keycloak-a")] == 0 == world.kube.replicas[("statefulset", "postgres")]
+
+
+@then("the old slot's PostgreSQL is at 0 replicas, its Keycloak not")
+def old_pg_zero(world: World) -> None:
+    assert world.kube.replicas[("statefulset", "postgres")] == 0, world.kube.replicas
+    assert world.kube.replicas.get(("deployment", "keycloak-a"), 1) == 1, world.kube.replicas
+
+
+@then(parsers.parse('the console\'s view of the switch shows its fall-back "{state}"'))
+def view_fallback(world: World, state: str) -> None:
+    assert world.switches.view_one(_row(world))["fallback"]["state"] == state
+
+
+@then(parsers.parse('/busy said only "{text}"'))
+def busy_one(world: World, text: str) -> None:
+    assert world.busy == [text], world.busy
+
+
+@given("the old slot's PostgreSQL has no pod")
+def old_no_pod(world: World) -> None:
+    world.kube.no_postgres_pod = True
