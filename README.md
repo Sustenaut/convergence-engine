@@ -474,11 +474,14 @@ GitHub refused is logged and recorded on the row (`status_not_set`).
 
 A state repository declares the packages that run a live service in `live.json` beside state.json
 (live.py's docstring has the shape): the package, its live unit, the workflow that deploys a released
-version (`deploy-live.yml`), the one that deploys main to staging, and staging's health route. Once a
+version (`deploy-live.yml`), the one that deploys main to staging, staging's health route, and
+optionally `staging_unit`, the unit k8s-deploy.yml records staging's deploys under. Once a
 minute the engine looks: the newest release PyPI took (a tag whose commit has a successful `pypi`
 deployment) that the environment `live` does not run yet opens a leg. The leg waits until staging's
 last deploy is green on the release's commit, or a later one that leaves release.json's `code` alone,
-and its health route (through the `web.links` plugin) has answered for ten minutes; then the engine
+and its health route (through the `web.links` plugin) has answered for ten minutes. What staging runs
+is its newest deploy record's commit where there are records (pubdeploy 0.21.0 and later), known only
+when that deploy succeeded; while staging is held after a person went back, the leg waits. Then the engine
 journals the intent and dispatches the workflow with the version, with a token minted for that
 repository alone. It finds the run by its name (`deploy-live <unit> <version>`) and reads its end:
 `live`; `failed` when it failed before deploying; or, when it failed after, the workflow's own

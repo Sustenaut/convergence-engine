@@ -24,7 +24,7 @@ REPOSITORY = "Sustenaut/integrations"
 NOW = float(calendar.timegm(time.strptime("2026-12-29T20:00:00Z", "%Y-%m-%dT%H:%M:%SZ")))
 DECLARED = json.dumps({"version": 1, "live": {REPOSITORY: {
     "package": "pubint", "unit": "integrations", "workflow": "deploy-live.yml", "staging_workflow": "deploy.yml",
-    "staging": "https://integrations-staging.sustenaut.eu/healthz"}}})
+    "staging": "https://integrations-staging.sustenaut.eu/healthz", "staging_unit": "integrations-staging"}}})
 
 
 def iso(moment: float) -> str:
@@ -50,6 +50,15 @@ class FakeGitHub:
                                     "created_at": iso(at), "payload": {"version": version} if version else "",
                                     "state": state})
 
+    def record(self, commit: str, state: str, **payload: Any) -> int:
+        """A deploy of staging as k8s-deploy.yml records it (environment main, task deploy:<unit>)."""
+        id_ = len(self.deployments) + 1
+        self.deployments.insert(0, {"id": id_, "environment": "main", "task": "deploy:integrations-staging",
+                                    "sha": commit, "created_at": iso(self.world.now),
+                                    "payload": {"unit": "integrations-staging", "commit": commit, **payload},
+                                    "state": state})
+        return id_
+
     def run(self, file: str, name: str, status: str, conclusion: str, at: float, sha: str = "") -> None:
         runs = self.runs[file]
         for r in runs:
@@ -74,6 +83,10 @@ class FakeGitHub:
             return {"default_branch": "main"}
         if path == f"{base}/tags?per_page=30":
             return [{"name": n, "commit": {"sha": s}} for n, s in self.tags]
+        if path.startswith(f"{base}/deployments?task="):
+            task = path.split("=", 1)[1].split("&")[0]
+            return [{k: d[k] for k in ("id", "sha", "created_at", "payload")} for d in self.deployments
+                    if d.get("task") == task]
         if path.startswith(f"{base}/deployments?environment="):
             environment = path.split("=", 1)[1].split("&")[0]
             return [{k: d[k] for k in ("id", "sha", "created_at", "payload")} for d in self.deployments
@@ -220,6 +233,32 @@ def staging_later(world: World, sha: str, path: str) -> None:
 @given("staging's health route does not answer")
 def staging_down(world: World) -> None:
     world.healthy = False
+
+
+@given(parsers.parse('staging\'s newest deploy record is "{state}" on "{sha}"'))
+def staging_record(world: World, state: str, sha: str) -> None:
+    world.github.record(sha, state)
+
+
+@given("staging's newest deploy record has no status yet")
+def staging_record_new(world: World) -> None:
+    world.github.record("bbb222", "")
+
+
+@given(parsers.parse('staging went back to "{sha}" and is held there'))
+def staging_held(world: World, sha: str) -> None:
+    world.github.record(sha, "success", hold=True, asked=world.github.record("bbb222", "success"))
+
+
+@given(parsers.parse('a merge of "{sha}" was recorded after the hold'))
+def merge_after_hold(world: World, sha: str) -> None:
+    world.github.record(sha, "success")
+
+
+@given(parsers.parse('a deploy with end-hold of "{sha}" ended the hold'))
+def end_hold(world: World, sha: str) -> None:
+    ends = max(d["id"] for d in world.github.deployments)
+    world.github.record(sha, "success", ends=ends)
 
 
 @given("the leg was dispatched")

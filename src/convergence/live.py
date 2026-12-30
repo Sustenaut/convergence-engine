@@ -7,7 +7,10 @@ A state repository declares which packages have a live service, in `live.json` b
     {"version": 1,
      "live": {"Sustenaut/integrations": {"package": "pubint", "unit": "integrations",
                                          "workflow": "deploy-live.yml", "staging_workflow": "deploy.yml",
-                                         "staging": "https://integrations-staging.sustenaut.eu/healthz"}}}
+                                         "staging": "https://integrations-staging.sustenaut.eu/healthz",
+                                         "staging_unit": "integrations-staging"}}}
+
+`staging_unit` is optional: the unit k8s-deploy.yml records staging's deploys under.
 
 Each minute the engine looks at every declaration (AD1: the look itself starts a leg, so a restart
 between a release's merge and its tag loses nothing):
@@ -18,9 +21,15 @@ between a release's merge and its tag loses nothing):
   no leg yet, opens one: `waiting-staging`, journaled. A newer leg ends an older one still waiting
   (`superseded`); a `live` deployment the leg did not make ends a waiting leg (`overtaken`, AD4:
   a person's hand deploy or rollback).
-- **The gate.** Staging's newest deploy (`staging_workflow` on the default branch) has finished
-  green (a green run may have left the deploy to a newer one still running: then the gate waits), on the tag's commit or a later one whose release code (release.json `code` at the tag) is
-  unchanged since the tag, and the staging health route answers; for ten minutes from the first
+- **The gate.** What staging runs: where k8s-deploy.yml recorded staging's deploys (pubdeploy
+  0.21.0 and later: GitHub deployments with task `deploy:<staging_unit>` and the `commit` in the
+  payload), the newest record's commit, known only when that deploy ended `success` (a failed one
+  may have left manifests applied: the gate waits); and staging held after a person went back (the
+  last hold asked for that no later record ended) makes the gate wait too, since staging then runs
+  an older version than its runs say. Before the first record, staging's newest deploy run
+  (`staging_workflow` on the default branch) has finished green (a green run may have left the
+  deploy to a newer one still running: then the gate waits). That commit is the tag's or a later
+  one whose release code (release.json `code` at the tag) is unchanged since the tag, and the staging health route answers; for ten minutes from the first
   such answer (counted in memory: a restart starts the ten minutes again, so live only waits
   longer). An hour after the leg opened without that, the leg ends `skipped` ("staging"), and the
   release stays released.
@@ -72,6 +81,7 @@ WORKING = ("dispatching", "deploying", "rolling-back")
 OPEN = WAITING + WORKING
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 FIELDS = ("package", "unit", "workflow", "staging_workflow", "staging")
+OPTIONAL = ("staging_unit",)
 
 
 def iso(moment: float) -> str:
@@ -96,7 +106,9 @@ def declarations(text: str, where: str = FILE) -> list[dict[str, str]]:
             raise ValueError(f"{where}: {repository} needs {', '.join(FIELDS)}")
         if not entry["staging"].startswith("https://"):
             raise ValueError(f"{where}: {repository}'s staging is not an https URL")
-        found.append({"repository": repository, **{k: entry[k] for k in FIELDS}})
+        if any(k in entry and not (isinstance(entry[k], str) and entry[k]) for k in OPTIONAL):
+            raise ValueError(f"{where}: {repository}'s {', '.join(OPTIONAL)} is not a name")
+        found.append({"repository": repository, **{k: entry[k] for k in FIELDS + OPTIONAL if k in entry}})
     return found
 
 
@@ -127,6 +139,26 @@ class GitHub:
                           "version": str(payload.get("version") or ""),
                           "state": str(statuses[0].get("state") or "") if statuses else ""})
         return found
+
+    def recorded(self, repository: str, unit: str) -> dict[str, str] | None:
+        """The unit's deploys as k8s-deploy.yml records them: None before its first record; else the
+        commit the newest says it deployed, how that deploy ended (`in_progress` until it did), and the
+        commit an open hold keeps the unit at ("" when none). As pubdeploy's deploy.rollout judges
+        it: the last hold asked for (`asked`, else its own id), unless a record `ends` holds up to it;
+        a deploy recorded after a hold ends nothing."""
+        task = quote(f"deploy:{unit}", safe=":")
+        records = [d for d in self.get(f"/repos/{repository}/deployments?task={task}&per_page=100") or []
+                   if isinstance(d.get("payload"), dict) and d["payload"].get("commit")]
+        if not records:
+            return None
+        newest = max(records, key=lambda d: int(d["id"]))
+        statuses = self.get(f"/repos/{repository}/deployments/{int(newest['id'])}/statuses?per_page=1") or []
+        asked, held = max(((int(d["payload"].get("asked") or d["id"]), str(d["payload"]["commit"]))
+                           for d in records if d["payload"].get("hold") is True), default=(0, ""))
+        ended = max(int(d["payload"].get("ends") or 0) for d in records)
+        return {"commit": str(newest["payload"]["commit"]),
+                "state": str(statuses[0].get("state") or "in_progress") if statuses else "in_progress",
+                "held": held if asked > ended else ""}
 
     def runs(self, repository: str, file: str) -> list[dict[str, Any]]:
         found = self.get(f"/repos/{repository}/actions/workflows/{quote(file)}/runs?per_page=30") or {}
@@ -309,16 +341,25 @@ class Live:
     def _staging(self, d: dict[str, str], leg: dict[str, Any]) -> str:
         """Why staging does not pass the gate now; empty when it does."""
         repository = d["repository"]
-        branch = self.github.default_branch(repository)
-        on_main = [r for r in self.github.runs(repository, d["staging_workflow"]) if r["head_branch"] == branch]
-        if not on_main:
-            return "no staging deploy has finished"
-        newest = max(on_main, key=lambda r: r["created_at"])
-        if newest["status"] != "completed":  # AK4: an older green run may have left staging to this one
-            return "a newer staging deploy is running"
-        if newest["conclusion"] != "success":
-            return f"staging's last deploy was {newest['conclusion']}"
-        status, files = self.github.changed(repository, leg["sha"], newest["head_sha"])
+        recorded = self.github.recorded(repository, d["staging_unit"]) if d.get("staging_unit") else None
+        if recorded is not None:
+            if recorded["held"]:
+                return f"staging is held at {recorded['held'][:7]}"
+            if recorded["state"] != "success":
+                return f"what staging runs is unknown: its last deploy was {recorded['state']}"
+            head = recorded["commit"]
+        else:
+            branch = self.github.default_branch(repository)
+            on_main = [r for r in self.github.runs(repository, d["staging_workflow"]) if r["head_branch"] == branch]
+            if not on_main:
+                return "no staging deploy has finished"
+            newest = max(on_main, key=lambda r: r["created_at"])
+            if newest["status"] != "completed":  # AK4: an older green run may have left staging to this one
+                return "a newer staging deploy is running"
+            if newest["conclusion"] != "success":
+                return f"staging's last deploy was {newest['conclusion']}"
+            head = newest["head_sha"]
+        status, files = self.github.changed(repository, leg["sha"], head)
         if len(files) >= COMPARE_FILES:  # GitHub lists 300 at most: a full list may hide release code
             return "staging runs release code changed since the tag"
         if status not in ("identical", "ahead"):
