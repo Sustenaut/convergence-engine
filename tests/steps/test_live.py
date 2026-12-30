@@ -83,10 +83,10 @@ class FakeGitHub:
             return {"default_branch": "main"}
         if path == f"{base}/tags?per_page=30":
             return [{"name": n, "commit": {"sha": s}} for n, s in self.tags]
-        if path.startswith(f"{base}/deployments?task="):
-            task = path.split("=", 1)[1].split("&")[0]
+        if path.startswith(f"{base}/deployments?environment=main&task="):
+            task = path.split("task=", 1)[1].split("&")[0]
             return [{k: d[k] for k in ("id", "sha", "created_at", "payload")} for d in self.deployments
-                    if d.get("task") == task]
+                    if d["environment"] == "main" and d.get("task") == task]
         if path.startswith(f"{base}/deployments?environment="):
             environment = path.split("=", 1)[1].split("&")[0]
             return [{k: d[k] for k in ("id", "sha", "created_at", "payload")} for d in self.deployments

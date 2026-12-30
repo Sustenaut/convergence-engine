@@ -142,13 +142,13 @@ class GitHub:
         return found
 
     def recorded(self, repository: str, unit: str) -> dict[str, str] | None:
-        """The unit's deploys as k8s-deploy.yml records them: None before its first record; else the
+        """The unit's deploys as k8s-deploy.yml records them (environment `main`): None before its first record; else the
         commit the newest says it deployed, how that deploy ended (`in_progress` until it did), and the
         commit an open hold keeps the unit at ("" when none). As pubdeploy's deploy.rollout judges
         it: the last hold asked for (`asked`, else its own id), unless a record `ends` holds up to it;
         a deploy recorded after a hold ends nothing."""
         task = quote(f"deploy:{unit}", safe=":")
-        records = [d for d in self.get(f"/repos/{repository}/deployments?task={task}&per_page=100") or []
+        records = [d for d in self.get(f"/repos/{repository}/deployments?environment=main&task={task}&per_page=100") or []
                    if isinstance(d.get("payload"), dict) and d["payload"].get("commit")]
         if not records:
             return None
