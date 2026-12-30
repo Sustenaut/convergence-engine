@@ -3,6 +3,27 @@
   "floors": [
     {
       "ecosystem": "npm",
+      "package": "minimatch",
+      "min": "11.0.25",
+      "added": "2026-12-30",
+      "advisories": [
+        {
+          "id": "GHSA-p9q2-3w37-w9wr",
+          "affected": [
+            {
+              "introduced": "11.0.0",
+              "fixed": "11.0.25"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-162207"
+          ],
+          "source": "ghsa-reviewed"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
       "package": "semver",
       "min": "7.8.6",
       "added": "2026-12-16",
@@ -27,6 +48,27 @@
               "fixed": "7.8.6"
             }
           ]
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "package": "tar",
+      "min": "8.2.1",
+      "added": "2026-12-30",
+      "advisories": [
+        {
+          "id": "GHSA-q375-c72j-q2hj",
+          "affected": [
+            {
+              "introduced": "0",
+              "fixed": "8.2.1"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-161970"
+          ],
+          "source": "ghsa-reviewed"
         }
       ]
     },
