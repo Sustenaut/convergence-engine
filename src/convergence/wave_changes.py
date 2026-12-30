@@ -17,8 +17,8 @@ read from GitHub, and whatever isn't known to be right is Unfit, which leaves th
 - The process's own App merged it. Where GitHub names nobody, that is a no.
 - The reported commit is on top of the last accepted one, and GitHub shows every file it changed.
 - Each file is one the process may touch, and none was deleted or renamed.
-- In a line that pins something, only versions, commits and SHA-256s differ, and they are those of a
-  package this wave released that the line names.
+- In a line that pins something, only versions, commits and SHA-256s differ, and each is that of the
+  release it belongs to: of the requirement, the address or the `uses:` it stands in (PINS).
 - In a lock, a package of ours that moved is at exactly the version this wave released, and no other of
   ours moved. Each package of others that moved is named, for a person to see.
 """
@@ -66,14 +66,25 @@ VERSION_UPDATES: dict[str, Any] = {
 }
 PROCESSES = [VERSION_UPDATES]
 
-TOKEN = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9A-Za-z])|(?<![\w.])v?\d+\.\d+\.\d+(?![\w+]|\.\w)")
+TOKEN = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9A-Za-z])|(?<![\w.])v?\d++\.\d++\.\d++(?![\w+]|\.\w)")
 RELEASED_AT = re.compile(r"https://github\.com/(?P<slug>[^/\s]+/[^/\s]+)/releases/download/v(?P<version>\d+\.\d+\.\d+)/[\w.+-]+\.whl"
                          r"(?:#sha256=[0-9a-f]{64})?")
+# What pins a release in a line. Only what is in `pins` may move, and the rest says of what it is.
+COMMENT = re.compile(r"(?:^|\s)#")
+V = r"v?\d++\.\d++\.\d++"
+REQUIREMENT = re.compile(r"(?<![\w./@-])(?P<name>[A-Za-z0-9][\w.-]*+)(?:\[[\w, -]*+\])? ?"
+                         r"(?P<pins>[=<>~!]=? ?[\w.*]++(?:, ?[=<>~!]=? ?[\w.*]++)*+)")
+WHEEL = re.compile(r"https://github\.com/(?P<slug>[\w.-]+/[\w.-]+)/releases/download/(?P<pins>" + V + r"/[\w.+-]+\.whl(?:(?:#sha256=| )[0-9a-f]{64})?)")
+REF = re.compile(r"""(?<![\w./:-])(?:(?:git::)?(?:https://)?github\.com/)?(?P<slug>[\w.-]++/[\w.-]++)(?:/[\w./-]++)?(?:@|\?ref=)"""
+                 r"""(?P<pins>[0-9a-f]{40}(?:["']?\s+#\s*""" + V + r")?|" + V + ")")
+SETTING = re.compile(r"""["']?pubrel-version["']?\s*:\s*["']?(?P<pins>""" + V + ")")
+PINS = (REQUIREMENT, WHEEL, REF, SETTING)
 AT_HASH = re.compile(r"(?<=\.whl)#sha256=[0-9a-f]{64}")
 ENTRY = re.compile(r"(?P<name>[A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*(?:==\s*(?P<version>[^\s;\\]+)|@\s*(?P<url>\S+))"
                    r"(?P<marker>\s*;[^\\]*)?\s*\\?")
 HASH = re.compile(r"\s+--hash=sha256:(?P<hash>[0-9a-f]{64})\s*\\?")
-SYNCED_PIN = re.compile(r"(?:pubtestrules|pubdep)\s*(?:\[[^\]]*\]\s*)?(?:==|@).*")
+SYNCED_PIN = re.compile(r"(?:pubtestrules|pubdep)(?:\[[\w, -]*\])? ?(?:==\d+\.\d+\.\d+|@ https://github\.com/Sustenaut/(?:pubtest|pubdep)"
+                        r"/releases/download/v\d+\.\d+\.\d+/[\w.-]+\.whl(?:#sha256=[0-9a-f]{64})?)")
 OLD_KEYS = {"signing_keys", "github_app", "secrets", "org_secrets"}  # sync moves them into `bitwarden`
 
 
@@ -115,6 +126,8 @@ class Check:
         self.ours = frozenset(ours)
         self.by_name = {name: r for r in released.values() for name in r.names}
         self.by_slug = {slug.lower(): r for slug, r in released.items()}
+        self.slug_of = {name: slug for slug, r in self.by_slug.items() for name in r.names}
+        self.rows: set[str] = set()  # the folders that got a new change row
         self.change = Change()
         self._commits: dict[str, str] = {}
 
@@ -161,6 +174,10 @@ class Check:
         if matches(path, may["added"]):
             if status != "added":
                 raise Unfit(f"{path} was there already")
+            folder = path.rpartition("/")[0]
+            if folder in self.rows:
+                raise Unfit(f"{folder} got more than one new row")
+            self.rows.add(folder)
             return
         if self._has(PUBRULES) and matches(path, may["with-pubrules"]) or \
                 self._has(INTEGRATIONS) and matches(path, may["with-integrations"]):
@@ -207,29 +224,44 @@ class Check:
                 self._line(path, was, now)
 
     def _line(self, path: str, was: str, now: str) -> None:
-        """One changed line: the same but for the versions, commits and hashes of what it names. A
-        wheel's address may gain its SHA-256."""
+        """One changed line: the same but for versions, commits and hashes, each of them in a pin (PINS) of
+        what this wave released, and exactly that release's. A wheel's address may gain its SHA-256."""
         if AT_HASH.search(now) and not AT_HASH.search(was):
             now = AT_HASH.sub("", now)
         if TOKEN.sub("*", was) != TOKEN.sub("*", now):
             raise Unfit(f"{path} changed in more than its versions")
-        named = {slug: r for slug, r in self.by_slug.items() if _names(now, {slug, *r.names})}
-        steps = [(a, b) for a, b in zip(TOKEN.findall(was), TOKEN.findall(now), strict=True) if a != b]
-        anchored = False
-        for a, b in steps:
-            if len(b) == 64:  # a wheel's: the installer checks the wheel against it
-                continue
-            if len(b) == 40:
-                if not any(b == self._commit(slug, r.version) for slug, r in named.items()):
-                    raise Unfit(f"{path} pins the commit {b[:12]}, which is no release of this wave")
-            elif not any(b.removeprefix("v") == r.version for r in named.values()):
-                raise Unfit(f"{path} moves to {b}, which this wave did not release of what the line names")
+        after = list(TOKEN.finditer(now))
+        moved = [(a, t) for a, t in zip(TOKEN.findall(was), after, strict=True) if a != t[0]]
+        for a, t in moved:
+            pin = next(((m, slug) for m, slug in self._pinned(now) if m.start("pins") <= t.start() < m.end("pins")), None)
+            if pin is None:
+                raise Unfit(f"{path} moves {t[0][:12]}, which is no pin of what this wave released")
+            m, slug = pin
+            version = self.by_slug[slug].version
+            if len(t[0]) == 40:
+                if t[0] != self._commit(slug, version):
+                    raise Unfit(f"{path} pins the commit {t[0][:12]}, which is no release of this wave")
+            elif len(t[0]) == 64:  # the installer, or the launcher, checks the wheel at that address against it
+                if m.re is not WHEEL or all(len(o[0]) == 64 for _, o in moved if m.start() <= o.start() < m.end()):
+                    raise Unfit(f"{path} has another hash for the same version")
+            elif t[0].removeprefix("v") != version:
+                raise Unfit(f"{path} moves {slug.rpartition('/')[2]} to {t[0].removeprefix('v')}, and this wave released {version}")
             else:
-                [name, *_] = [slug.rpartition("/")[2] for slug, r in named.items() if r.version == b.removeprefix("v")]
-                self.change.say(self.change.moved, f"{name} {a.removeprefix('v')} -> {b.removeprefix('v')}")
-            anchored = True
-        if not anchored:
-            raise Unfit(f"{path} has another hash for the same version")
+                self.change.say(self.change.moved, f"{slug.rpartition('/')[2]} {a.removeprefix('v')} -> {version}")
+
+    def _pinned(self, line: str) -> list[tuple[re.Match[str], str]]:
+        """The pins in a line of what the wave released, each with its repository; none begins in a comment."""
+        comment = COMMENT.search(line)
+        end = comment.start() if comment else len(line)
+        found = []
+        for pattern in PINS:
+            for m in pattern.finditer(line):
+                said = m.groupdict()
+                slug = said["slug"].lower().removesuffix(".git") if "slug" in said else self.slug_of.get(normal(said["name"])) \
+                    if "name" in said else f"{self.owner}/{PUBREL}"
+                if m.start() < end and slug in self.by_slug:
+                    found.append((m, slug))
+        return found
 
     def _commit(self, slug: str, version: str) -> str:
         """The commit a release's tag names."""
@@ -335,12 +367,6 @@ class Check:
 
 
 Entry = tuple[str, str, str]  # its version or address, where it comes from (or its marker), and its hashes
-
-
-def _names(line: str, names: Iterable[str]) -> bool:
-    """Whether a line names one of these, as a word of its own; `pubrel-version` names pubrel."""
-    text = re.sub(r"[_.]+", "-", line.lower())
-    return any(re.search(rf"(?<![a-z0-9-]){re.escape(re.sub(r'[_.]+', '-', name))}(?![a-z0-9])", text) for name in names)
 
 
 def _unsynced(text: str) -> list[str]:

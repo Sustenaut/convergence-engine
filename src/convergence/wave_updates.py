@@ -37,6 +37,7 @@ EVENTS = ("workflow_dispatch",)
 UPDATE_SECONDS = 90 * 60.0  # from the start of a run to its answer; pubfleet's jobs end before that
 OUTCOMES = ("merged", "nothing", "red", "late")
 ENGINE = "Sustenaut/convergence-engine"  # a merge there restarts what holds the wave
+UNDER_WAY = ("in_progress", "queued", "waiting", "requested", "pending")  # what GitHub calls a run that isn't over
 UNPLUG = "unplug"  # in the name of the workflow that unplugs an integration for an experiment
 TEXTS = ("repository", "outcome", "why", "head", "merge", "pr")
 WHY = 300
@@ -65,9 +66,13 @@ class Updates:
 
     def begin(self, whole: Any) -> None:
         """The update before the next tier started, unless there is nothing to update or it was decided
-        already: a tier's `look` job asks more than once. Called with the lock held."""
+        already: a tier's `look` job asks more than once. While the tier before isn't done nothing is
+        decided: its own jobs may ask too. Called with the lock held."""
         tier = len(whole.tiers) + 1
         if not whole.processes or tier == 1 or self.wholes.over(whole) or any(u["tier"] == tier for u in whole.updates):
+            return
+        last = self.wholes.waves.waves.get(whole.tiers[-1])
+        if last is not None and last.state != "done":
             return
         versions = self.wholes.released(whole)
         due = [r for r, outcome, _ in self.wholes.outcomes(whole) if outcome == "waiting" and r.needs and not r.update
@@ -95,25 +100,27 @@ class Updates:
     def _unplugged(self, repository: str) -> bool:
         """Whether an experiment runs there that a merge would disturb, or nobody can tell."""
         try:
-            runs = (self.github.get(f"/repos/{repository}/actions/runs?status=in_progress&per_page=100") or {})["workflow_runs"]
-            return any(UNPLUG in str(run["path"]) for run in runs)
+            return any(UNPLUG in str(run["path"]) for status in UNDER_WAY for run in
+                       (self.github.get(f"/repos/{repository}/actions/runs?status={status}&per_page=100") or {})["workflow_runs"])
         except (Refused, KeyError, TypeError):
             return True
 
     # --- Each look ---------------------------------------------------------------------------------
 
-    def look(self, whole: Any) -> None:
-        """The update under way followed: its run found, its time watched, and its run's end taken as no answer."""
+    def look(self, whole: Any, over: str = "") -> None:
+        """The update under way followed: its run found, its time watched, and its run's end taken as no
+        answer. Of a wave that is over it is stopped, since nobody checks what it merges any more."""
         update = self.going(whole)
         if update is None:
             return
         passed = self.wholes.clock() - epoch(update["at"])
+        over = over or self.wholes.over(whole)
         if not update["run"] and not self._find(whole, update):
             if passed > self.wholes.lost:
                 self._give_up(whole, update, "no run of it was found on GitHub")
             return
-        if passed > UPDATE_SECONDS:
-            self._give_up(whole, update, "it took too long")
+        if over or passed > UPDATE_SECONDS:
+            self._give_up(whole, update, f"the wave takes no more: {over}" if over else "it took too long")
             self._cancel(whole, update)
             return
         run = self.github.get(f"/repos/{whole.repository}/actions/runs/{quote(update['run'])}")
@@ -170,8 +177,13 @@ class Updates:
                     change = check().accepted(row.repository, row.at, one["head"], one["merge"], one["pr"])
                     kept |= {"pr": one["pr"], "moved": change.moved, "outside": change.outside, "waived": change.waived,
                              "no_wheel": one["no_wheel"]}
-                except Unfit as e:
-                    kept |= {"outcome": "refused", "pr": one["pr"], "why": str(e)[:WHY]}
+                except Refused:
+                    raise
+                except Exception as e:  # noqa: BLE001 - a file of a shape nobody thought of costs this package its place alone
+                    if not isinstance(e, Unfit):
+                        self.wholes.log(f"convergence: whole wave {whole.id}: {row.repository}: {type(e).__name__}: {e}")
+                    kept |= {"outcome": "refused", "pr": one["pr"],
+                             "why": str(e)[:WHY] if isinstance(e, Unfit) else "a changed file can't be understood"}
             became.append((row, kept, one.get("merge", "")))
         with self.wholes.lock:
             if update["state"] != "going":

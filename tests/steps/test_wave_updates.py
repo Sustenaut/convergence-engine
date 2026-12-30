@@ -10,6 +10,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.runner_cuts import canonical
 from convergence.wave_changes import PROCESSES
+from convergence.wave_updates import UNDER_WAY
 from convergence.whole_waves import HEAD
 
 from . import test_whole_waves
@@ -44,18 +45,22 @@ class Updated(Whole):
 
     def merged_by(self, login: str) -> None:
         """The update of middle, merged by GitHub for `login`: one lock changed."""
-        api, last = f"/repos/{self.middle}", commit("middle")
-        lock = "tests/requirements.lock"
+        api = f"/repos/{self.middle}"
         self.gh.answer("GET", f"{api}/commits/{MERGE}", 200, {
-            "parents": [{"sha": last}, {"sha": UPDATED}], "committer": {"login": "web-flow"},
+            "parents": [{"sha": commit("middle")}, {"sha": UPDATED}], "committer": {"login": "web-flow"},
             "commit": {"verification": {"verified": True}, "tree": {"sha": TREE}}})
         self.gh.answer("GET", f"{api}/pulls/7", 200, {"merged": True, "merge_commit_sha": MERGE, "head": {"sha": UPDATED},
                                                       "base": {"ref": "main"}, "merged_by": {"login": login}})
+        self.changed("tests/requirements.lock", "base==1.0.0\nparse==1.20.2\n", "base==1.0.1\nparse==1.21.0\n")
+
+    def changed(self, path: str, was: str, now: str) -> None:
+        """What the update of middle changes: this one file."""
+        api, last = f"/repos/{self.middle}", commit("middle")
         self.gh.answer("GET", f"{api}/compare/{last}...{UPDATED}", 200, {
-            "status": "ahead", "merge_base_commit": {"sha": last}, "files": [{"filename": lock, "status": "modified"}],
+            "status": "ahead", "merge_base_commit": {"sha": last}, "files": [{"filename": path, "status": "modified"}],
             "commits": [{"sha": UPDATED, "commit": {"tree": {"sha": TREE}}}]})
-        for at, text in ((last, "base==1.0.0\nparse==1.20.2\n"), (UPDATED, "base==1.0.1\nparse==1.21.0\n")):
-            self.gh.answer("GET", f"{api}/contents/{lock}?ref={at}", 200, {
+        for at, text in ((last, was), (UPDATED, now)):
+            self.gh.answer("GET", f"{api}/contents/{path}?ref={at}", 200, {
                 "type": "file", "encoding": "base64", "content": base64.b64encode(text.encode()).decode()})
 
     def called(self, path: str) -> list[dict]:
@@ -94,7 +99,7 @@ def takes_updates(ww: WaveWorld) -> Updated:
     return Updated(ww)
 
 
-def tier_one(w: Updated, needs: list[str] | None, base: bool = True) -> None:
+def tier_one(w: Updated, needs: list[str] | None, base: bool = True, done: bool = True) -> None:
     start(w)
     approved_run(w, "schryer")
     approve(w)
@@ -103,12 +108,23 @@ def tier_one(w: Updated, needs: list[str] | None, base: bool = True) -> None:
     assert w.answer.status_code == 200, w.answer.text
     if not base:
         test_whole_waves.base_failed(w)
-    w.done(True)
+    if done:
+        w.done(True)
 
 
 @given("tier 1 is out, and middle waited for base")
 def out_base(w: Updated) -> None:
     tier_one(w, ["Sustenaut/base"])
+
+
+@given("tier 1 is posted but not done, and middle waited for base")
+def posted_base(w: Updated) -> None:
+    tier_one(w, ["Sustenaut/base"], done=False)
+
+
+@when("tier 1 is done")
+def is_done(w: Updated) -> None:
+    w.done(True)
 
 
 @given("tier 1 is out, and middle waited for nothing it names")
@@ -134,12 +150,13 @@ def out_engine(w: Updated) -> None:
     _called(w, "Sustenaut/convergence-engine")
 
 
-@given(parsers.re("tier 1 is out, and middle is the integrations, (?P<runs>one unplugged|none unplugged|with no runs to see)$"))
+@given(parsers.re("tier 1 is out, and middle is the integrations, (?P<runs>one unplugged|one queued to be unplugged|none unplugged|with no runs to see)$"))
 def out_integrations(w: Updated, runs: str) -> None:
-    path = "/repos/Sustenaut/integrations/actions/runs?status=in_progress&per_page=100"
-    if runs != "with no runs to see":
-        name = "unplug-staging" if runs == "one unplugged" else "ci"
-        w.gh.answer("GET", path, 200, {"workflow_runs": [{"path": f".github/workflows/{name}.yml"}]})
+    unplugs = {"one unplugged": "in_progress", "one queued to be unplugged": "queued"}.get(runs)
+    for status in UNDER_WAY if runs != "with no runs to see" else ():
+        name = "unplug-staging" if status == unplugs else "ci"
+        w.gh.answer("GET", f"/repos/Sustenaut/integrations/actions/runs?status={status}&per_page=100", 200,
+                    {"workflow_runs": [{"path": f".github/workflows/{name}.yml"}]})
     _called(w, "Sustenaut/integrations")
 
 
@@ -150,6 +167,7 @@ def begins(w: Updated, number: int) -> None:
 
 
 @given("I pressed Stop")
+@when("I press Stop")
 def stopped(w: Updated) -> None:
     w.me("POST", f"jobs/runs/wave:{w.id}/stop")
 
@@ -181,6 +199,8 @@ def says(w: Updated, what: str) -> None:
         return w.report(answer(said("merged")), **FROM[what.split(", from ")[1]])
     if what == "merged, but by a person":
         w.merged_by("schryer")
+    if what == "merged, but with a file of an odd shape":
+        w.changed("pubrules.json", '{"ci": {"tools": ["a"]}}', '{"ci": {"tools": ["b"]}}')
     if what == "merged, and is given up while GitHub is asked":
         def give_up() -> None:
             w.update.update(state="given-up")
@@ -230,9 +250,20 @@ def cancel_silent(w: Updated) -> None:
 
 
 @given("GitHub shows the update's run")
+@when("GitHub shows the update's run")
 def shows_update(w: Updated) -> None:
     named = {"display_title": f"Version updates {w.id}, tier 2", "actor": {"login": "engine[bot]"}}
     w.gh.answer("GET", SHOWN, 200, {"workflow_runs": [{"id": 8888, **named}, {"id": 7, **named, "actor": {"login": "mallory"}}]})
+
+
+@given("GitHub doesn't show the runs of updates")
+def shows_none(w: Updated) -> None:
+    w.gh.silent.add(SHOWN)
+
+
+@when("the wave's own run ends")
+def wave_ends(w: Updated) -> None:
+    w.gh.answer("GET", f"/repos/{CONTROLPLANE}/actions/runs/5555", 200, {"id": 5555, "status": "completed", "conclusion": "failure"})
 
 
 @when('the update\'s run ends as "cancelled"')

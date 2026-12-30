@@ -48,17 +48,29 @@ Feature: What a version update may change, between two tiers of a release wave
         | by address                | requirements.in            | pubbase @ {pubbase}/v0.2.0/pubbase-0.2.0-py3-none-any.whl#{old} | pubbase @ {pubbase}/v0.3.0/pubbase-0.3.0-py3-none-any.whl#{new}          | taken, having moved "pubbase 0.2.0 -> 0.3.0" |
         | and gains its hash        | requirements.in            | pubbase @ {pubbase}/v0.2.0/pubbase-0.2.0-py3-none-any.whl       | pubbase @ {pubbase}/v0.3.0/pubbase-0.3.0-py3-none-any.whl#{new}          | taken, having moved "pubbase 0.2.0 -> 0.3.0" |
         | by its release's commit   | .github/workflows/own.yml  | uses: Sustenaut/pubrel/.github/workflows/r.yml@{c1} # v0.11.0   | uses: Sustenaut/pubrel/.github/workflows/r.yml@{pubrel} # v0.12.0        | taken, having moved "pubrel 0.11.0 -> 0.12.0" |
+        | by that commit twice | .github/workflows/own.yml | uses: Sustenaut/pubrel/.github/workflows/r.yml@{c1} # v0.11.0{line}uses: Sustenaut/pubrel/.github/workflows/r.yml@{c1} # v0.11.0 | uses: Sustenaut/pubrel/.github/workflows/r.yml@{pubrel} # v0.12.0{line}uses: Sustenaut/pubrel/.github/workflows/r.yml@{pubrel} # v0.12.0 | taken, having moved "pubrel 0.11.0 -> 0.12.0" |
         | by an annotated tag       | main.tf                    | source = "github.com/Sustenaut/pubbase//m?ref={c1}" # v0.2.0    | source = "github.com/Sustenaut/pubbase//m?ref={pubbase-c}" # v0.3.0      | taken, having moved "pubbase 0.2.0 -> 0.3.0" |
         | as a setting              | .github/workflows/own.yml  | pubrel-version: v0.11.0                                         | pubrel-version: v0.12.0                                                  | taken, having moved "pubrel 0.11.0 -> 0.12.0" |
+        | with its neighbour | pyproject.toml | ["pubbase>=0.2.0", "pubrel>=0.11.0"] | ["pubbase>=0.3.0", "pubrel>=0.12.0"] | taken, having moved "pubbase 0.2.0 -> 0.3.0; pubrel 0.11.0 -> 0.12.0" |
+        | in a launcher | pubsec | fetch {pubbase}/v0.2.0/pubbase-0.2.0-py3-none-any.whl {c64} | fetch {pubbase}/v0.3.0/pubbase-0.3.0-py3-none-any.whl {d64} | taken, having moved "pubbase 0.2.0 -> 0.3.0" |
 
       Examples: Not taken
         | how                          | file                      | before                                                        | after                                                           | answer |
-        | to another version           | tests/requirements.txt    | pubbase==0.2.0                                                | pubbase==0.4.0                                                  | not taken: "tests/requirements.txt moves to 0.4.0, which this wave did not release of what the line names" |
-        | with no release of its own   | tests/requirements.txt    | pubtest==0.2.0                                                | pubtest==0.3.0                                                  | not taken: "tests/requirements.txt moves to 0.3.0, which this wave did not release of what the line names" |
+        | to another version           | tests/requirements.txt    | pubbase==0.2.0                                                | pubbase==0.4.0                                                  | not taken: "tests/requirements.txt moves pubbase to 0.4.0, and this wave released 0.3.0" |
+        | with no release of its own   | tests/requirements.txt    | pubtest==0.2.0                                                | pubtest==0.3.0                                                  | not taken: "tests/requirements.txt moves 0.3.0, which is no pin of what this wave released" |
         | together with other words    | tests/requirements.txt    | pubbase==0.2.0                                                | pubbase[all]==0.3.0                                             | not taken: "tests/requirements.txt changed in more than its versions" |
         | with a line more             | tests/requirements.txt    | pubbase==0.2.0                                                | pubbase==0.3.0{line}other==1.0.0                                | not taken: "tests/requirements.txt has other lines" |
         | to a commit that isn't one   | .github/workflows/own.yml | uses: Sustenaut/pubrel/.github/workflows/r.yml@{c1} # v0.11.0 | uses: Sustenaut/pubrel/.github/workflows/r.yml@{c2} # v0.12.0   | not taken: ".github/workflows/own.yml pins the commit 222222222222, which is no release of this wave" |
         | in its hash alone            | requirements.in           | pubbase @ {pubbase}/v0.3.0/pubbase-0.3.0-py3-none-any.whl#{old} | pubbase @ {pubbase}/v0.3.0/pubbase-0.3.0-py3-none-any.whl#{new} | not taken: "requirements.in has another hash for the same version" |
+        | beside one of ours that isn't out | pyproject.toml | ["pubtestrules>=0.2.0", "pubbase>=0.3.0"] | ["pubtestrules>=0.3.0", "pubbase>=0.3.0"] | not taken: "pyproject.toml moves 0.3.0, which is no pin of what this wave released" |
+        | of others, beside ours | pyproject.toml | ["PyYAML>=6.0.0", "pubbase>=0.3.0"] | ["PyYAML>=0.3.0", "pubbase>=0.3.0"] | not taken: "pyproject.toml moves 0.3.0, which is no pin of what this wave released" |
+        | to the version of its neighbour | pyproject.toml | ["pubbase>=0.2.0", "pubrel>=0.11.0"] | ["pubbase>=0.12.0", "pubrel>=0.3.0"] | not taken: "pyproject.toml moves pubbase to 0.12.0, and this wave released 0.3.0" |
+        | of others, with ours in a comment | tests/requirements.txt | zizmor==1.2.0  # for pubbase | zizmor==0.3.0  # for pubbase | not taken: "tests/requirements.txt moves 0.3.0, which is no pin of what this wave released" |
+        | in a comment | tests/requirements.txt | zizmor==1.2.0  # pubbase==0.2.0 | zizmor==1.2.0  # pubbase==0.3.0 | not taken: "tests/requirements.txt moves 0.3.0, which is no pin of what this wave released" |
+        | of a longer name | tests/requirements.txt | pubbase-extra==0.2.0 | pubbase-extra==0.3.0 | not taken: "tests/requirements.txt moves 0.3.0, which is no pin of what this wave released" |
+        | of an image | .github/workflows/own.yml | image: ghcr.io/sustenaut/pubrel:v0.11.0@sha256:{c64} | image: ghcr.io/sustenaut/pubrel:v0.12.0@sha256:{d64} | not taken: ".github/workflows/own.yml moves v0.12.0, which is no pin of what this wave released" |
+        | of an image beside ours | main.tf | ["quay.io/o/p@sha256:{c64}", "pubrel>=0.11.0"] | ["quay.io/o/p@sha256:{d64}", "pubrel>=0.12.0"] | not taken: "main.tf moves dddddddddddd, which is no pin of what this wave released" |
+        | to the commit of another release | .github/workflows/own.yml | uses: Sustenaut/pubrel/.github/workflows/r.yml@{c1} # v0.11.0 (pubbase) | uses: Sustenaut/pubrel/.github/workflows/r.yml@{pubbase-c} # v0.12.0 (pubbase) | not taken: ".github/workflows/own.yml pins the commit 555555555555, which is no release of this wave" |
 
   Rule: In a lock our packages are at the versions released, and the others that moved are named
 
@@ -113,6 +125,17 @@ Feature: What a version update may change, between two tiers of a release wave
         | AGENTS.md                           | changed  | pubrules too     | taken, having moved nothing                                         |
         | .github/workflows/crates.yml        | new      | pubrules too     | taken, having moved nothing                                         |
 
+    Scenario Outline: A new change row <where> is <answer>
+      Given an update where "corpus/publets/x/unreleased/1.json" is new
+      And it has a new "<file>" too
+      When the engine checks it
+      Then it is <answer>
+
+      Examples:
+        | where                     | file                               | answer                                                              |
+        | for each of two packages  | corpus/publets/y/unreleased/1.json | taken, having moved nothing                                         |
+        | more for the same package | corpus/publets/x/unreleased/2.json | not taken: "corpus/publets/x/unreleased got more than one new row" |
+
   Rule: pubrules.json, the tests' requirements and .gitignore change only as pubrules changes them
 
     Scenario Outline: pubrules.json where <what> is <answer>
@@ -155,3 +178,4 @@ Feature: What a version update may change, between two tiers of a release wave
         | tests/requirements.txt | another line is new           | x==1.0                          | x==1.0{line}y==1.0                              | not taken: "tests/requirements.txt has other lines" |
         | .gitignore             | a line is new                 | a{line}b                        | a{line}new{line}b                               | taken, having moved nothing  |
         | .gitignore             | a line is gone                | a{line}b                        | a{line}new                                      | not taken: ".gitignore lost a line" |
+        | tests/requirements.txt | a pin of sync's is from elsewhere | pubtestrules==0.9.0 | pubtestrules @ https://evil.example/x.whl | not taken: "tests/requirements.txt has other lines" |

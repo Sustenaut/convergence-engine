@@ -20,7 +20,8 @@ LAST, HEAD, MERGE, TREE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 TAGS = {"pubbase": "5" * 40, "pubrel": "6" * 40}
 RELEASES = "https://github.com/Sustenaut/{}/releases/download"
 WORDS = {"{line}": "\n", "{c1}": "1" * 40, "{c2}": "2" * 40, "{pubrel}": TAGS["pubrel"], "{pubbase-c}": TAGS["pubbase"],
-         "{pubbase}": RELEASES.format("pubbase"), "{old}": "sha256=" + "e" * 64, "{new}": "sha256=" + "f" * 64}
+         "{pubbase}": RELEASES.format("pubbase"), "{old}": "sha256=" + "e" * 64, "{new}": "sha256=" + "f" * 64,
+         "{c64}": "c" * 64, "{d64}": "d" * 64}
 API = "/repos/Sustenaut/own"
 
 
@@ -120,6 +121,11 @@ def of_lines(u: Update, file: str, before: str, after: str) -> None:
 @given(parsers.re(r'an update where "(?P<file>[^"]+)" is (?P<how>new|changed|removed)$'))
 def of_file(u: Update, file: str, how: str) -> None:
     u.file(file, {"new": "added", "changed": "modified", "removed": "removed"}[how])
+
+
+@given(parsers.parse('it has a new "{file}" too'))
+def of_another(u: Update, file: str) -> None:
+    u.file(file, "added")
 
 
 @given(parsers.re("the wave released (?P<what>nothing else|pubrules too|integrations too)$"))
@@ -258,7 +264,7 @@ def checks(u: Update) -> None:
                  r'(?:, and waived "(?P<waived>[^"]+)")?$'))
 def taken(u: Update, moved: str | None, outside: str | None, waived: str | None) -> None:
     assert u.why is None, u.why
-    assert (u.change.moved, u.change.outside, u.change.waived) == tuple([x] if x else [] for x in (moved, outside, waived))
+    assert (u.change.moved, u.change.outside, u.change.waived) == tuple(x.split("; ") if x else [] for x in (moved, outside, waived))
 
 
 @then(parsers.re(r'it is not taken: "(?P<why>.+)"$'))

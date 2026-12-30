@@ -56,11 +56,20 @@ Feature: Version updates between the tiers of a release wave
         | what it waited for isn't out            | tier 1 is out but for base, and middle waited for base       |
         | it is the engine's own repository       | tier 1 is out, and middle is the engine and waited for base  |
         | an experiment unplugs an integration    | tier 1 is out, and middle is the integrations, one unplugged |
+        | an experiment is about to               | tier 1 is out, and middle is the integrations, one queued to be unplugged |
         | GitHub doesn't show the integrations' runs | tier 1 is out, and middle is the integrations, with no runs to see |
 
     Scenario: The integrations are updated while no experiment runs there
       Given tier 1 is out, and middle is the integrations, none unplugged
       When tier 2 begins
+      Then the run is told to wait
+
+    Scenario: Nothing is decided while the tier before isn't done
+      Given tier 1 is posted but not done, and middle waited for base
+      When tier 2 begins
+      Then no update was started
+      When tier 1 is done
+      And tier 2 begins
       Then the run is told to wait
 
     Scenario: The first tier has nothing to update
@@ -129,6 +138,7 @@ Feature: Version updates between the tiers of a release wave
         | late                       | waiting  | needs base                                                      |
         | red                        | left-out | its checks fail with the new versions: CI failed                |
         | merged, but by a person    | left-out | its version update is not taken: schryer merged it              |
+        | merged, but with a file of an odd shape | left-out | its version update is not taken: a changed file can't be understood |
         | nowhere in its answer      | waiting  | needs base                                                      |
 
     Scenario: The same answer twice changes nothing
@@ -238,6 +248,39 @@ Feature: Version updates between the tiers of a release wave
       And the engine looks
       Then the update was given up: "it took too long"
       And GitHub was asked to cancel the update
+
+    Scenario Outline: One of a wave that <what> is cancelled
+      Given tier 1 is out, and middle waited for base
+      And tier 2 began
+      When <event>
+      And the engine looks
+      Then the update was given up: "<why>"
+      And GitHub was asked to cancel the update
+
+      Examples:
+        | what       | event                        | why                                     |
+        | is stopped | I press Stop                 | the wave takes no more: it was stopped  |
+        | has ended  | the wave's own run ends      | the wave takes no more: its run ended   |
+
+    Scenario: An ended wave's update is cancelled once GitHub shows its run
+      Given tier 1 is out, and middle waited for base
+      And GitHub's answer to the update's start is lost
+      And tier 2 began
+      When the wave's own run ends
+      And the engine looks
+      Then the update is still under way
+      When GitHub shows the update's run
+      And the engine looks
+      Then the update was given up: "the wave takes no more: its run ended"
+      And GitHub was asked to cancel the update
+
+    Scenario: Stop holds though GitHub doesn't show the update's run
+      Given tier 1 is out, and middle waited for base
+      And GitHub's answer to the update's start is lost
+      And tier 2 began
+      And GitHub doesn't show the runs of updates
+      When I press Stop
+      Then the update is still under way
 
     Scenario: It is followed while it runs
       Given tier 1 is out, and middle waited for base

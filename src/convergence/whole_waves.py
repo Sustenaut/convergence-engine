@@ -596,6 +596,11 @@ class WholeWaves:
                 raise Said("The journal refused it: it goes on") from None
             if whole.awaits:
                 self._cancel(whole, f"stopped by {by} before it was approved")
+            else:
+                try:
+                    self.updates.look(whole)
+                except Refused:
+                    pass  # GitHub doesn't answer: the next look does it
 
     def _cancel(self, whole: Whole, why: str) -> None:
         """Ends a wave that was not approved, and its run. The engine takes no approval of it after this,
@@ -628,6 +633,9 @@ class WholeWaves:
             if not isinstance(run, dict) or run.get("status") == "completed":
                 said = str((run or {}).get("conclusion") or "gone")
                 if whole.state == "approved":
+                    self.updates.look(whole, "its run ended")
+                    if self.updates.going(whole) is not None:
+                        return  # its run isn't found yet, so it can't be cancelled either
                     self._keep_outcomes(whole)
                     self._settle(whole, "done", "" if said == "success" else f"its run on GitHub ended: {said}")
                 else:
