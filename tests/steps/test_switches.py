@@ -17,6 +17,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from convergence import switches as switch_module
 from convergence.approvals import Ledger
 from convergence.engine import Engine, Service
+from convergence import busy
 from convergence.freezes import Refused
 from convergence.ownpull import Went
 from convergence.switches import HEAD, Switches
@@ -58,6 +59,9 @@ class Kube:
         self.walg_log = ('{"fact": "wal_archive", "slot": "b", "standby": true, "pg_wal_bytes": 1}\n'
                          '{"fact": "wal_archive", "slot": "b", "last_backup": "2026-12-30T10:10:00Z", "failed_count": 9}')
         self.hooks: dict[str, Callable[[], None]] = {}
+        self.slow: dict[str, int] = {}  # Job name -> looks for which it still runs
+        self.pinned: set[str] = set()  # workloads a scale does not move
+        self.refuse_service_after_move = False
         self.refuse_service = self.refuse_workload = self.no_pod = self.no_postgres_pod = False
         self.missing: set[str] = set()
         self.refuse_create: set[str] = set()
@@ -96,7 +100,19 @@ class Kube:
             return None
         if name in self.hooks:
             self.hooks.pop(name)()
-        condition, _ = self.output(name)
+        if self.slow.get(name):
+            self.slow[name] -= 1
+            return {"status": {}}
+        condition, said = self.output(name)
+        if condition == "Complete":  # what the recorder's Jobs do, as the cluster then reads
+            for line in said.replace("\\n", "\n").splitlines():
+                if line.startswith("verdict: serving "):
+                    self.selects = line.split()[-1]
+                elif line.startswith("verdict: scaled "):
+                    _, _, workload, _, count = line.split()
+                    if workload in self.pinned and count == "0":
+                        continue
+                    self.replicas[("deployment" if workload.startswith("keycloak") else "statefulset", workload)] = int(count)
         return {"status": {"conditions": [{"type": condition, "status": "True"}]}}
 
     def logs(self, namespace: str, job: str) -> str:
@@ -105,7 +121,8 @@ class Kube:
         return self.output(job)[1].replace("\\n", "\n") + "\n"
 
     def service(self, namespace: str, name: str) -> dict[str, Any] | None:
-        if self.refuse_service:
+        if self.refuse_service or (self.refuse_service_after_move and any(
+                m["metadata"]["name"].startswith("serve-") for m in self.made)):
             raise RuntimeError("kubectl get service: forbidden")
         return {"spec": {"selector": {"app": "keycloak", "sustenaut.eu/slot": self.selects}}}
 
@@ -137,7 +154,7 @@ class Freezes:
         self.made: list[dict[str, Any]] = []
         self.freezing = self.unfreezing = 0
         self.result, self.unfrozen = "frozen", "ended"
-        self.stop_after_freeze = self.none = self.refuse = False
+        self.stop_after_freeze = self.none = self.refuse = self.stop_at_unfreeze = False
 
     @property
     def current(self) -> dict[str, Any] | None:
@@ -180,6 +197,9 @@ class Freezes:
     def unfreeze(self, freeze_id: str, by: str, owner: str = "") -> None:
         assert self.cur is not None and owner == self.cur["owner"]
         self.cur["state"] = "unfreezing"
+        if self.stop_at_unfreeze:
+            self.stop_at_unfreeze = False
+            raise Stopped
 
 
 class Changes:
@@ -206,6 +226,7 @@ class Pulls:
     def __init__(self, main: dict[str, Any]) -> None:
         self.main = main
         self.opened: list[dict[str, Any]] = []
+        self.closed: list[int] = []
         self.checks = "wait"
         self.extra = False
         self.making = ""  # how GitHub answers when a pull request is made: "", "fails", "says main moved"
@@ -225,6 +246,9 @@ class Pulls:
         n = len(self.opened) + 1
         self.opened.append({"branch": branch, "title": title, "head": json.loads(text), "body": body})
         return {"status": "opened", "number": n, "url": f"https://github.com/{repository}/pull/{n}", "branch": branch}
+
+    def close(self, repository: str, pull: dict[str, Any]) -> None:
+        self.closed.append(pull["number"])
 
     def step(self, repository: str, pull: dict[str, Any], differs: Any, *, cancel: bool = False,
              must: tuple[str, ...] = ()) -> Went:
@@ -248,6 +272,8 @@ class World:
     def __init__(self, tmp: Path) -> None:
         self.tmp, self.storage, self.kube, self.freezes, self.changes = tmp, Storage(), Kube(), Freezes(), Changes()
         self.now, self.lines, self.refused, self.unreachable = 0.0, [], "", set()
+        self.once: set[str] = set()
+        self.busy: list[str] = []
         self.unreadable: set[str] = set()
         self.no_keys = False
         self.shown: list[dict[str, Any]] = []
@@ -260,6 +286,9 @@ class World:
         self.switches = self.made()
 
     def public(self, url: str) -> dict[str, Any]:
+        if any(f"/realms/{realm}/" in url for realm in self.once):
+            self.once.clear()
+            raise RuntimeError("HTTP 502")
         if any(f"/realms/{realm}/" in url for realm in self.unreachable):
             raise RuntimeError("HTTP 502")
         if "well-known" in url:
@@ -564,6 +593,11 @@ def none_current(world: World, state: str) -> None:
     assert world.switches.current is None, world.switches.current
     assert world.switches.ended[-1]["state"] == state, world.switches.ended[-1]
     assert not world.changes.file
+
+
+@then("the switch no longer holds its freeze")
+def not_held(world: World) -> None:
+    assert not world.switches.running("s1")
 
 
 @then(parsers.parse('the switch is refused, saying "{text}"'))
@@ -1030,3 +1064,74 @@ def console_runs(world: World, id_: str, state: str) -> None:
 @then(parsers.parse("the console's answer is {status:d}, saying \"{text}\""))
 def console_refused(world: World, status: int, text: str) -> None:
     assert world.answer.status_code == status and text in world.answer.text, world.answer.text
+
+
+# --- Going back, a Cancel against the move, the declaration (review AX1 to AX5)
+
+@given(parsers.parse('the Job "{name}" takes {n:d} looks'))
+def slow_job(world: World, name: str, n: int) -> None:
+    world.kube.slow[name] = n
+
+
+@given(parsers.parse("{workload} stays at 1 replica once started"))
+def pinned(world: World, workload: str) -> None:
+    world.kube.pinned.add(workload)
+
+
+@given("Service keycloak can't be read once the Service is moved")
+def service_unreadable_after(world: World) -> None:
+    world.kube.refuse_service_after_move = True
+
+
+@given(parsers.parse('/busy is looked at while "{name}" runs'))
+def busy_looks(world: World, name: str) -> None:
+    def look() -> None:
+        world.busy += [r["state"] for r in busy.view(SimpleNamespace(asks={}), switches=world.switches)["open"]]
+    world.kube.hooks[name] = look
+
+
+@given("the engine stops as the freeze is ended")
+def stop_at_unfreeze(world: World) -> None:
+    world.freezes.stop_at_unfreeze = True
+
+
+@given(parsers.parse('the public address does not answer for realm "{realm}" the first time'))
+def public_once(world: World, realm: str) -> None:
+    world.once.add(realm)
+
+
+@then(parsers.parse('Service keycloak selects slot "{slot}"'))
+def selects(world: World, slot: str) -> None:
+    assert world.kube.selects == slot
+
+
+@then(parsers.parse('no Job "{name}" was made'))
+def not_made(world: World, name: str) -> None:
+    assert all(m["metadata"]["name"] != name for m in world.kube.made)
+
+
+@then("the standby is at 0 replicas")
+def standby_zero(world: World) -> None:
+    assert world.kube.replicas[("deployment", "keycloak-b")] == 0, world.kube.replicas
+    assert world.kube.replicas[("statefulset", "postgres-b")] == 0, world.kube.replicas
+
+
+@then(parsers.parse('/busy said "{first}", then "{second}"'))
+def busy_said(world: World, first: str, second: str) -> None:
+    assert world.busy == [first, second], world.busy
+
+
+@then("/busy lists nothing now")
+def busy_now(world: World) -> None:
+    assert busy.view(SimpleNamespace(asks={}), switches=world.switches) == {"format": busy.FORMAT, "busy": False,
+                                                                         "open": []}
+
+
+@then("the pull request was closed")
+def pull_closed(world: World) -> None:
+    assert world.pulls.closed == [1]
+
+
+@then("the switch was not cancelled")
+def not_cancelled(world: World) -> None:
+    assert not world.last().get("cancelled_by") and not world.refused

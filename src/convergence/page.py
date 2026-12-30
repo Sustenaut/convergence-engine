@@ -501,7 +501,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
 
     def open_now() -> dict[str, Any]:
-        return busy.view(approvals, runs, releases, waves, freezes, consents, live)
+        return busy.view(approvals, runs, releases, waves, freezes, consents, live, switches)
 
     @app.get("/busy")
     def what_is_open() -> JSONResponse:

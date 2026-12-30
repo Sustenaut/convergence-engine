@@ -46,7 +46,7 @@ def _row(kind: str, id_: str, state: str, since: str) -> dict[str, str]:
 
 
 def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = None,
-         freezes: Any = None, consents: Any = None, live: Any = None) -> dict[str, Any]:
+         freezes: Any = None, consents: Any = None, live: Any = None, switches: Any = None) -> dict[str, Any]:
     """What is open now, waves first. Each flow's rows are copied before they are read, and no
     flow's lock is taken: a deploy's question never waits for a walk or for GitHub."""
     cutting = [r for r in list(releases.releases.values()) if r.state in RELEASE_STATES
@@ -66,6 +66,9 @@ def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = No
     current = freezes.current if freezes is not None else None
     if current is not None and current["state"] in WORKING:
         found.append(_row(current.get("kind", "freeze"), current["id"], current["state"], current["at"]))
+    switch = switches.current if switches is not None else None
+    if switch is not None and switch["state"] == "switching":  # going forward or going back: its Jobs act
+        found.append(_row("switch", switch["id"], "going back" if switch.get("back") else "switching", switch["at"]))
     if live is not None:
         found += [_row("live", leg["id"], leg["state"], leg["at"]) for leg in live.busy()]
     return {"format": FORMAT, "busy": bool(found), "open": found}

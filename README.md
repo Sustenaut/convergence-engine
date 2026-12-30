@@ -93,7 +93,7 @@ the engine checks (page.py's `gate`: a signed-in person without it gets 403 and 
 | `POST /runs/ID/needs/NAME/cancel` | cancel a need that must finish (stop class continue) while it fulfils: JSON `{"confirm": "NAME"}`, its name typed |
 | `/theme/…` | the vendored theme's files, as `theme.json` pins them |
 | `/healthz` | open; 200 while rounds end in time |
-| `/busy` | open; what a restart of the engine would break now, as JSON (`busy/1`): each release being cut or merged, its wave, each walk under way, a freeze's or admin window's Job, by kind, id, state and time. What only waits for a person is not in it: a new pod reads that back. The engine's own deploy (`deploy.yml`, `scripts/wait-until-quiet.sh`) asks it once a minute just before the pod is replaced, waits while anything is open, and after 45 minutes fails without deploying. An engine that does not answer is deployed over. To deploy regardless, cancel the held run and start `deploy` by hand with `anyway` (`busy.py`) |
+| `/busy` | open; what a restart of the engine would break now, as JSON (`busy/1`): each release being cut or merged, its wave, each walk under way, a freeze's or admin window's Job, a slot switch that is switching or going back, by kind, id, state and time. What only waits for a person is not in it: a new pod reads that back. The engine's own deploy (`deploy.yml`, `scripts/wait-until-quiet.sh`) asks it once a minute just before the pod is replaced, waits while anything is open, and after 45 minutes fails without deploying. An engine that does not answer is deployed over. To deploy regardless, cancel the held run and start `deploy` by hand with `anyway` (`busy.py`) |
 
 Open without the sign-in, for callers with a bearer token (oauth2-proxy's
 `--skip-auth-route`; the engine reads no `X-Forwarded-*` header there):
@@ -483,12 +483,19 @@ keycloak moves (`switch.py serve`) and the public address's issuer and keys are 
 moves (`switch.py archive`) and the new slot's wal-g sidecar must report a base backup, a release-state
 pull request changes the slot variable alone and is merged by the engine once `state / valid` passes,
 and the freeze ends. Every change is a Job in the unit's namespace, as the declared account, its pods
-labelled as freezers; the engine only reads. Before Service keycloak moves, a failure, a Cancel or the
-run's end puts the standby back to 0 replicas and unfreezes; from then on it goes forward, and what it
-cannot do leaves it stuck for a person, who ends it once it is put right. Each step is journaled in
+labelled as freezers; the engine only reads. Step 0 refuses unless both slots' Keycloak versions can
+be read from their Dockerfiles. Until Service keycloak reads the new slot and the public address
+answers, a failure, a Cancel or the run's end goes back: Service keycloak to the old slot if it was
+being moved, every Job left running waited for, the standby to 0 replicas and read back so, then the
+freeze ended. Going back is journaled before its first Job, so a restarted engine goes on going back.
+A Cancel is refused once the move has begun; it and the move's start take one lock. From the move on
+it goes forward: a failed archive or unfreeze is red and says what to do by hand, the declaration goes
+on, and what it cannot do leaves it stuck for a person, who ends it once it is put right (its pull
+request closed). `/busy` lists a switch that is switching or going back. Each step is journaled in
 storage's head `convergence.switches`, and a restarted engine resumes at the first step not done,
-following any Job it had made. A standby whose image's Dockerfile names another Keycloak version gives
-the unit a `switch:<unit>` need, missing, until the switch.
+following any Job it had made, and holds state.json again if its pull request is open. A standby
+whose image's Dockerfile names another Keycloak version gives the unit a `switch:<unit>` need,
+missing, until the switch.
 
 ## Live deploys
 

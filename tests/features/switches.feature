@@ -191,17 +191,17 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
     Then the console's job "switch.start" is blocked, saying "is not over"
     And the console's run "switch:s1" is "running", saying "Switched: release-state's pull request is not merged yet"
 
-  Scenario: A candidate whose version can't be told is judged without one
+  Scenario: A candidate whose version can't be told is refused at step 0
     Given the standby's Keycloak image is tagged "candidate"
     When owner@example.eu switches Sustenaut/auth because "same version"
-    Then the Job "judge-s1" runs "python /recorder/switch.py judge --serving a --candidate b --seeded-at 2026-12-30T10:00:00Z"
-    And the switch is "declare-pending" from "a" to "b"
+    Then the switch is refused, saying "the Keycloak version of slot b's image"
+    And no Job was made
 
-  Scenario: A Dockerfile GitHub won't give leaves the version unknown, and says so
+  Scenario: A Dockerfile GitHub won't give is refused at step 0, and says so
     Given GitHub can't give the Dockerfile at "bbbbbbb"
     When owner@example.eu switches Sustenaut/auth because "same version"
     Then the switcher logged "Dockerfile at bbbbbbb not read (RuntimeError)"
-    And the switch is "declare-pending" from "a" to "b"
+    And the switch is refused, saying "can't be told from its Dockerfile: look again in a minute"
 
   Scenario: A freeze that takes a while is waited for; one that fails fails the switch before any Job
     Given the freeze takes 2 looks to freeze, then is "failed"
@@ -245,11 +245,12 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
     When owner@example.eu ends the switch "s1"
     Then no switch is current, the last ended "ended"
 
-  Scenario: A freeze that won't end after the move leaves the switch stuck, with its pull request open
+  Scenario: A freeze that won't end after the move is red, and the declaration goes on
     Given the freeze will not unfreeze
     When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
-    Then the switch is "stuck" from "a" to "b"
-    And the current switch says "not unfrozen"
+    Then the switch is "declare-pending" from "a" to "b"
+    And the current switch says "did not end: Unfreeze it in the console"
+    And the switch no longer holds its freeze
 
   Scenario: An unfreeze that takes a while is waited for
     Given the unfreeze takes 2 looks
@@ -311,8 +312,10 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
   Scenario: A switches.json removed while a switch was stopped leaves it for a person
     When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops while "up-keycloak-s1" runs
     And switches.json is gone, and the engine starts again
+    And owner@example.eu cancels the switch "s1"
     Then the switch is "stuck" from "a" to "b"
     And the current switch says "switches.json no longer declares Sustenaut/auth"
+    And the switch was not cancelled
 
   Scenario: A restarted engine finds the freeze it had just made, and makes no second
     Given the engine stops just after the freeze is made
@@ -407,3 +410,95 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
       Given release-state has no switches.json
       When the switcher reads the declarations
       Then the switcher declares nothing, with no problem
+
+  Rule: Going back is never undone by a restart, and waits for every Job it starts (review AX1, AX2)
+
+    Scenario: An engine that stops while the Service goes back goes on going back
+      Given the public address does not answer for realm "family"
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops while "serve-back-s1" runs
+      And the engine starts again
+      Then no switch is current, the last ended "failed"
+      And Service keycloak selects slot "a"
+      And the Jobs made end with "serve-s1, serve-back-s1, down-keycloak-s1, down-postgres-s1"
+      And the Job "serve-s1" was made once
+
+    Scenario: An engine that stops while the standby goes back to 0 never goes forward again
+      Given the Job "judge-s1" will end "Failed" saying "verdict: failed: x"
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops while "down-keycloak-s1" runs
+      And the engine starts again
+      Then no switch is current, the last ended "failed"
+      And no Job "serve-s1" was made
+      And the standby is at 0 replicas
+
+    Scenario: A Cancel while a Job starts the standby waits for that Job before putting it back to 0
+      Given the Job "up-keycloak-s1" takes 3 looks
+      And the switch will be cancelled by owner@example.eu while "up-keycloak-s1" runs
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then no switch is current, the last ended "cancelled"
+      And the standby is at 0 replicas
+      And the Jobs made end with "up-keycloak-s1, down-keycloak-s1, down-postgres-s1"
+
+    Scenario: A standby that reads more than 0 replicas after going back is left for a person
+      Given the Job "judge-s1" will end "Failed" saying "verdict: failed: x"
+      And keycloak-b stays at 1 replica once started
+      And the switch will be cancelled by owner@example.eu while "down-postgres-s1" runs
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      And owner@example.eu cancels the switch "s1"
+      Then the switch is "undo-failed" from "a" to "b"
+      And the current switch says "keycloak-b reads 1 replica(s), not 0"
+      And the switch was not cancelled
+
+    Scenario: A Service that does not read the new slot after its Job said so goes back
+      Given Service keycloak can't be read once the Service is moved
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the switch is "stuck" from "a" to "b"
+      And the current switch says "Service keycloak does not read slot b"
+      And the current switch says "could not be put back on slot a: it reads otherwise"
+
+    Scenario: /busy lists a switch while it switches and while it goes back, and not once it ends
+      Given /busy is looked at while "up-keycloak-s1" runs
+      And the Job "judge-s1" will end "Failed" saying "verdict: failed: x"
+      And /busy is looked at while "down-keycloak-s1" runs
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then /busy said "switching", then "going back"
+      And /busy lists nothing now
+
+  Rule: The Service's move and a Cancel are one at a time; the declaration survives what follows (review AX3, AX5)
+
+    Scenario: A Cancel taken just before the Service's move stops the switch before it
+      Given the switch will be cancelled by owner@example.eu while "judge-again-s1" runs
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then no switch is current, the last ended "cancelled"
+      And no Job "serve-s1" was made
+
+    Scenario: An engine that stops after the pull request opened takes state.json again and opens no second
+      Given the engine stops as the freeze is ended
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops
+      And the engine starts again, with the change lock forgotten
+      Then state.json is held by the switch
+      And the switch is "declare-pending" from "a" to "b"
+      And release-state's pull request was opened 1 times
+
+    Scenario: A stuck switch with its pull request open is ended with it, and gives state.json back
+      Given the engine stops as the freeze is ended
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops
+      And switches.json is gone, and the engine starts again
+      Then the switch is "stuck" from "a" to "b"
+      When owner@example.eu ends the switch "s1"
+      Then no switch is current, the last ended "ended"
+      And the pull request was closed
+      And state.json is free
+
+  Rule: The public check and the archive say what a person does
+
+    Scenario: A public address that answers on its second read lets the switch go on
+      Given the public address does not answer for realm "family" the first time
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the switch is "declare-pending" from "a" to "b"
+
+    Scenario: An archive Job that fails says what to run by hand, and the declaration goes on
+      Given the Job "archive-s1" will end "Failed" saying "verdict: failed: forbidden"
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the switch is "declare-pending" from "a" to "b"
+      And the switch's step "archive" is "failed"
+      And the current switch says "run `switch.py archive b` by hand, as account switch"

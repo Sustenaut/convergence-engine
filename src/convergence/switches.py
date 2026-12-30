@@ -78,9 +78,11 @@ SEED = "pgbackup-seed"
 LABELS = {"sustenaut/role": "freezer"}  # the frozen NetworkPolicy admits these (review R1)
 SLOT_FILE = "/etc/pgbackup-slot"
 SLOT_KEY = "sustenaut.eu/slot"
-NEED = "switch:auth"
+NEED = "switch"  # the need's type: its id is switch:<unit>
+PUBLIC_TRIES = 3  # the public address read after the Service moved, PUBLIC_WAIT seconds apart
+PUBLIC_WAIT = 5.0
 ARCHIVE_SECONDS = 20 * 60  # the sidecar's line comes every 5 minutes; a base backup takes a while
-FORWARD = ("switch", "archive", "declare", "unfreeze")  # from here a switch goes on, never back
+FORWARD = ("switch", "archive", "declare", "unfreeze")  # once `switch` is done a switch goes on, never back
 STEPS = ("freeze", "seed", "migrate", "judge", "realm", *FORWARD)
 VERSION = re.compile(r"^ARG KEYCLOAK_VERSION=([0-9][\w.]*)\s*$", re.M)
 ERROR = re.compile(r"\bERROR\s+\[([\w.$]+)\]")
@@ -151,6 +153,11 @@ def declarations(text: str, where: str = FILE) -> list[Declaration]:
                 raise ValueError(f"{where}: {repository}'s allowed error {pattern!r} is not a pattern") from None
         found.append(d)
     return found
+
+
+def forward(c: dict[str, Any]) -> bool:
+    """Whether the Service's move is done: from then on a switch goes on, never back."""
+    return c["steps"].get("switch", {}).get("state") == "done" or any(s in c["steps"] for s in FORWARD[1:])
 
 
 def _iso(moment: float) -> str:
@@ -262,10 +269,10 @@ class Switches:
         self.current, self.ended = document.get("current"), list(document.get("ended") or [])
         if self.current is not None:
             self.log(f"convergence: switch {self.current['id']}: {self.current['state']}, resumed")
+            if "pull" in self.current:  # its pull request is open: state.json is its still
+                self.changes.put_back_file(_taken(self.current))
             if self.current["state"] == "switching":
                 self._spawn(self._run)
-            elif self.current["state"] == "declare-pending" and "pull" in self.current:
-                self.changes.put_back_file(_taken(self.current))
 
     def _spawn(self, target: Callable[[], None]) -> None:
         if not self.use_threads:
@@ -294,7 +301,7 @@ class Switches:
         if not waiting or document.get("service", {}).get("unit") != waiting["unit"]:
             return
         document.setdefault("needs", []).append(
-            {"id": NEED, "type": "switch", "name": waiting["unit"], "implied_by": None, "after": [], "grade": "person",
+            {"id": f"{NEED}:{waiting['unit']}", "type": NEED, "name": waiting["unit"], "implied_by": None, "after": [], "grade": "person",
              "state": "missing", "fulfilled": False, "summary": waiting["summary"], "fix": "", "details": [],
              "seconds": 0.0, "checked_at": _iso(self.clock())})
         needs = document["needs"]
@@ -334,8 +341,13 @@ class Switches:
             c = self.current
             if c is None or c["id"] != switch_id:
                 return
-            if any(s in c["steps"] for s in FORWARD):
-                raise Refused("the Service has moved: a switch goes on from there")
+            if c.get("back"):
+                return  # it goes back already
+            if "switch" in c["steps"]:  # journaled under this lock, after the last look for a Cancel (review AX3)
+                raise Refused("the Service has moved, or is being moved: a switch goes on from there, or goes back "
+                              "by itself")
+            if c["state"] != "switching":
+                return
             if not c.get("cancelled_by"):
                 c["cancelled_by"] = by
                 self._write()
@@ -372,6 +384,10 @@ class Switches:
                 raise Refused(f"the standby's {d.slots[standby][kind]} is not at 0 replicas: is a switch's fall-back "
                               "still up? A deploy ends it")
         versions = {slot: self.version_of(d.repository, self._image(found[(slot, "keycloak")])) for slot in d.slots}
+        for slot, version in sorted(versions.items()):
+            if not version:  # review AX4: without it, neither the judge nor the migration model checks a version
+                raise Refused(f"the Keycloak version of slot {slot}'s image ({self._image(found[(slot, 'keycloak')])}) "
+                              "can't be told from its Dockerfile: look again in a minute")
         return serving, standby, versions
 
     @staticmethod
@@ -404,10 +420,17 @@ class Switches:
         try:
             if d is None:
                 raise Failed(f"{FILE} no longer declares {c['repository']}")
+            if c.get("back"):  # a restart while it went back goes on going back (review AX1)
+                self._undo(c, d)
+                return
             for name in STEPS:
                 if c["steps"].get(name, {}).get("state") == "done":
                     continue
-                if name not in FORWARD:
+                if name == "switch":
+                    with self.lock:  # a Cancel taken before this is seen; none is taken after it (review AX3)
+                        self._still(c)
+                        self._step("switch", "started")
+                elif name not in FORWARD:
                     self._still(c)
                 getattr(self, f"_{name}")(c, d)
         except Failed as e:
@@ -429,22 +452,46 @@ class Switches:
         self.log(f"convergence: switch {c['id']}: {why}")
         with self.lock:
             c["why"] = why
-            if d is None or any(s in c["steps"] for s in FORWARD):
+            if d is None or forward(c):
                 c["state"] = "stuck"
+            else:
+                c["back"] = why  # journaled before the first Job of going back (review AX1)
             self._write()
         if c["state"] != "stuck":
             self._undo(c, d)
 
     def _undo(self, c: dict[str, Any], d: Declaration) -> None:
-        """Before the Service moved: the standby back to 0, then the freeze ended."""
+        """Before the Service's move was done: Service keycloak back on the old slot if it was being
+        moved, every Job left running waited for, the standby back to 0 and read back so, then the
+        freeze ended. Each of its Jobs is waited for to its end (review AX2)."""
+        if "switch" in c["steps"]:
+            ok, said = self._recorder(c, d, f"serve-back-{c['id']}", ["serve", c["from"]], "serving", leave=False)
+            if not ok or self._serves(d) != c["from"]:
+                with self.lock:  # the Service may serve the candidate: a person sees to it
+                    c["state"] = "stuck"
+                    c["why"] += (f"; Service keycloak could not be put back on slot {c['from']}: "
+                                 f"{'it reads otherwise' if ok else said}")
+                    self._write()
+                return
+            with self.lock:
+                c["why"] += f", so Service keycloak serves slot {c['from']} again"
+            self._step("serve-back", "done", f"Service keycloak selects slot {c['from']} again")
+        for name, state in list(c["jobs"].items()):
+            if state == "left":  # a Job that may still act: an up-keycloak whose pod starts late sets 1
+                self._follow(c, d.namespace, name, "", complete_is_enough=True, leave=False)
         problems = []
         standby = c["to"]
-        for kind in ("keycloak", "postgres"):
-            if any(s in c["steps"] for s in ("seed", "migrate")):
+        if any(s in c["steps"] for s in ("seed", "migrate")):
+            for kind in ("keycloak", "postgres"):
                 ok, said = self._recorder(c, d, f"down-{kind}-{c['id']}", ["scale", kind, standby, "0", "--wait", "300"],
-                                          "scaled")
+                                          "scaled", leave=False)
                 if not ok:
                     problems.append(f"{d.slots[standby][kind]} not back to 0: {said}")
+            for kind, what in (("keycloak", "deployment"), ("postgres", "statefulset")):
+                replicas = int(((self.kube.workload(d.namespace, what, d.slots[standby][kind]) or {}).get("spec") or {})
+                               .get("replicas") or 0)
+                if replicas and not any(d.slots[standby][kind] in p for p in problems):
+                    problems.append(f"{d.slots[standby][kind]} reads {replicas} replica(s), not 0")
         self._step("undo", "failed" if problems else "done", "; ".join(problems))
         ended = self._end_freeze(c)
         with self.lock:
@@ -454,6 +501,14 @@ class Switches:
                 self._write()
                 return
         self._end(c, "cancelled" if c.get("cancelled_by") else "failed")
+
+    def _serves(self, d: Declaration) -> str:
+        """The slot Service keycloak selects now, or "" when it can't be read."""
+        try:
+            service = self.kube.service(d.namespace, "keycloak") or {}
+        except Exception:  # noqa: BLE001 - read as no slot
+            return ""
+        return str(((service.get("spec") or {}).get("selector") or {}).get(SLOT_KEY, ""))
 
     def _end(self, c: dict[str, Any], state: str) -> None:
         with self.lock:
@@ -578,24 +633,30 @@ class Switches:
         self._step("realm", "done", "the realm job removed nothing")
 
     def _switch(self, c: dict[str, Any], d: Declaration) -> None:
-        self._step("switch", "started")
+        """Journaled as started by _run. Done only once the Service reads the new slot and the public
+        address answers; anything else goes back, Service first (_undo)."""
         ok, said = self._recorder(c, d, f"serve-{c['id']}", ["serve", c["to"]], "serving")
-        wrong = self._public(d) if ok else f"the Service was not moved ({said})"
-        if not wrong:
-            self._step("switch", "done", f"Service keycloak selects slot {c['to']}")
-            return
-        ok, said = self._recorder(c, d, f"serve-back-{c['id']}", ["serve", c["from"]], "serving")
-        if not ok:  # the Service may serve the candidate: forward from here, red
-            self._step("switch", "failed", f"{wrong}; the Service could not be put back: {said}")
-            raise Failed(f"{wrong}, and the Service could not be put back: {said}")
-        with self.lock:
-            c["steps"].pop("switch", None)  # back where it was: undone like any step before it
-            c["steps"]["serve-back"] = {"state": "done", "at": _iso(self.clock()), "said": wrong}
-            self._write()
-        raise Failed(f"{wrong}, so Service keycloak serves slot {c['from']} again")
+        wrong = "" if ok else f"the Service was not moved ({said})"
+        if not wrong and self._serves(d) != c["to"]:
+            wrong = f"Service keycloak does not read slot {c['to']}"
+        wrong = wrong or self._public(d)
+        if wrong:
+            self._step("switch", "failed", wrong)
+            raise Failed(wrong)
+        self._step("switch", "done", f"Service keycloak selects slot {c['to']}")
 
     def _public(self, d: Declaration) -> str:
-        """"" once each realm's issuer and keys answer at the public address, else what did not."""
+        """"" once each realm's issuer and keys answer at the public address, else what did not, after
+        PUBLIC_TRIES reads: for a second or so the old slot may still answer, or the new one start slowly."""
+        wrong = ""
+        for _ in range(PUBLIC_TRIES):
+            self.sleep(PUBLIC_WAIT)
+            wrong = self._public_once(d)
+            if not wrong:
+                break
+        return wrong
+
+    def _public_once(self, d: Declaration) -> str:
         for realm in d.realms:
             try:
                 issuer = (self.public(f"{d.public}/realms/{realm}/.well-known/openid-configuration") or {}).get("issuer")
@@ -608,7 +669,14 @@ class Switches:
 
     def _archive(self, c: dict[str, Any], d: Declaration) -> None:
         self._step("archive", "started")
-        self._must(c, d, f"archive-{c['id']}", ["archive", c["to"]], "archiving")
+        ok, said = self._recorder(c, d, f"archive-{c['id']}", ["archive", c["to"]], "archiving")
+        if not ok:  # red, not stuck: the switch stands, and declare and unfreeze go on
+            why = (f"ConfigMap {d.configmap} was not moved to slot {c['to']} ({said}), so the new slot does not "
+                   f"archive: run `switch.py archive {c['to']}` by hand, as account {d.account}")
+            with self.lock:
+                c["why"] = why
+            self._step("archive", "failed", why)
+            return
         end = self.clock() + ARCHIVE_SECONDS
         why = ""
         while self.clock() < end:
@@ -629,6 +697,8 @@ class Switches:
     def _declare(self, c: dict[str, Any], d: Declaration) -> None:
         """The pull request that records the new slot, opened now if state.json is free; tick takes it
         on, and opens it if it could not be opened now. It doesn't hold the freeze (review AU4)."""
+        if "pull" in c:  # opened before a restart: never proposed twice (review AX5)
+            return
         self._step("declare", "started")
         self._open(c, d)
 
@@ -675,9 +745,12 @@ class Switches:
 
     def _unfreeze(self, c: dict[str, Any], d: Declaration) -> None:
         self._step("unfreeze", "started")
-        if not self._end_freeze(c):
-            raise Failed("not unfrozen: the freeze is current still, and Unfreeze on it ends it")
-        self._step("unfreeze", "done")
+        if self._end_freeze(c):
+            self._step("unfreeze", "done")
+        else:  # red, and the declaration goes on (review AX5): the switch no longer holds the freeze
+            with self.lock:
+                c["why"] = f"the freeze {c['freeze']} did not end: Unfreeze it in the console"
+            self._step("unfreeze", "failed", c["why"])
         with self.lock:  # the declare step's pull request is merged by tick, from now on
             c["state"] = "declare-pending"
             self._write()
@@ -732,7 +805,8 @@ class Switches:
             raise Failed(f"{name}: {said}")
         return said
 
-    def _recorder(self, c: dict[str, Any], d: Declaration, name: str, args: list[str], wanted: str) -> tuple[bool, str]:
+    def _recorder(self, c: dict[str, Any], d: Declaration, name: str, args: list[str], wanted: str,
+                  leave: bool = True) -> tuple[bool, str]:
         frozen = self.freezes.declared()[c["repository"]]
         secret_name, key, env = frozen.secret
         if self.kube.job(d.namespace, name) is None:
@@ -740,7 +814,7 @@ class Switches:
                 name, d.namespace, d.account, frozen.image, ["python", SCRIPT, *args],
                 [{"name": env, "valueFrom": {"secretKeyRef": {"name": secret_name, "key": key}}}],
                 JOB_SECONDS, LABELS))
-        return self._follow(c, d.namespace, name, wanted)
+        return self._follow(c, d.namespace, name, wanted, leave=leave)
 
     def _seed_job(self, c: dict[str, Any], d: Declaration, name: str, args: list[str], wanted: str) -> tuple[bool, str]:
         if self.kube.job(d.namespace, name) is None:
@@ -761,7 +835,9 @@ class Switches:
         return self._follow(c, d.namespace, name, wanted)
 
     def _follow(self, c: dict[str, Any], namespace: str, name: str, wanted: str,
-                complete_is_enough: bool = False) -> tuple[bool, str]:
+                complete_is_enough: bool = False, leave: bool = True) -> tuple[bool, str]:
+        """A Job to its end. With `leave`, a run cancelled or past its end before the Service's move
+        leaves it at the next look (`left`): going back waits for it then."""
         deadline = self.clock() + JOB_SECONDS + 300
         with self.lock:
             c["jobs"][name] = "running"
@@ -776,11 +852,12 @@ class Switches:
                 break
             if self.clock() > deadline:
                 return self._job_end(c, name, False, f"Job {name} did not end in time")
-            if not any(s in c["steps"] for s in FORWARD) and (c.get("cancelled_by") or self.clock() > c["until_at"]):
-                # Before the Service moves, a Cancel or the run's end is not kept waiting for a Job:
-                # it ends by its own deadline, and the undo's Jobs put the standby back to 0.
-                return self._job_end(c, name, False, "left running: " + (
-                    f"cancelled by {c['cancelled_by']}" if c.get("cancelled_by") else f"past its end at {c['until']}"))
+            if leave and "switch" not in c["steps"] and (c.get("cancelled_by") or self.clock() > c["until_at"]):
+                with self.lock:
+                    c["jobs"][name] = "left"
+                    self._write()
+                return False, "left running: " + (
+                    f"cancelled by {c['cancelled_by']}" if c.get("cancelled_by") else f"past its end at {c['until']}")
             self.sleep(self.follow)
         try:
             output = self.kube.logs(namespace, name)
@@ -844,7 +921,7 @@ class Switches:
                                    "to", "versions", "seeded_at", "lost", "why", "pull", "freeze") if k in c} | {
             "kind": KIND, "steps": {k: dict(v) for k, v in c["steps"].items()}, "jobs": dict(c["jobs"]),
             "lines": {k: list(v) for k, v in c["lines"].items()}, "cancelled": bool(c.get("cancelled_by")),
-            "forward": any(s in c["steps"] for s in FORWARD)}
+            "forward": forward(c)}
 
     def view(self) -> dict[str, Any]:
         declared = self.declared()
@@ -886,6 +963,9 @@ class Switches:
             if c is None or c["id"] != switch_id or c["state"] not in ("stuck", "undo-failed"):
                 raise Refused("only a stuck switch is ended by hand")
             c["ended_by"] = by
+        if "pull" in c:  # its pull request goes too, and state.json is given back (review AX5)
+            self.pulls.close(c["state_repository"], c["pull"])
+            self.changes.leave_file()
         self._end(c, "ended")
 
 
