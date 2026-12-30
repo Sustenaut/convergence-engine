@@ -115,6 +115,7 @@ Feature: A service goes back to an earlier version, and is held there
 
     Scenario: A service whose deploys can't go back says nothing of it
       Given "tool" has a unit that was walked
+      When the engine looks again
       Then the service "tool" says of what it runs 'null'
 
   Rule: While it is held, main is what is offered
