@@ -172,7 +172,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # A cut Job's signatures, with the approver's KMS key: only this process holds the credential.
         with open(os.environ["CONVERGENCE_RELEASE_CREDENTIAL_FILE"], encoding="utf-8") as f:
             signing = Signing(ReleaseSigner(caller, json.load(f)), releases.note)
-    cuts = waves = consents = None
+    cuts = waves = wholes = consents = None
     if signing is not None and os.environ.get("CONVERGENCE_CUT") == "runner":
         from .runner_cuts import RunnerCuts
         # Verified releases cut on their approve job's runner; the engine signs, checks, pushes and merges.
@@ -190,13 +190,20 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
             repositories.look_again(slugs)  # their versions are new
             fleet_runs.ending()  # that job was the run's last, and the next wave waits for the run's end
 
-        waves.on_done = wave_done
+        waves.on_done, waves.end_cut = wave_done, cuts.give_up
         waves.start()
+        from .whole_waves import HEAD as WHOLE_WAVES, WholeWaves
+        # Everything that is due, tier after tier, on one approval (pubrules' whole-wave workflow).
+        wholes = WholeWaves(waves, repositories, fleet_runs, Ledger(plane, head=WHOLE_WAVES, name="whole-wave.json"),
+                            tokens.dispatch, app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"))
+        wholes.start()
+        fleet_runs.holds = wholes.holds
+        threading.Thread(target=wholes.loop, args=(stop,), daemon=True, name="whole waves").start()
         if s.approvals_client_id and s.approvals_secret.is_file():
             from .consents import HEAD as CONSENTS, Consents
             # A wave approved in the console: the App that acts for the person.
             consents = Consents(waves, Ledger(plane, head=CONSENTS, name="wave-approval.json"), s.approvals_client_id,
-                                lambda: read_secret(s.approvals_secret), s.console)
+                                lambda: read_secret(s.approvals_secret), s.console, wholes=wholes)
             consents.start()
     elif signing is not None and os.environ.get("CONVERGENCE_RELEASE_IMAGE"):
         from .cuts import Cuts
@@ -218,7 +225,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
                       freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents,
-                      settings=setting, standing=standing, drills=drills, live=live)
+                      settings=setting, standing=standing, drills=drills, live=live, wholes=wholes)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

@@ -21,6 +21,9 @@ The kinds are freezes and admin windows (freezes.py), fleet runs (fleetruns.py),
 (waves.py), the jobs of repositories (repojobs.py), changes of their settings (settings_changes.py), and the engine's requests: checks, heals, gates and operations (requested.py). Each is
 read from the journal it already keeps. Newest first.
 
+A whole wave (whole_waves.py) is a wave too: every package that is due, tier after tier, on one approval.
+Each of its `steps` has the number of its `tier`, and `stop` in its `can` lets no other tier begin.
+
 A request has more: `can` may carry `send`, which the press sends back, and a `question` to ask
 first (`{title, lines, confirm, type}`; a `type` that is not empty is typed to confirm). `plan` is
 what a person decides on while it waits, and `decided` who did, how and when.
@@ -227,6 +230,57 @@ def of_wave(wave: Any, releases: Any, latest: bool, now: float, start: dict[str,
             "ended_at": ended, "why": why, "journal": wave.run_url}
 
 
+WHOLE_NOTE = ("To stop at once, cancel the run on GitHub. A package that was being released then may have its release "
+              "merged and not published: publish that version again from its own page.")
+WHOLE_STATES = {"starting": ("asked", "GitHub is starting it"), "waiting": ("waiting", "Waits for approval on GitHub"),
+                "refused": ("failed", "Refused"), "ended": ("stopped", "Not released")}
+OUTCOMES = {"waiting": "waiting", "releasing": "running", "released": "done", "failed": "failed"}
+
+
+def of_whole(whole: Any, wholes: Any) -> dict[str, Any]:
+    """A whole wave (whole_waves.py): each package a step, with the number of its `tier`."""
+    waves, over = wholes.waves, whole.state not in ("starting", "waiting", "approved")
+    opened = {row.repository: (n, row) for n, id_ in enumerate(whole.tiers, 1) if (tier := waves.waves.get(id_)) for row in tier.rows}
+    steps = []
+    for listed, outcome, why in wholes.outcomes(whole):
+        number, row = opened.get(listed.repository, (max(listed.tier, len(whole.tiers) + (not over)), None))
+        name = listed.package if row is None else f"{listed.package} {row.version}"
+        if outcome == "releasing":
+            step = _package(row, waves.releases.get(row.release) if row.release else None)
+        else:
+            state = "stopped" if over and outcome == "waiting" else OUTCOMES.get(outcome, "stopped")
+            said = {"released": "released", "nothing": "it has nothing to release"}.get(outcome) or DROPPED.get(why, why)
+            if outcome == "waiting" and (whole.why or whole.stopped):  # what it waited for then says nothing of now
+                said = ""
+            step = {"name": name, "state": state, "at": "", "said": said or ("not released: its turn didn't come" if state == "stopped" else "")}
+        steps.append({**step, "name": name, "tier": number})
+    steps.sort(key=lambda s: s["tier"])
+    out, failed = [sum(s["state"] == state for s in steps) for state in ("done", "failed")]
+    count, tiers = len(steps), max(s["tier"] for s in steps)
+    can: list[dict[str, Any]] = []
+    if whole.state == "approved":
+        going = [s for s in steps if s["state"] == "running"]
+        state, step = "running", f"Tier {len(whole.tiers)} of {tiers}: releasing" if going else f"Tier {min(len(whole.tiers) + 1, tiers)} of {tiers}: preparing"
+        if whole.stopped:
+            step += ", then it stops"
+    elif whole.state == "done":
+        state, step = "failed" if failed else "done", f"Ended: {out} of {count} released"
+    else:
+        state, step = WHOLE_STATES[whole.state]
+    if not over and not whole.stopped:
+        can = [{"do": "stop", "title": "Stop after this tier", "question": {
+            "title": "Stop after this tier?", "confirm": "Stop after this tier", "type": "",
+            "lines": ["The tier under way is released to its end. The packages after it stay due for the next wave."]}}
+               if whole.state == "approved" else {"do": "stop", "title": "Don't release it"}]
+    ended = None if not over else whole.changes[-1]["at"]
+    return {"id": f"wave:{whole.id}", "kind": "wave", "area": "releases", "permission": "release", "action": "wave.start",
+            "begun_by": None, "title": f"Release wave of {count} package{'' if count == 1 else 's'}", "state": state,
+            "step": step, "steps": steps, "reason": "", "by": whole.by, "about": [r.package for r in whole.rows], "can": can,
+            "note": WHOLE_NOTE if whole.state == "approved" else "", "since": time.strftime(ISO, time.gmtime(whole.at)),
+            "expected_end": None, "ended_at": ended, "why": f"Stopped by {whole.stopped['by']}" if whole.stopped and over and not whole.why
+            else whole.why, "journal": whole.run_url}
+
+
 @dataclass(frozen=True)
 class Sources:
     """What runs are read from; None for what this engine does not have."""
@@ -240,6 +294,7 @@ class Sources:
     consents: Any = None
     settings: Any = None  # settings_changes.py
     standing: Any = None  # standing.py
+    wholes: Any = None  # whole_waves.py
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
@@ -251,7 +306,8 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
     if fleet_runs is not None:
         with fleet_runs.lock:
             starts = [dict(row) for row in fleet_runs.rows[-STARTS:]]
-    planned = list(waves.waves.values())[::-1] if waves is not None else []  # kept oldest first
+    # Kept oldest first. A tier of a whole wave is given with that one.
+    planned = [w for w in list(waves.waves.values())[::-1] if not w.whole] if waves is not None else []
     began = {row["url"]: row for row in starts if row["url"]}
     for w in planned:
         row = of_wave(w, waves.releases, w is planned[0], now, began.get(w.run_url))
@@ -260,6 +316,14 @@ def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:
                 row.update(state="running", step=taken)
             else:
                 row["can"] = of.consents.offer(w)
+        found.append(row)
+    for w in list(of.wholes.wholes.values()) if of.wholes is not None else []:
+        row = of_whole(w, of.wholes)
+        if w.awaits and of.consents is not None:
+            if taken := of.consents.taken(w):
+                row.update(state="running", step=taken, can=[])
+            elif w.state == "waiting":
+                row["can"] = of.consents.offer(w) + row["can"]
         found.append(row)
     told = {w.run_url for w in planned}
     newest = {row["run"]: row for row in starts}
