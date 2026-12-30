@@ -567,7 +567,10 @@ class Switches:
             live = self.kube.job(d.namespace, d.realm_job)
             if live is None:
                 raise Failed(f"Job {d.realm_job} is not in {d.namespace}: its copy can't be made")
-            self.kube.create(realm_copy(live, name, f"http://{d.slots[c['to']]['keycloak']}:8080"))
+            # In-cluster Service, as the live realm Job's own KEYCLOAK_URL (http://keycloak:8080): Keycloak
+            # serves plain HTTP inside the namespace, and TLS ends at the ingress.
+            url = f"http://{d.slots[c['to']]['keycloak']}:8080"  # NOSONAR python:S5332 - in-cluster, as above
+            self.kube.create(realm_copy(live, name, url))
         ok, said = self._follow(c, d.namespace, name, "", complete_is_enough=True)
         if not ok:
             raise Failed(f"the realm Job on the candidate: {said}")
