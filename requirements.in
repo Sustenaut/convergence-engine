@@ -4,13 +4,13 @@
 # The integrations library: Caller and the call log (storage-sink, which brings
 # fastavro, used for the need-state facts too), the storage client, and the GitHub
 # App's installation tokens (github-app, which signs with cryptography).
-pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.29.2/pubint-0.29.2-py3-none-any.whl#sha256=185f5f764e996934c322f240362ddf019a1262208bff5a1654236e5851e77498
+pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.30.0/pubint-0.30.0-py3-none-any.whl#sha256=7fdcff0bda91a0fbcb436dda55517f8cddf51ec85701d1f95cd2836709421435
 # pubdeploy: its need machine (pubdeploy.machine), which says each move a live run's need may make,
 # and the deploy jobs of a repository (repositories.py).
-pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.4/pubdeploy-0.20.4-py3-none-any.whl#sha256=cd4c817c55a1f5a2a14c019605d9f6ba753844324d81358e0cdd1585b7158577
+pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.6/pubdeploy-0.20.6-py3-none-any.whl#sha256=f8ab0267c8f0f17356e44bd6e0a43a7db222caf886b255408a5616ba91840156
 # pubrules: the jobs each repository's packages declare (pubrules.api.repository_jobs, repositories.py).
 # The nightly moves it with the pubrules the repository runs.
-pubrules==0.79.0
+pubrules==0.81.0
 # pubfleet: the fleet-runs schema, slots and due times (pubfleet.fleet_runs) the fleet runs loop reads.
 pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.17.2/pubfleet-0.17.2-py3-none-any.whl#sha256=604f28bf906a08eb3cab839bd12ddeab262fe4d0db01772a52c767b36e409a5f
 fastapi==0.142.2
