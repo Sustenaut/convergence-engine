@@ -277,6 +277,29 @@ class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceA
             raise RuntimeError(f"kubectl get service: {done.stderr.strip()[-300:]}")
         return json.loads(done.stdout) if done.stdout.strip() else None
 
+    def workload(self, namespace: str, kind: str, name: str) -> dict[str, Any] | None:
+        """A Deployment or StatefulSet (switches.py reads replicas and image), or None."""
+        assert kind in ("deployment", "statefulset")
+        done = self._kubectl(["get", kind, name, "-n", namespace, "-o", "json", "--ignore-not-found"])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl get {kind}: {done.stderr.strip()[-300:]}")
+        return json.loads(done.stdout) if done.stdout.strip() else None
+
+    def selected(self, namespace: str, labels: dict[str, str]) -> list[dict[str, Any]]:
+        """The pods with these labels, oldest first."""
+        done = self._kubectl(["get", "pods", "-n", namespace, "-l", ",".join(f"{k}={v}" for k, v in labels.items()),
+                              "--sort-by=.metadata.creationTimestamp", "-o", "json"])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl get pods: {done.stderr.strip()[-300:]}")
+        return json.loads(done.stdout).get("items") or []
+
+    def pod_log(self, namespace: str, pod: str, container: str) -> str:
+        """A pod's log (one container's, when named), its last 5000 lines: read for counts and facts, never shown."""
+        done = self._kubectl(["logs", pod, "-n", namespace, "--tail=5000", *(["-c", container] if container else [])])
+        if done.returncode != 0:
+            raise RuntimeError(f"kubectl logs: {done.stderr.strip()[-300:]}")
+        return done.stdout
+
 
 class JobExecutor:
     def __init__(self, runs: Runs, kube: Kube, *, engine_url: str, deadline_seconds: int,

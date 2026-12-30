@@ -1,0 +1,961 @@
+"""The slot switch: a Keycloak version change reaches production by moving Service keycloak to the
+standby slot, after the candidate has migrated a copy of the frozen database there and been judged
+(two-slot deploy, step 4: keycloak-upgrade/step-4-switch-spec.md and step-4-4-build-plan.md).
+
+A state repository declares it in `switches.json`, beside freezes.json, so turning it on is a
+reviewed pull request:
+
+    {"version": 1,
+     "switches": {"Sustenaut/auth": {
+        "unit": "auth", "namespace": "auth", "account": "switch",
+        "seed": "ghcr.io/sustenaut/pg-backup@sha256:...",
+        "database": {"name": "keycloak", "user": "keycloak", "secret": {"name": "auth-secrets", "key": "db-password"}},
+        "seed_empty": ["jgroups_ping"], "model_query": "select ...",
+        "slots": {"a": {"keycloak": "keycloak-a", "postgres": "postgres"},
+                  "b": {"keycloak": "keycloak-b", "postgres": "postgres-b"}},
+        "configmap": "slot", "variable": "AUTH_ACTIVE_SLOT", "realm_job": "auth-realm",
+        "public": "https://auth.sustenaut.eu", "realms": ["sustenaut", "family", "team"],
+        "allowed_errors": [], "max_minutes": 60}}}
+
+The recorder image, its secret and the deploy workflow are the repository's freezes.json entry's:
+one digest, read from one place. A switch holds that repository's freeze for its whole run.
+
+A person presses Switch (catalogue.py). Each step is journaled (head `convergence.switches`)
+before the next starts, and a restarted engine resumes at the first step not done; a Job already
+made is followed, never made twice. Every change in the namespace is a Job: the recorder's
+`switch.py` as the declared account, the seed image's `pgbackup-seed`, and a copy of the live
+realm Job with its own account. The engine itself only reads.
+
+  0. refuse   a freeze or window current, a change in flight, a standby not at 0 replicas, or
+              Service keycloak not serving the slot release-state declares: nothing happens.
+  1. freeze   freezes.py's freeze, owned by this switch: its Unfreeze and Cancel refuse while the
+              switch runs, and its end is now + max_minutes, past which the unit is red as usual.
+  2. seed     the standby's PostgreSQL to 1, then pgbackup-seed copy from the serving slot (it
+              refuses the serving slot, a connected database, a small disk; SEED_EMPTY restored
+              empty). The seed's start is kept: accounts made since then are counted as lost.
+  3. migrate  the standby's Keycloak to 1; the candidate migrates the copy as it starts.
+  4. judge    switch.py judge (both slots recorded at once), pgbackup-seed report (the migration
+              model is the candidate's version), and the candidate's own log: a cluster of one
+              member, no ERROR line but those allowed (counted by logger, never shown whole), no
+              restart.
+  5. realm    the live realm Job copied onto the standby (import cache off, label freezer), then
+              judge again: the realm job removed nothing.
+  6. switch   switch.py serve: Service keycloak selects the standby. Then the public address's
+              issuer and keys are read once; if that fails, the Service is put back.
+  7. archive  switch.py archive: ConfigMap slot names the new slot; the run waits for its wal-g
+              sidecar to say it archives and has a base backup. A failure here is red, not undone.
+  8. declare  the engine opens and merges a release-state pull request that changes the declared
+              variable alone. Until it merges, auth's deploys refuse: safe. It does not hold the freeze.
+  9. unfreeze freezes.py's unfreeze; the new slot's realms are opened, the old slot keeps its flag.
+
+Any failure before step 6, a Cancel, or a run past its end before step 6 puts the standby's
+Keycloak and PostgreSQL back to 0 and unfreezes. From step 6 on the switch goes forward.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Any
+
+from .approvals import JournalRefused
+from .freezes import ENV, NAME, Refused, verdict
+from .jobs import command_manifest
+from .proposals import SETTINGS, blob_sha
+from .settings_changes import VALID
+
+FILE = "switches.json"
+HEAD = "convergence.switches"
+KEEP = 50
+FOLLOW = 2.0
+JOB_SECONDS = 1800  # a scale waits for a Keycloak's migration; a seed copies the database
+SCRIPT = "/recorder/switch.py"
+SEED = "pgbackup-seed"
+LABELS = {"sustenaut/role": "freezer"}  # the frozen NetworkPolicy admits these (review R1)
+SLOT_FILE = "/etc/pgbackup-slot"
+SLOT_KEY = "sustenaut.eu/slot"
+NEED = "switch:auth"
+ARCHIVE_SECONDS = 20 * 60  # the sidecar's line comes every 5 minutes; a base backup takes a while
+FORWARD = ("switch", "archive", "declare", "unfreeze")  # from here a switch goes on, never back
+STEPS = ("freeze", "seed", "migrate", "judge", "realm", *FORWARD)
+VERSION = re.compile(r"^ARG KEYCLOAK_VERSION=([0-9][\w.]*)\s*$", re.M)
+ERROR = re.compile(r"\bERROR\s+\[([\w.$]+)\]")
+VIEW = re.compile(r"ISPN000094: Received new cluster view for channel \S+: \[[^]]*\] \((\d+)\)")
+
+
+class Failed(Exception):
+    """A step that did not do what it must: said on the switch."""
+
+
+@dataclass(frozen=True)
+class Declaration:
+    repository: str
+    unit: str
+    namespace: str
+    account: str
+    seed: str
+    database: str
+    database_user: str
+    database_secret: tuple[str, str]
+    seed_empty: tuple[str, ...]
+    model_query: str
+    slots: dict[str, dict[str, str]]
+    configmap: str
+    variable: str
+    realm_job: str
+    public: str
+    realms: tuple[str, ...]
+    allowed_errors: tuple[str, ...]
+    max_minutes: int
+    state: str = ""  # the state repository that declares it
+
+
+def declarations(text: str, where: str = FILE) -> list[Declaration]:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise ValueError(f"{where} is not JSON") from None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("switches"), dict):
+        raise ValueError(f'{where} is not {{"version": 1, "switches": {{...}}}}')
+    found = []
+    for repository, e in sorted(data["switches"].items()):
+        try:
+            db = e["database"]
+            slots = {s: {"keycloak": str(v["keycloak"]), "postgres": str(v["postgres"])} for s, v in e["slots"].items()}
+            d = Declaration(repository, str(e["unit"]), str(e["namespace"]), str(e["account"]), str(e["seed"]),
+                            str(db["name"]), str(db["user"]), (str(db["secret"]["name"]), str(db["secret"]["key"])),
+                            tuple(str(t) for t in e.get("seed_empty", [])), str(e["model_query"]), slots,
+                            str(e["configmap"]), str(e["variable"]), str(e["realm_job"]), str(e["public"]).rstrip("/"),
+                            tuple(str(r) for r in e["realms"]), tuple(str(p) for p in e.get("allowed_errors", [])),
+                            int(e.get("max_minutes", 60)))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise ValueError(f"{where}: {repository} needs unit, namespace, account, seed, database {{name, user, "
+                             "secret {name, key}}, model_query, slots (two, each {keycloak, postgres}), configmap, "
+                             "variable, realm_job, public and realms") from None
+        names = [d.namespace, d.account, d.configmap, d.realm_job, d.database_secret[0],
+                 *(n for s in slots.values() for n in s.values())]
+        if (len(slots) != 2 or not all(NAME.fullmatch(n) for n in names) or "@sha256:" not in d.seed
+                or not ENV.fullmatch(d.variable) or not re.fullmatch(r"\w+", d.database)
+                or not all(re.fullmatch(r"\w+", t) for t in d.seed_empty) or not d.public.startswith("https://")
+                or not 1 <= d.max_minutes <= 120):
+            raise ValueError(f"{where}: {repository}'s names, seed digest (name@sha256:...), variable, public "
+                             "address (https://) or max_minutes (1 to 120) is not right")
+        for pattern in d.allowed_errors:
+            try:
+                re.compile(pattern)
+            except re.error:
+                raise ValueError(f"{where}: {repository}'s allowed error {pattern!r} is not a pattern") from None
+        found.append(d)
+    return found
+
+
+def _iso(moment: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+
+
+def commit_of(image: str) -> str:
+    """The commit an auth image is tagged with (images are retagged per commit), or ""."""
+    tag = image.rsplit("@", 1)[0].rpartition(":")[2] if ":" in image.rsplit("/", 1)[-1] else ""
+    return tag if re.fullmatch(r"[0-9a-f]{7,40}", tag) else ""
+
+
+def errors(log: str, allowed: tuple[str, ...]) -> dict[str, int]:
+    """ERROR lines not allowed, counted by logger: a whole line can hold a person's data."""
+    counted: dict[str, int] = {}
+    for line in log.splitlines():
+        found = ERROR.search(line)
+        if found and not any(re.search(p, line) for p in allowed):
+            counted[found.group(1)] = counted.get(found.group(1), 0) + 1
+    return counted
+
+
+def cluster_size(log: str) -> int:
+    """How many members the last cluster view had, 0 when none was logged."""
+    views = VIEW.findall(log)
+    return int(views[-1]) if views else 0
+
+
+def archived(log: str, slot: str) -> str:
+    """"" once the sidecar's last status line says this slot archives and has a base backup, else why not."""
+    said = "no status line yet"
+    for line in log.splitlines():
+        try:
+            fact = json.loads(line[line.index("{"):])
+        except ValueError:
+            continue
+        if fact.get("fact") == "wal_base_backup" and fact.get("ok") is False:
+            return "fail: its base backup failed"
+        if fact.get("fact") == "wal_archive":
+            if fact.get("standby"):
+                said = "it still says standby"
+            elif fact.get("slot") not in (None, slot):
+                said = f"it says slot {fact.get('slot')}"
+            elif not fact.get("last_backup"):
+                said = "no base backup yet"
+            else:
+                said = ""
+    return said
+
+
+class Switches:
+    def __init__(self, engine: Any, changes: Any, freezes: Any, kube: Any, pulls: Any, ledger: Any, *,
+                 file: Callable[[str, str, str], str], public: Callable[[str], Any], site: str = "", log: Callable[[str], None] = print,
+                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
+                 new_id: Callable[[], str] | None = None, follow: float = FOLLOW, threads: bool = True):
+        self.engine, self.changes, self.freezes, self.kube = engine, changes, freezes, kube
+        self.file, self.pulls, self.ledger, self.public = file, pulls, ledger, public
+        self.site, self.log, self.clock, self.sleep, self.follow = site, log, clock, sleep, follow
+        self.new_id = new_id or (lambda: time.strftime("%Y%m%d%H%M%S", time.gmtime(self.clock())))
+        self.use_threads = threads
+        self.current: dict[str, Any] | None = None
+        self.ended: list[dict[str, Any]] = []
+        self.lock = threading.RLock()
+        self.threads: list[threading.Thread] = []
+        self.problem = ""
+        self.versions: dict[str, str] = {}  # commit -> Keycloak version
+        self.waiting: dict[str, dict[str, Any]] = {}  # repository -> what the need says
+
+    # --- The declarations
+
+    def declared(self) -> dict[str, Declaration]:
+        found: dict[str, Declaration] = {}
+        problems = []
+        for repository in self.engine.settings.states:
+            try:
+                text = (self.engine.clones.path(repository) / FILE).read_text(encoding="utf-8")
+            except OSError:
+                continue
+            try:
+                found.update({d.repository: replace(d, state=repository) for d in declarations(text, f"{repository}/{FILE}")})
+            except ValueError as e:
+                problems.append(str(e))
+        self.problem = "; ".join(problems)
+        return found
+
+    def declared_slot(self, d: Declaration) -> str:
+        """The slot release-state's variable names, as its clone has it now."""
+        whole = json.loads((self.engine.clones.path(d.state) / "state.json").read_text(encoding="utf-8"))
+        name = d.repository.split("/", 1)[1]
+        return str(((whole.get("repos") or {}).get(name) or {}).get("variables", {}).get(d.variable, ""))
+
+    # --- The journal
+
+    def _write(self) -> None:
+        try:
+            self.ledger.append({"schema": 1, "current": self.current, "ended": self.ended[-KEEP:]})
+        except JournalRefused as e:
+            self.log(f"convergence: switch: the journal refused a row ({e})")
+
+    def _step(self, name: str, state: str, said: str = "", **kept: Any) -> None:
+        with self.lock:
+            assert self.current is not None
+            self.current["steps"][name] = {"state": state, "at": _iso(self.clock()), **({"said": said} if said else {})}
+            self.current.update(kept)
+            self._write()
+
+    def start(self) -> None:
+        document = self.ledger.load() or {}
+        self.current, self.ended = document.get("current"), list(document.get("ended") or [])
+        if self.current is not None:
+            self.log(f"convergence: switch {self.current['id']}: {self.current['state']}, resumed")
+            if self.current["state"] == "switching":
+                self._spawn(self._run)
+            elif self.current["state"] == "declare-pending" and "pull" in self.current:
+                self.changes.put_back_file(_taken(self.current))
+
+    def _spawn(self, target: Callable[[], None]) -> None:
+        if not self.use_threads:
+            target()
+            return
+        thread = threading.Thread(target=target, daemon=True, name="switch")
+        self.threads = [t for t in self.threads if t.is_alive()]
+        self.threads.append(thread)
+        thread.start()
+
+    def wait(self, timeout: float = 10.0) -> None:
+        while self.threads:
+            self.threads.pop(0).join(timeout)
+
+    # --- What the rest of the engine asks
+
+    def running(self, switch_id: str) -> bool:
+        """Whether that switch runs, and so holds its freeze (freezes.py refuses a person's Unfreeze and Cancel)."""
+        with self.lock:
+            c = self.current
+            return c is not None and c["id"] == switch_id and c["state"] == "switching"
+
+    def overlay(self, repository: str, document: dict[str, Any]) -> None:
+        """A round's walk: a standby on another Keycloak version waits for a switch (yellow)."""
+        waiting = self.waiting.get(repository)
+        if not waiting or document.get("service", {}).get("unit") != waiting["unit"]:
+            return
+        document.setdefault("needs", []).append(
+            {"id": NEED, "type": "switch", "name": waiting["unit"], "implied_by": None, "after": [], "grade": "person",
+             "state": "missing", "fulfilled": False, "summary": waiting["summary"], "fix": "", "details": [],
+             "seconds": 0.0, "checked_at": _iso(self.clock())})
+        needs = document["needs"]
+        counts = {s: sum(n.get("state") == s for n in needs) for s in ("ready", "missing", "drift", "blocked",
+                                                                       "unknown", "skipped")}
+        document["summary"] = {k: v for k, v in counts.items() if v or k != "skipped"}
+
+    # --- A person
+
+    def switch(self, repository: str, reason: str, by: str) -> dict[str, Any]:
+        d = self.declared().get(repository)
+        if d is None:
+            raise Refused(f"no state repository declares a switch of {repository}")
+        frozen = self.freezes.declared().get(repository)
+        if frozen is None:
+            raise Refused(f"{repository} has no freeze declared: a switch holds one")
+        reason = " ".join(reason.split())[:200]
+        if not reason:
+            raise Refused("say why: a switch needs a reason")
+        with self.lock:
+            if self.current is not None:
+                raise Refused(f"switch {self.current['id']} is current: wait for it")
+            serving, standby, versions = self._refusals(d)
+            now = self.clock()
+            row = {"id": self.new_id(), "repository": repository, "unit": d.unit, "by": by, "reason": reason,
+                   "at": _iso(now), "until_at": now + d.max_minutes * 60, "until": _iso(now + d.max_minutes * 60),
+                   "state": "switching", "from": serving, "to": standby, "versions": versions,
+                   "steps": {}, "jobs": {}, "lines": {}}
+            self.current = row
+            self._write()
+        self.log(f"convergence: switch {row['id']} of {repository} by {by}: slot {serving} to {standby}")
+        self._spawn(self._run)
+        return self.view_one(row)
+
+    def cancel(self, switch_id: str, by: str) -> None:
+        with self.lock:
+            c = self.current
+            if c is None or c["id"] != switch_id:
+                return
+            if any(s in c["steps"] for s in FORWARD):
+                raise Refused("the Service has moved: a switch goes on from there")
+            if not c.get("cancelled_by"):
+                c["cancelled_by"] = by
+                self._write()
+                self.log(f"convergence: switch {switch_id}: cancelled by {by}")
+
+    def _refusals(self, d: Declaration) -> tuple[str, str, dict[str, str]]:
+        """Step 0: the slot that serves, the standby, both Keycloak versions; Refused why not."""
+        if self.freezes.current is not None:
+            raise Refused("a freeze or an admin window is current: end it first")
+        if getattr(self.changes, "current", None) is not None:
+            raise Refused("an access change is in flight: wait for it")
+        try:
+            service = self.kube.service(d.namespace, "keycloak") or {}
+        except Exception as e:  # noqa: BLE001 - said
+            raise Refused(f"Service keycloak could not be read ({type(e).__name__})") from None
+        serving = str(((service.get("spec") or {}).get("selector") or {}).get(SLOT_KEY, ""))
+        if serving not in d.slots:
+            raise Refused("Service keycloak serves no single slot")
+        declared = self.declared_slot(d)
+        if serving != declared:
+            raise Refused(f"Service keycloak serves slot {serving}, and release-state declares {declared or 'none'}: "
+                          "they must agree before a switch")
+        standby = next(s for s in d.slots if s != serving)
+        found = {}
+        for slot in d.slots:
+            for kind in ("keycloak", "postgres"):
+                obj = self.kube.workload(d.namespace, "deployment" if kind == "keycloak" else "statefulset",
+                                         d.slots[slot][kind])
+                if obj is None:
+                    raise Refused(f"{d.slots[slot][kind]} is not in {d.namespace}")
+                found[(slot, kind)] = obj
+        for kind in ("keycloak", "postgres"):
+            if int((found[(standby, kind)].get("spec") or {}).get("replicas") or 0) != 0:
+                raise Refused(f"the standby's {d.slots[standby][kind]} is not at 0 replicas: is a switch's fall-back "
+                              "still up? A deploy ends it")
+        versions = {slot: self.version_of(d.repository, self._image(found[(slot, "keycloak")])) for slot in d.slots}
+        return serving, standby, versions
+
+    @staticmethod
+    def _image(deployment: dict[str, Any]) -> str:
+        containers = (((deployment.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
+        return str(containers[0].get("image") or "")
+
+    def version_of(self, repository: str, image: str) -> str:
+        """The Keycloak version an image was built with: ARG KEYCLOAK_VERSION in the Dockerfile at its
+        commit, as auth.yml reads it; "" when that can't be told."""
+        commit = commit_of(image)
+        if not commit:
+            return ""
+        if commit not in self.versions:
+            try:
+                text = self.file(repository, "Dockerfile", commit)
+            except Exception as e:  # noqa: BLE001 - not known this time
+                self.log(f"convergence: switch: Dockerfile at {commit[:12]} not read ({type(e).__name__})")
+                return ""
+            found = VERSION.search(text or "")
+            self.versions[commit] = found.group(1) if found else ""
+        return self.versions[commit]
+
+    # --- The run
+
+    def _run(self) -> None:
+        c = self.current
+        assert c is not None
+        d = self.declared().get(c["repository"])
+        try:
+            if d is None:
+                raise Failed(f"{FILE} no longer declares {c['repository']}")
+            for name in STEPS:
+                if c["steps"].get(name, {}).get("state") == "done":
+                    continue
+                if name not in FORWARD:
+                    self._still(c)
+                getattr(self, f"_{name}")(c, d)
+        except Failed as e:
+            self._failed(c, d, str(e))
+            return
+        except Exception as e:  # noqa: BLE001 - said, and undone where it may be
+            self._failed(c, d, f"{type(e).__name__}: {e}")
+            return
+
+    def _still(self, c: dict[str, Any]) -> None:
+        if c.get("cancelled_by"):
+            raise Failed(f"cancelled by {c['cancelled_by']}")
+        if self.clock() > c["until_at"]:
+            raise Failed(f"past its end at {c['until']}")
+
+    def _failed(self, c: dict[str, Any], d: Declaration | None, why: str) -> None:
+        """From the Service's move on, or with no declaration to undo by, a person puts it right
+        (stuck); before it, the standby goes back to 0."""
+        self.log(f"convergence: switch {c['id']}: {why}")
+        with self.lock:
+            c["why"] = why
+            if d is None or any(s in c["steps"] for s in FORWARD):
+                c["state"] = "stuck"
+            self._write()
+        if c["state"] != "stuck":
+            self._undo(c, d)
+
+    def _undo(self, c: dict[str, Any], d: Declaration) -> None:
+        """Before the Service moved: the standby back to 0, then the freeze ended."""
+        problems = []
+        standby = c["to"]
+        for kind in ("keycloak", "postgres"):
+            if any(s in c["steps"] for s in ("seed", "migrate")):
+                ok, said = self._recorder(c, d, f"down-{kind}-{c['id']}", ["scale", kind, standby, "0", "--wait", "300"],
+                                          "scaled")
+                if not ok:
+                    problems.append(f"{d.slots[standby][kind]} not back to 0: {said}")
+        self._step("undo", "failed" if problems else "done", "; ".join(problems))
+        ended = self._end_freeze(c)
+        with self.lock:
+            if problems or not ended:
+                c["state"] = "undo-failed"
+                c["why"] += "; " + "; ".join(problems + ([] if ended else ["the freeze did not end"]))
+                self._write()
+                return
+        self._end(c, "cancelled" if c.get("cancelled_by") else "failed")
+
+    def _end(self, c: dict[str, Any], state: str) -> None:
+        with self.lock:
+            c.update(state=state, ended_at=_iso(self.clock()))
+            self.ended.append(c)
+            self.current = None
+            self._write()
+        self.log(f"convergence: switch {c['id']}: {state}")
+
+    # --- The steps
+
+    def _freeze(self, c: dict[str, Any], d: Declaration) -> None:
+        mine = self.freezes.current
+        if "freeze" not in c and mine is not None and mine.get("owner") == c["id"]:
+            with self.lock:  # made just before an engine's restart
+                c["freeze"] = mine["id"]
+                self._write()
+        if "freeze" not in c:
+            self._step("freeze", "started")
+            made = self.freezes.freeze(c["repository"], max(1, int((c["until_at"] - self.clock()) // 60)),
+                                       f"switch {c['id']}: {c['reason']}", c["by"], owner=c["id"], most=d.max_minutes)
+            with self.lock:
+                c["freeze"] = made["id"]
+                self._write()
+        state = self._freeze_state(c)
+        while state == "freezing":
+            self.sleep(self.follow)
+            state = self._freeze_state(c)
+        if state != "frozen":
+            raise Failed(f"not frozen: the freeze is {state}")
+        self._step("freeze", "done", f"freeze {c['freeze']}")
+
+    def _freeze_state(self, c: dict[str, Any]) -> str:
+        f = self.freezes.current
+        if f is not None and f["id"] == c.get("freeze"):
+            return str(f["state"])
+        ended = next((e for e in reversed(self.freezes.ended) if e["id"] == c.get("freeze")), None)
+        return str(ended["state"]) if ended else "gone"
+
+    def _end_freeze(self, c: dict[str, Any]) -> bool:
+        if "freeze" not in c:
+            return True
+        state = self._freeze_state(c)
+        if state in ("frozen", "unfreeze-failed"):
+            self.freezes.unfreeze(c["freeze"], c["by"], owner=c["id"])
+            state = self._freeze_state(c)
+        while state in ("freezing", "unfreezing"):
+            self.sleep(self.follow)
+            state = self._freeze_state(c)
+        return state not in ("frozen", "unfreeze-failed")
+
+    def _seed(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("seed", "started")
+        standby, serving = c["to"], c["from"]
+        self._must(c, d, f"up-postgres-{c['id']}", ["scale", "postgres", standby, "1", "--wait", "600"], "scaled")
+        if "seeded_at" not in c:
+            with self.lock:
+                c["seeded_at"] = _iso(self.clock())
+                self._write()
+        said = self._must(c, d, f"seed-{c['id']}", ["copy"], "seeded", seed=True)
+        self._step("seed", "done", said)
+
+    def _migrate(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("migrate", "started")
+        said = self._must(c, d, f"up-keycloak-{c['id']}", ["scale", "keycloak", c["to"], "1", "--wait", "1500"],
+                          "scaled")
+        self._step("migrate", "done", said)
+
+    def _judged(self, c: dict[str, Any], d: Declaration, name: str) -> str:
+        args = ["judge", "--serving", c["from"], "--candidate", c["to"], "--seeded-at", c["seeded_at"]]
+        version = c["versions"].get(c["to"], "")
+        if version:
+            args += ["--version", version]
+        said = self._must(c, d, name, args, "passed")
+        lost = next((line.split(": ", 1)[1] for line in c["lines"].get(name, []) if line.startswith("lost: ")), "")
+        if lost:
+            with self.lock:
+                c["lost"] = lost
+                self._write()
+        return said
+
+    def _judge(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("judge", "started")
+        self._judged(c, d, f"judge-{c['id']}")
+        model = self._must(c, d, f"model-{c['id']}", ["report"], "reported", seed=True)
+        found = next((line.split(": ", 1)[1] for line in c["lines"].get(f"model-{c['id']}", [])
+                      if line.startswith("report: ")), "")
+        wanted = c["versions"].get(c["to"], "")
+        if wanted and found != wanted:
+            raise Failed(f"the copy's migration model is {found or 'not known'}, not {wanted}")
+        pods = self.kube.selected(d.namespace, {"app": "keycloak", SLOT_KEY: c["to"]})
+        if not pods:
+            raise Failed(f"{d.slots[c['to']]['keycloak']} has no pod")
+        pod = pods[-1]
+        restarts = sum(int(s.get("restartCount") or 0) for s in (pod.get("status") or {}).get("containerStatuses") or [])
+        if restarts:
+            raise Failed(f"{d.slots[c['to']]['keycloak']} restarted {restarts} time(s): its earlier log is gone")
+        log = self.kube.pod_log(d.namespace, pod["metadata"]["name"], "keycloak")
+        members = cluster_size(log)
+        if members != 1:  # review AU1: a seeded copy must never join the serving slot's cluster
+            raise Failed(f"the candidate's cluster has {members or 'no'} member(s) in its last view, not 1")
+        bad = errors(log, d.allowed_errors)
+        if bad:
+            raise Failed("the candidate logged ERROR lines: " + ", ".join(f"{n} from {k}" for k, n in sorted(bad.items())))
+        self._step("judge", "done", f"passed; migration model {found or model}; a cluster of one; no ERROR")
+
+    def _realm(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("realm", "started")
+        name = f"realm-{c['id']}"
+        if self.kube.job(d.namespace, name) is None:
+            live = self.kube.job(d.namespace, d.realm_job)
+            if live is None:
+                raise Failed(f"Job {d.realm_job} is not in {d.namespace}: its copy can't be made")
+            self.kube.create(realm_copy(live, name, f"http://{d.slots[c['to']]['keycloak']}:8080"))
+        ok, said = self._follow(c, d.namespace, name, "", complete_is_enough=True)
+        if not ok:
+            raise Failed(f"the realm Job on the candidate: {said}")
+        self._judged(c, d, f"judge-again-{c['id']}")
+        self._step("realm", "done", "the realm job removed nothing")
+
+    def _switch(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("switch", "started")
+        ok, said = self._recorder(c, d, f"serve-{c['id']}", ["serve", c["to"]], "serving")
+        wrong = self._public(d) if ok else f"the Service was not moved ({said})"
+        if not wrong:
+            self._step("switch", "done", f"Service keycloak selects slot {c['to']}")
+            return
+        ok, said = self._recorder(c, d, f"serve-back-{c['id']}", ["serve", c["from"]], "serving")
+        if not ok:  # the Service may serve the candidate: forward from here, red
+            self._step("switch", "failed", f"{wrong}; the Service could not be put back: {said}")
+            raise Failed(f"{wrong}, and the Service could not be put back: {said}")
+        with self.lock:
+            c["steps"].pop("switch", None)  # back where it was: undone like any step before it
+            c["steps"]["serve-back"] = {"state": "done", "at": _iso(self.clock()), "said": wrong}
+            self._write()
+        raise Failed(f"{wrong}, so Service keycloak serves slot {c['from']} again")
+
+    def _public(self, d: Declaration) -> str:
+        """"" once each realm's issuer and keys answer at the public address, else what did not."""
+        for realm in d.realms:
+            try:
+                issuer = (self.public(f"{d.public}/realms/{realm}/.well-known/openid-configuration") or {}).get("issuer")
+                keys = (self.public(f"{d.public}/realms/{realm}/protocol/openid-connect/certs") or {}).get("keys")
+            except Exception as e:  # noqa: BLE001 - said
+                return f"{d.public} did not answer for realm {realm} ({type(e).__name__})"
+            if not issuer or not isinstance(keys, list):
+                return f"{d.public} gave no issuer or key set for realm {realm}"
+        return ""
+
+    def _archive(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("archive", "started")
+        self._must(c, d, f"archive-{c['id']}", ["archive", c["to"]], "archiving")
+        end = self.clock() + ARCHIVE_SECONDS
+        why = ""
+        while self.clock() < end:
+            pods = self.kube.selected(d.namespace, {"statefulset.kubernetes.io/pod-name": f"{d.slots[c['to']]['postgres']}-0"})
+            log = self.kube.pod_log(d.namespace, pods[-1]["metadata"]["name"], "wal-g") if pods else ""
+            why = archived(log, c["to"])
+            if not why:
+                self._step("archive", "done", f"slot {c['to']} archives and has a base backup")
+                return
+            if why.startswith("fail: "):
+                break
+            self.sleep(max(self.follow, 30.0))
+        # Red, not undone: the switch stands, and the backup need names it. Declare and unfreeze go on.
+        with self.lock:
+            c["why"] = f"slot {c['to']} serves, but its archive is not confirmed: {why.removeprefix('fail: ')}"
+        self._step("archive", "failed", why.removeprefix("fail: "))
+
+    def _declare(self, c: dict[str, Any], d: Declaration) -> None:
+        """The pull request that records the new slot, opened now if state.json is free; tick takes it
+        on, and opens it if it could not be opened now. It doesn't hold the freeze (review AU4)."""
+        self._step("declare", "started")
+        self._open(c, d)
+
+    def _open(self, c: dict[str, Any], d: Declaration) -> None:
+        if not self.changes.take_file(_taken(c)):
+            self._step("declare", "waiting", "state.json is being changed by someone else: tried again each minute")
+            return
+        try:
+            state = d.state
+            whole, text = self.pulls.state(state, "main")
+            name = d.repository.split("/", 1)[1]
+            variables = ((whole.get("repos") or {}).get(name) or {}).get("variables") or {}
+            if variables.get(d.variable) != c["from"]:
+                raise Failed(f"release-state's {d.variable} is {variables.get(d.variable)!r} on main, not {c['from']!r}")
+            whole["repos"][name]["variables"] = {**variables, d.variable: c["to"]}
+            made = self.pulls.github.propose(
+                state, f"{SETTINGS}switch-{name}-{c['id']}",
+                f"{name}: {d.variable} {c['from']} -> {c['to']} (switch {c['id']})",
+                json.dumps(whole, indent=2, ensure_ascii=False) + "\n", _body(c, d, self.site),
+                blob_sha(text.encode("utf-8")))
+        except Failed as e:
+            self.changes.leave_file()
+            self._declare_failed(c, str(e))
+            return
+        except Exception as e:  # noqa: BLE001 - tried again next minute
+            self.changes.leave_file()
+            self._step("declare", "waiting", f"not opened ({type(e).__name__}): tried again each minute")
+            return
+        if made.get("status") != "opened":
+            self.changes.leave_file()
+            self._step("declare", "waiting", "main moved while it was made: tried again each minute")
+            return
+        with self.lock:
+            c["pull"] = {"number": made["number"], "url": made["url"], "branch": made["branch"]}
+            c["state_repository"] = state
+        self._step("declare", "pending", f"pull request {made['url']}: merged once its checks pass")
+
+    def _declare_failed(self, c: dict[str, Any], why: str) -> None:
+        with self.lock:
+            c.pop("pull", None)
+            c["steps"]["declare"] = {"state": "failed", "at": _iso(self.clock()), "said": why}
+            c["why"] = f"not recorded in release-state: {why}. Until it is, auth's deploys refuse; Declare again opens a new one"
+            self._write()
+
+    def _unfreeze(self, c: dict[str, Any], d: Declaration) -> None:
+        self._step("unfreeze", "started")
+        if not self._end_freeze(c):
+            raise Failed("not unfrozen: the freeze is current still, and Unfreeze on it ends it")
+        self._step("unfreeze", "done")
+        with self.lock:  # the declare step's pull request is merged by tick, from now on
+            c["state"] = "declare-pending"
+            self._write()
+
+    def declare_step(self) -> None:
+        """Each tick: the declare pull request opened, or taken one step on, until merged."""
+        with self.lock:
+            c = self.current
+            if c is None or c["state"] != "declare-pending" or c["steps"].get("declare", {}).get("state") == "failed":
+                return
+        d = self.declared().get(c["repository"])
+        if d is None:
+            return
+        if "pull" not in c:
+            self._open(c, d)
+            return
+        name = d.repository.split("/", 1)[1]
+
+        def differs(head: dict[str, Any], main: dict[str, Any]) -> str:
+            repo = (main.get("repos") or {}).get(name) or {}
+            variables = repo.get("variables") or {}
+            if variables.get(d.variable) != c["from"]:
+                return f"{d.variable} on main is no longer {c['from']}"
+            want = {**main, "repos": {**main["repos"], name: {**repo, "variables": {**variables, d.variable: c["to"]}}}}
+            return "" if head == want else f"it changes more than {d.variable}"
+        went = self.pulls.step(c["state_repository"], c["pull"], differs, must=(VALID,))
+        if not went.state:
+            return
+        self.changes.leave_file()
+        if went.state == "merged":
+            self._step("declare", "done", f"merged as {went.sha[:12]}")
+            self._end(c, "switched")
+        else:
+            self._declare_failed(c, went.said or "its pull request was closed")
+
+    def declare_again(self, switch_id: str, by: str) -> None:
+        with self.lock:
+            c = self.current
+            if (c is None or c["id"] != switch_id or c["state"] != "declare-pending"
+                    or c["steps"].get("declare", {}).get("state") != "failed"):
+                raise Refused("there is nothing to declare again")
+            c["steps"]["declare"] = {"state": "waiting", "at": _iso(self.clock()), "said": f"asked again by {by}"}
+            c["why"] = ""
+            self._write()
+
+    # --- Jobs
+
+    def _must(self, c: dict[str, Any], d: Declaration, name: str, args: list[str], wanted: str,
+              seed: bool = False) -> str:
+        ok, said = (self._seed_job if seed else self._recorder)(c, d, name, args, wanted)
+        if not ok:
+            raise Failed(f"{name}: {said}")
+        return said
+
+    def _recorder(self, c: dict[str, Any], d: Declaration, name: str, args: list[str], wanted: str) -> tuple[bool, str]:
+        frozen = self.freezes.declared()[c["repository"]]
+        secret_name, key, env = frozen.secret
+        if self.kube.job(d.namespace, name) is None:
+            self.kube.create(command_manifest(
+                name, d.namespace, d.account, frozen.image, ["python", SCRIPT, *args],
+                [{"name": env, "valueFrom": {"secretKeyRef": {"name": secret_name, "key": key}}}],
+                JOB_SECONDS, LABELS))
+        return self._follow(c, d.namespace, name, wanted)
+
+    def _seed_job(self, c: dict[str, Any], d: Declaration, name: str, args: list[str], wanted: str) -> tuple[bool, str]:
+        if self.kube.job(d.namespace, name) is None:
+            env = [{"name": "SEED_FROM", "value": d.slots[c["from"]]["postgres"]},
+                   {"name": "SEED_TO", "value": d.slots[c["to"]]["postgres"]},
+                   {"name": "SEED_TO_SLOT", "value": c["to"]},
+                   {"name": "PGBACKUP_ACTIVE_FILE", "value": f"{SLOT_FILE}/active"},
+                   {"name": "SEED_DATABASE", "value": d.database}, {"name": "PGUSER", "value": d.database_user},
+                   {"name": "PGPASSWORD", "valueFrom": {"secretKeyRef": {"name": d.database_secret[0],
+                                                                         "key": d.database_secret[1]}}},
+                   {"name": "SEED_EMPTY", "value": " ".join(d.seed_empty)},
+                   {"name": "SEED_REPORT", "value": d.model_query}]
+            manifest = command_manifest(name, d.namespace, d.account, d.seed, [SEED, *args], env, JOB_SECONDS, LABELS)
+            spec = manifest["spec"]["template"]["spec"]
+            spec["volumes"].append({"name": "slot", "configMap": {"name": d.configmap}})
+            spec["containers"][0]["volumeMounts"].append({"name": "slot", "mountPath": SLOT_FILE, "readOnly": True})
+            self.kube.create(manifest)
+        return self._follow(c, d.namespace, name, wanted)
+
+    def _follow(self, c: dict[str, Any], namespace: str, name: str, wanted: str,
+                complete_is_enough: bool = False) -> tuple[bool, str]:
+        deadline = self.clock() + JOB_SECONDS + 300
+        with self.lock:
+            c["jobs"][name] = "running"
+            self._write()
+        while True:
+            job = self.kube.job(namespace, name)
+            if job is None:
+                return self._job_end(c, name, False, f"Job {name} is gone")
+            conditions = {x.get("type") for x in (job.get("status") or {}).get("conditions") or []
+                          if x.get("status") == "True"}
+            if conditions & {"Complete", "Failed"}:
+                break
+            if self.clock() > deadline:
+                return self._job_end(c, name, False, f"Job {name} did not end in time")
+            if not any(s in c["steps"] for s in FORWARD) and (c.get("cancelled_by") or self.clock() > c["until_at"]):
+                # Before the Service moves, a Cancel or the run's end is not kept waiting for a Job:
+                # it ends by its own deadline, and the undo's Jobs put the standby back to 0.
+                return self._job_end(c, name, False, "left running: " + (
+                    f"cancelled by {c['cancelled_by']}" if c.get("cancelled_by") else f"past its end at {c['until']}"))
+            self.sleep(self.follow)
+        try:
+            output = self.kube.logs(namespace, name)
+        except Exception as e:  # noqa: BLE001 - judged without its lines
+            output = f"(no output: {type(e).__name__})"
+        lines = [line for line in output.splitlines()
+                 if line.startswith(("step: ", "verdict: ", "lost: ", "report: ", "changed: "))][-40:]
+        with self.lock:
+            c["lines"][name] = lines
+        if complete_is_enough:
+            return self._job_end(c, name, "Complete" in conditions, "" if "Complete" in conditions else "its Job failed")
+        said = verdict(output)
+        if "Failed" in conditions or said.split(" ", 1)[0] != wanted:
+            return self._job_end(c, name, False, said or "its Job failed with no verdict")
+        return self._job_end(c, name, True, said)
+
+    def _job_end(self, c: dict[str, Any], name: str, ok: bool, said: str) -> tuple[bool, str]:
+        with self.lock:
+            c["jobs"][name] = "done" if ok else "failed"
+            self._write()
+        return ok, said
+
+    # --- Each round
+
+    def tick(self) -> None:
+        """The need of each declared repository; a switch's declare pull request one step on."""
+        waiting = {}
+        for repository, d in self.declared().items():
+            try:
+                serving = self.declared_slot(d)
+                if serving not in d.slots:
+                    continue
+                standby = next(s for s in d.slots if s != serving)
+                images = {s: self._image(self.kube.workload(d.namespace, "deployment", d.slots[s]["keycloak"]) or {})
+                          for s in d.slots}
+                versions = {s: self.version_of(repository, images[s]) for s in d.slots}
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: switch: {repository}: not read ({type(e).__name__})")
+                continue
+            if versions[standby] and versions[serving] and versions[standby] != versions[serving]:
+                waiting[repository] = {"unit": d.unit, "summary": (
+                    f"Keycloak {versions[standby]} waits in slot {standby}; slot {serving} serves {versions[serving]}. "
+                    f"Switch it in the console's Jobs area ({self.site}).")}
+        self.waiting = waiting
+        try:
+            self.declare_step()
+        except Exception as e:  # noqa: BLE001 - looked at again next time
+            self.log(f"convergence: switch: declare: {type(e).__name__}: {e}")
+
+    def loop(self, stop: threading.Event, every: float = 60.0) -> None:  # pragma: no cover - the pod's thread
+        while not stop.wait(every):
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: switch: {type(e).__name__}: {e}")
+
+    # --- What the page shows
+
+    def view_one(self, c: dict[str, Any]) -> dict[str, Any]:
+        return {k: c[k] for k in ("id", "repository", "unit", "by", "reason", "at", "until", "ended_at", "state", "from",
+                                   "to", "versions", "seeded_at", "lost", "why", "pull", "freeze") if k in c} | {
+            "kind": KIND, "steps": {k: dict(v) for k, v in c["steps"].items()}, "jobs": dict(c["jobs"]),
+            "lines": {k: list(v) for k, v in c["lines"].items()}, "cancelled": bool(c.get("cancelled_by")),
+            "forward": any(s in c["steps"] for s in FORWARD)}
+
+    def view(self) -> dict[str, Any]:
+        declared = self.declared()
+        with self.lock:
+            return {"declared": {r: {"unit": d.unit, "max_minutes": d.max_minutes, "slots": sorted(d.slots)}
+                                 for r, d in declared.items()},
+                    "waiting": dict(self.waiting),
+                    "current": self.view_one(self.current) if self.current else None,
+                    "ended": [self.view_one(c) for c in reversed(self.ended[-20:])], "problem": self.problem}
+
+    def job(self) -> dict[str, Any]:
+        """The job as the catalogue lists it."""
+        view = self.view()
+        declared, current = view["declared"], view["current"]
+        blocked = ("" if declared else f"No state repository declares a switch ({FILE}).") or (
+            f"Switch {current['id']} is not over: wait for it, or end it." if current else "")
+        options = [{"value": r, "label": d["unit"], "max": {}} for r, d in sorted(declared.items())]
+        return {"id": JOB, "title": "Switch Keycloak to the other slot", "area": "jobs", "permission": PERMISSION,
+                "help": "Copies the frozen database to the standby slot, lets its Keycloak migrate the copy, compares "
+                        "the two, and moves sign-in there. Before the move, any failure puts everything back.",
+                "words": ["slot", "keycloak", "upgrade", "switch", "auth"], "care": "danger", "cancel": "undoes",
+                "when": "", "next": "", "blocked": blocked,
+                "asks": [{"name": "repository", "kind": "choice", "label": "Of", "help": "", "options": options},
+                         {"name": "reason", "kind": "text", "label": "Why", "max": 200,
+                          "help": "One line, kept in the journal and in release-state's pull request."}],
+                "question": {"title": "Switch {repository} to the other slot?", "confirm": "Switch",
+                             "lines": ["Account changes are frozen for the whole switch (an hour at most); sign-in "
+                                       "goes on.",
+                                       "Accounts made while it runs are lost by the switch: the page counts them.",
+                                       "Until the Service moves you can cancel, and the standby goes back to 0. "
+                                       "From then on it goes forward.",
+                                       "The old slot stays as it is until the next deploy: that is the way back."],
+                             "note": "The journal says why: {reason}"}}
+
+    def end(self, switch_id: str, by: str) -> None:
+        """A person's word that what a stuck switch left is put right by hand: it ends, so the next can start."""
+        with self.lock:
+            c = self.current
+            if c is None or c["id"] != switch_id or c["state"] not in ("stuck", "undo-failed"):
+                raise Refused("only a stuck switch is ended by hand")
+            c["ended_by"] = by
+        self._end(c, "ended")
+
+
+KIND = "switch"
+JOB = "switch.start"
+PERMISSION = "maintenance-operate"
+NAMES = {"freeze": "Freeze account changes", "seed": "Copy the database to the standby",
+         "migrate": "Start the standby's Keycloak (it migrates the copy)", "judge": "Compare the two slots",
+         "realm": "Run the realm job on the standby, compare again", "switch": "Move Service keycloak",
+         "serve-back": "Move Service keycloak back", "archive": "See the new slot archive",
+         "declare": "Record the slot in release-state", "unfreeze": "Unfreeze", "undo": "Put the standby back to 0"}
+RUN = {"switching": ("running", "Switching"), "declare-pending": ("running", "Switched: release-state's pull request "
+                                                                             "is not merged yet"),
+       "stuck": ("failed", "Stuck: it can't go back from here; put right what it says, then end it"),
+       "undo-failed": ("failed", "Not put back: put right what it says, then end it"),
+       "switched": ("done", "Switched"), "failed": ("failed", "Failed, put back"), "cancelled": ("stopped", "Cancelled"),
+       "ended": ("failed", "Ended by hand")}
+STEP_STATES = {"done": "done", "undone": "done", "started": "running", "pending": "running", "waiting": "running",
+               "failed": "failed"}
+
+
+def run_of(c: dict[str, Any]) -> dict[str, Any]:
+    """A switch as the console shows it among the runs (operations.py), from Switches.view_one."""
+    state, step = RUN[c["state"]]
+    steps = [{**v, "name": NAMES.get(k, k), "state": STEP_STATES.get(v["state"], "running")} for k, v in c["steps"].items()]
+    if c["state"] == "switching":
+        now = next((s for s in reversed(steps) if s["state"] == "running"), None)
+        step = now["name"] if now else step
+        step = f"Cancelling: {step}" if c["cancelled"] else step
+    can = []
+    if c["state"] == "switching" and not c["forward"] and not c["cancelled"]:
+        can.append({"do": "cancel", "title": "Cancel"})
+    if c["state"] == "declare-pending" and c["steps"].get("declare", {}).get("state") == "failed":
+        can.append({"do": "declare", "title": "Declare again"})
+    if c["state"] in ("stuck", "undo-failed"):
+        can.append({"do": "end", "title": "It is put right: end it"})
+    lost = f"Lost by the switch: {c['lost']}. " if c.get("lost") else ""
+    versions = c.get("versions") or {}
+    note = (f"Slot {c['from']} ({versions.get(c['from']) or '?'}) to slot {c['to']} ({versions.get(c['to']) or '?'}). "
+            f"{lost}A deploy ends the way back to slot {c['from']}.")
+    return {"id": f"{KIND}:{c['id']}", "kind": KIND, "area": "jobs", "permission": PERMISSION, "action": JOB,
+            "about": [c["repository"]], "title": f"Switch of {c['unit']}", "state": state, "step": step,
+            "steps": steps, "by": c["by"], "reason": c["reason"], "since": c["at"], "expected_end": c["until"],
+            "ended_at": c.get("ended_at"), "why": c.get("why", ""), "note": note,
+            "journal": (c.get("pull") or {}).get("url") or "/switches", "can": can}
+
+
+def _taken(c: dict[str, Any]) -> str:
+    return f"switch {c['id']} is recording the new slot in the same file: try again in a minute or two"
+
+
+def _body(c: dict[str, Any], d: Declaration, site: str) -> str:
+    reason = c["reason"].replace("`", "'")
+    return (f"The slot switch `{c['id']}`, started in the console by `{c['by']}`, moved Service keycloak of "
+            f"`{d.namespace}` from slot {c['from']} to slot {c['to']} ({site}).\n\nWhy: `{reason}`\n\n"
+            f"This records it, so that the repository's deploys render the slot that serves; until it merges they "
+            f"refuse. It changes `{d.variable}` alone, and the engine merges it once its checks pass.\n")
+
+def realm_copy(live: dict[str, Any], name: str, url: str) -> dict[str, Any]:
+    """The live realm Job, as a new Job against the candidate (review AU5): its own account and
+    secrets, KEYCLOAK_URL the candidate's Service, the import cache off (config-cli skips an import
+    whose checksum the seeded copy holds), labelled freezer (the frozen NetworkPolicy admits it), and
+    without what Kubernetes added or the deploy's run-on-deploy label (sustenaut-deploy would delete it)."""
+    spec = json.loads(json.dumps((live.get("spec") or {}).get("template") or {}))
+    labels = {k: v for k, v in (spec.get("metadata") or {}).get("labels", {}).items()
+              if k not in ("controller-uid", "batch.kubernetes.io/controller-uid", "job-name",
+                           "batch.kubernetes.io/job-name", "sustenaut.eu/run-on-deploy")}
+    spec["metadata"] = {"labels": {**labels, **LABELS}}
+    for container in (spec.get("spec") or {}).get("containers") or []:
+        env = [e for e in container.get("env") or [] if e.get("name") not in ("KEYCLOAK_URL", "IMPORT_CACHE_ENABLED")]
+        container["env"] = [*env, {"name": "KEYCLOAK_URL", "value": url}, {"name": "IMPORT_CACHE_ENABLED", "value": "false"}]
+    return {"apiVersion": "batch/v1", "kind": "Job",
+            "metadata": {"name": name, "namespace": (live.get("metadata") or {}).get("namespace", ""),
+                         "labels": {"app.kubernetes.io/managed-by": "convergence-engine"}},
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": JOB_SECONDS, "ttlSecondsAfterFinished": 86400,
+                     "template": spec}}

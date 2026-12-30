@@ -83,6 +83,7 @@ class Engine:
         self.journals = journals  # the walks storage holds, shown until a round walks a service
         self.more_facts: Any = None  # drills.py's states: what a walk sends to observability besides its needs
         self.freezes: Any = None  # freezes.py, set by main: a frozen unit is neither fulfilled nor run
+        self.switches: Any = None  # switches.py, set by main: its need when a standby's Keycloak waits
         self.status = Status()
         self.started = clock()
         self._running = threading.Lock()
@@ -239,6 +240,8 @@ class Engine:
         for document in result.documents:
             if self.freezes is not None:  # a frozen unit's skip_needs read "skipped", never drift (freezes.py)
                 self.freezes.overlay(service.repository, document)
+            if getattr(self, "switches", None) is not None:  # a standby on another Keycloak version waits for a switch (switches.py)
+                self.switches.overlay(service.repository, document)
             counts = document.get("summary", {})
             said = ", ".join(f"{counts[s]} {s}" for s in ("ready", "missing", "drift", "blocked", "unknown", "skipped")
                              if counts.get(s))

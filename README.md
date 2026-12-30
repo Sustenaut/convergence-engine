@@ -106,7 +106,7 @@ Open without the sign-in, for callers with a bearer token (oauth2-proxy's
 | `/console/access` and below | what every `/access` path answers, as JSON, for the console's server with the signed-in person's token: open to the whole team, and a controller is who the access config names while the realm gives them `convergence` and `access-proposer` too (the token never says `controller`; this is the one permission read from a file and not from the token, until auth writes it into the console's tokens: Sustenaut/auth#75) |
 | `GET /console/jobs`, `POST /console/jobs/ID/start` | the jobs a person can start from the console, each with what it asks, its question, how careful to be, what Cancel does and when it runs by itself (`jobs/1`), and its start with checked values: a value a job does not ask for is refused (`catalogue.py`) |
 | `POST /console/jobs/ID/question` | for a job with `asks_first`, whose question depends on what is there now: the question for these values, naming each thing that would change, and `seen`, which its start sends back. A start after that changed is refused (`settings_changes.py`) |
-| `GET /console/jobs/runs`, `GET /console/jobs/runs/ID`, `POST /console/jobs/runs/ID/DO` | their runs, as `/operations` gives them, with what `/busy` says is open; one with all there is about it; and what a run may be asked now, each named in its `can` with what to `send`: `cancel`, `close`, `unfreeze`, `again`, `withdraw`, and for a check, a heal or a gate `approve`, `decline`, `stop`, `break-off` and `heal`. Approve sends the key of the plan that was shown, and another is refused. A gate for a group shows to its members alone (`requested.py`) |
+| `GET /console/jobs/runs`, `GET /console/jobs/runs/ID`, `POST /console/jobs/runs/ID/DO` | their runs, as `/operations` gives them, with what `/busy` says is open; one with all there is about it; and what a run may be asked now, each named in its `can` with what to `send`: `cancel`, `close`, `unfreeze`, `again`, `withdraw`, a switch's `declare` and `end`, and for a check, a heal or a gate `approve`, `decline`, `stop`, `break-off` and `heal`. Approve sends the key of the plan that was shown, and another is refused. A gate for a group shows to its members alone (`requested.py`) |
 | `GET /console/releases` | every package of the fleet (`packages/1`): its version, the changes that wait on main (`internal` ones apart, since they never release alone), the release wave that would take it and what goes before it, or that it is released by hand (one of several in its repository), the jobs that fit it, such as releasing it by itself (whatever it needs is due: it goes with the versions its lock names) or publishing a version again, and how publishing its newest version went (a run started by hand on GitHub's own page is not seen). Only governed, public repositories. A forecast from pubfleet's own graph: the wave's plan decides (`packages.py`) |
 | `GET /console/releases/approval`, `POST /console/releases/approval` | a release wave approved in the console by a person as themselves (`consents.py`). A wave that waits carries `approve` in its `can`; its press answers where to `go` on GitHub, which asks the person to authorise the App "Sustenaut console approvals" and sends them back to the console. POST takes GitHub's `{"code", "state"}` from there, once and within five minutes: the engine trades the code for the person's token, gives their approval of `release-wave` in that run, deletes the grant, and answers what became of it (`wave-approval/1`) with GitHub's own record. An older press that comes back late is answered with what became of that press; GET gives a person the outcome of their latest one again, and `round` (the used-up state) says which press an outcome is of. Journaled on head `convergence.wave-approvals`: address, login, wave. Offered only with the App's settings, and while the release squad has one member, which is read again before the approval |
 | `GET /console/repositories` | every repository of the state repositories' state.json (`repositories/1`): its settings there, as main has them (project, on the board, protected, governed, queued, deployed; of its variables only the names), who merges the nightly's update there, by pubfleet's own rule (`merged_by`: the nightly for its `setting` or since it only releases a `package`, a `person`, a person as it is `held` since a merge applies Terraform, `nobody` without one, or `unknown`), whether it is private, its version and last commit, and the jobs that fit it (`repository_settings.py`); how it stands (`standing.py`): the release board's `grades` with what each started from and what took letters off, null for one the board doesn't grade, and its `nightly`: the last nightly's job there (`running`, `failed`, `done`, or none) and the nightly's open pull requests |
@@ -466,6 +466,29 @@ head's row, with the `fact:` lines the operation printed, is journaled in storag
 `convergence.upgrade-checks`; an error is tried again the next night, and a person may ask any head
 again from its run page. The Job gets no GitHub token, so a declared repository must be public; a status
 GitHub refused is logged and recorded on the row (`status_not_set`).
+
+## The slot switch
+
+A state repository declares it in `switches.json` beside state.json (switches.py's docstring has the
+shape): a unit with two slots, each a Keycloak Deployment and a PostgreSQL StatefulSet, Service
+keycloak selecting the one that serves. A person with role `convergence` presses Switch in the console's
+Jobs area (`switch.start`); the engine freezes the unit's account changes for the whole run (the freeze
+names the switch, and its own Unfreeze and Cancel are refused while the switch runs), copies the
+serving database to the standby (`pgbackup-seed copy`, the declared pg-backup image), starts the
+standby's Keycloak so it migrates the copy, and judges: both slots recorded at once by the recorder's
+`switch.py judge` (accounts made since the seed are counted as lost), the copy's migration model, and
+the candidate's own log, read but never shown (a cluster of one member, ERROR lines counted by logger,
+no restart). Then the live realm Job's copy runs on the standby and it is judged again, Service
+keycloak moves (`switch.py serve`) and the public address's issuer and keys are read, ConfigMap slot
+moves (`switch.py archive`) and the new slot's wal-g sidecar must report a base backup, a release-state
+pull request changes the slot variable alone and is merged by the engine once `state / valid` passes,
+and the freeze ends. Every change is a Job in the unit's namespace, as the declared account, its pods
+labelled as freezers; the engine only reads. Before Service keycloak moves, a failure, a Cancel or the
+run's end puts the standby back to 0 replicas and unfreezes; from then on it goes forward, and what it
+cannot do leaves it stuck for a person, who ends it once it is put right. Each step is journaled in
+storage's head `convergence.switches`, and a restarted engine resumes at the first step not done,
+following any Job it had made. A standby whose image's Dockerfile names another Keycloak version gives
+the unit a `switch:<unit>` need, missing, until the switch.
 
 ## Live deploys
 

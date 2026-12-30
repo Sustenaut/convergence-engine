@@ -86,6 +86,23 @@ Feature: The admin freeze: a unit closed to changes while it is updated
     And the Job "unfreeze-f1-2" ends "Complete" saying "verdict: unfrozen"
     Then no freeze is current, the last ended "ended"
 
+  Scenario: A freeze a running switch holds lasts the switch's minutes, and refuses a person's Unfreeze and Cancel
+    Given Sustenaut/auth is frozen for 60 minutes by switch "s1", which runs
+    Then the freeze is "frozen" until "2026-12-21T13:00:00Z"
+    And the console shows the freeze with nothing to do, saying "Switch s1 holds it, and ends it."
+    When owner@example.eu unfreezes "f1"
+    Then the unfreeze is refused, saying "switch s1 holds this freeze: cancel the switch, or wait for it"
+    When owner@example.eu cancels the freeze "f1"
+    Then the unfreeze is refused, saying "switch s1 holds this freeze"
+    When the switch "s1" no longer runs
+    And owner@example.eu unfreezes "f1"
+    And the Job "unfreeze-f1-1" ends "Complete" saying "verdict: unfrozen"
+    Then no freeze is current, the last ended "ended"
+
+  Scenario: A freeze for longer than declared is refused unless a switch holds it
+    When owner@example.eu freezes Sustenaut/auth for 60 minutes because "long"
+    Then the freeze is refused, saying "lasts 1 to 30 minutes"
+
   Scenario: A restarted engine holds the lock again and follows the Job it made, never a second
     When owner@example.eu freezes Sustenaut/auth for 15 minutes, and the engine stops while its Job runs
     And the engine starts again, and the Job "freeze-f1" ends "Complete" saying "verdict: frozen until 2026-12-21T12:15:00Z"
