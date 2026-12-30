@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Mapping
+from typing import Any
 
 from .walker import PASSED
 
@@ -221,11 +222,41 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                 lambda url: links.resolve(url).ok, Ledger(plane, head=LIVE, name="live-deploy.json"))
     live.start()
     threading.Thread(target=live.loop, args=(stop,), daemon=True, name="live deploys").start()
+    from integrations.calls import Request
+
+    from .ownpull import OwnPulls
+    from .switches import HEAD as SWITCHES, Switches
+
+    def file_of(github: Any) -> Any:
+        """A repository's file at a commit, read with the rounds' token (the switch reads auth's Dockerfile)."""
+        import base64
+        from urllib.parse import quote
+
+        def read(repository: str, path: str, ref: str) -> str:
+            found = github.call(github.read_token(), "GET", f"/repos/{repository}/contents/{quote(path)}?ref={quote(ref)}")
+            return base64.b64decode((found or {}).get("content") or "").decode("utf-8")
+        return read
+
+    def public(url: str) -> object:
+        """A public address's JSON, read as anyone would (web.links): the switch's look after the Service moved."""
+        answer = caller.call("web.links", "resolve", Request("GET", url, {}, repeatable=True))
+        if not answer.ok:
+            raise RuntimeError(f"HTTP {answer.status}")
+        return answer.json()
+    # The slot switch (switches.json): the standby seeded, migrated, judged, and made to serve.
+    switches = Switches(engine, changes, freezes, Kubectl(base), OwnPulls(proposals.github),
+                        Ledger(plane, head=SWITCHES, name="switch.json"), file=file_of(proposals.github), public=public,
+                        site=s.site)
+    freezes.running = switches.running
+    engine.switches = switches
+    switches.start()
+    threading.Thread(target=switches.loop, args=(stop,), daemon=True, name="switches").start()
     return create_app(engine, walks, approvals, callers, site=s.site, console=s.console, runs=runs,
                       proposals=proposals, removals=removals, changes=changes, upgrades=upgrades, audits=audits,
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
                       freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents,
-                      settings=setting, standing=standing, drills=drills, live=live, wholes=wholes)
+                      settings=setting, standing=standing, drills=drills, live=live, wholes=wholes,
+                      switches=switches)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

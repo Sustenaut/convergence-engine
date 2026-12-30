@@ -1043,3 +1043,35 @@ def job_refused(world: World, status: str, why: str) -> None:
 @then(parsers.parse('the answer is 409, refused beginning "{why}"'))
 def job_refused_beginning(world: World, why: str) -> None:
     assert world.answer.status_code == 409 and world.answer.json()["refused"].startswith(why)
+
+
+# --- A freeze a switch holds (switches.py)
+
+@given(parsers.parse('Sustenaut/auth is frozen for {minutes:d} minutes by switch "{switch_id}", which runs'))
+def frozen_by_switch(world: World, minutes: int, switch_id: str) -> None:
+    world.running = {switch_id}
+    world.freezes.running = lambda s: s in world.running
+    world.kube.ends["freeze-f1"] = ("Complete", "verdict: frozen")
+    world.freezes.use_threads = False
+    world.freezes.freeze(AUTH, minutes, f"switch {switch_id}", "owner@example.eu", owner=switch_id, most=60)
+    world.freezes.use_threads = True
+
+
+@when(parsers.parse('{by} cancels the freeze "{freeze_id}"'))
+def cancels_freeze(world: World, by: str, freeze_id: str) -> None:
+    try:
+        world.freezes.cancel("freeze", freeze_id, by)
+    except Refused as e:
+        world.refused = str(e)
+
+
+@when(parsers.parse('the switch "{switch_id}" no longer runs'))
+def switch_ended(world: World, switch_id: str) -> None:
+    world.running.discard(switch_id)
+
+
+@then(parsers.parse('the console shows the freeze with nothing to do, saying "{text}"'))
+def held_freeze_shown(world: World, text: str) -> None:
+    from convergence import operations
+    run = operations.of_freeze(world.freezes.view_one(world.freezes.current))
+    assert run["can"] == [] and run["note"] == text, run

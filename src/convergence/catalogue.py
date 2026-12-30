@@ -46,7 +46,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, drills, fleetruns, operations, packages, repojobs, requested, services, settings_changes, whole_waves
+from . import callers, drills, fleetruns, operations, packages, repojobs, requested, services, settings_changes, switches, whole_waves
 from .approvals import REASONS
 from .dispatches import OPEN
 from .freezes import Refused
@@ -197,6 +197,9 @@ def document(of: operations.Sources) -> dict[str, Any]:
         jobs.append(of.settings.job())
     if of.wholes is not None:
         jobs.append(of.wholes.job())
+    if of.switches is not None:
+        jobs.append(of.switches.job())
+        wrong.append(of.switches.problem)
     return {"format": FORMAT, "jobs": jobs, "problem": " ".join(w for w in wrong if w)}
 
 
@@ -380,6 +383,9 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return whole_wave(body.get("seen"), by, request)
             if id_.startswith(repojobs.PREFIX):
                 return begun(repository_job(id_, values, by), request)
+            if id_ == switches.JOB:
+                made = sources.switches.switch(values["repository"], values["reason"], by)
+                return begun(f"{switches.KIND}:{made['id']}", request)
             ask = freezes.open_window if id_ == "window.open" else freezes.freeze
             made = ask(values["repository"], values["minutes"], values["reason"], by)
         except Refused as e:
@@ -406,6 +412,10 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return begun(press(run, do, body, request), request)
             if kind == settings_changes.KIND:
                 sources.settings.withdraw(ref, by)
+                return begun(id_, request)
+            if kind == switches.KIND:
+                {"cancel": sources.switches.cancel, "declare": sources.switches.declare_again,
+                 "end": sources.switches.end}[do](ref, by)
                 return begun(id_, request)
             if kind == repojobs.KIND:
                 with sources.repository_jobs.lock:
