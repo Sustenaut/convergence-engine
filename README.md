@@ -486,8 +486,11 @@ and the freeze ends. Every change is a Job in the unit's namespace, as the decla
 labelled as freezers; the engine only reads. Step 0 refuses unless both slots' Keycloak versions can
 be read from their Dockerfiles. Until Service keycloak reads the new slot and the public address
 answers, a failure, a Cancel or the run's end goes back: Service keycloak to the old slot if it was
-being moved, every Job left running waited for, the standby to 0 replicas and read back so, then the
-freeze ended. Going back is journaled before its first Job, so a restarted engine goes on going back.
+being moved, every Job that may still act waited for first, the standby to 0 replicas and read back
+so, then the freeze ended. Going back is journaled before its first Job, so a restarted engine goes on
+going back; an error in it leaves the switch `undo-failed` (or `stuck` while the Service may still
+serve the new slot), holding nothing, and says what to put right by hand. A read of the cluster that
+fails is asked again twice before it counts.
 A Cancel is refused once the move has begun; it and the move's start take one lock. From the move on
 it goes forward: a failed archive or unfreeze is red and says what to do by hand, the declaration goes
 on, and what it cannot do leaves it stuck for a person, who ends it once it is put right (its pull

@@ -60,6 +60,7 @@ class Kube:
                          '{"fact": "wal_archive", "slot": "b", "last_backup": "2026-12-30T10:10:00Z", "failed_count": 9}')
         self.hooks: dict[str, Callable[[], None]] = {}
         self.slow: dict[str, int] = {}  # Job name -> looks for which it still runs
+        self.fail_reads: dict[str, int] = {}  # Job name -> reads of it that fail first
         self.pinned: set[str] = set()  # workloads a scale does not move
         self.refuse_service_after_move = False
         self.refuse_service = self.refuse_workload = self.no_pod = self.no_postgres_pod = False
@@ -100,6 +101,9 @@ class Kube:
             return None
         if name in self.hooks:
             self.hooks.pop(name)()
+        if self.fail_reads.get(name):
+            self.fail_reads[name] -= 1
+            raise RuntimeError("kubectl get job: the server is currently unable to handle the request")
         if self.slow.get(name):
             self.slow[name] -= 1
             return {"status": {}}
@@ -1135,3 +1139,23 @@ def pull_closed(world: World) -> None:
 @then("the switch was not cancelled")
 def not_cancelled(world: World) -> None:
     assert not world.last().get("cancelled_by") and not world.refused
+
+
+@given(parsers.parse('reading the Job "{name}" fails {n:d} times'))
+def fail_reads(world: World, name: str, n: int) -> None:
+    world.kube.fail_reads[name] = n
+
+
+@given(parsers.parse('reading the Job "{name}" always fails'))
+def fail_always(world: World, name: str) -> None:
+    world.kube.fail_reads[name] = 10**6
+
+
+@when("the switch's end passes")
+def end_passes(world: World) -> None:
+    world.now += 2 * 3600
+
+
+@then(parsers.parse('the last switch says "{text}" once'))
+def says_once(world: World, text: str) -> None:
+    assert world.last().get("why", "").count(text) == 1, world.last().get("why")

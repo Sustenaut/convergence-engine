@@ -502,3 +502,66 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
       Then the switch is "declare-pending" from "a" to "b"
       And the switch's step "archive" is "failed"
       And the current switch says "run `switch.py archive b` by hand, as account switch"
+
+  Rule: Going back waits for every Job that may still act, and an error in it leaves the switch to a person (review AZ1, AZ2)
+
+    Scenario: A read of a Job that fails once is asked again, and the switch goes on
+      Given reading the Job "up-keycloak-s1" fails 1 times
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the switch is "declare-pending" from "a" to "b"
+
+    Scenario: A Job that can't be read ends the run, and going back waits for it before the standby goes to 0
+      Given reading the Job "up-keycloak-s1" fails 3 times
+      And the Job "up-keycloak-s1" takes 2 looks
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then no switch is current, the last ended "failed"
+      And the last switch says "the server is currently unable to handle the request"
+      And the standby is at 0 replicas
+
+    Scenario: A restart past the switch's end waits for the Job that was running before the standby goes to 0
+      Given the Job "up-keycloak-s1" takes 2 looks
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops while "up-keycloak-s1" runs
+      And the switch's end passes
+      And the engine starts again
+      Then no switch is current, the last ended "failed"
+      And the last switch says "past its end"
+      And the standby is at 0 replicas
+      And the Job "up-keycloak-s1" was made once
+
+    Scenario: A read while going back that fails once is asked again
+      Given the Job "judge-s1" will end "Failed" saying "verdict: failed: x"
+      And reading the Job "down-keycloak-s1" fails 2 times
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then no switch is current, the last ended "failed"
+
+    Scenario: A read while going back that never succeeds leaves the switch undo-failed, holding nothing
+      Given the Job "judge-s1" will end "Failed" saying "verdict: failed: x"
+      And reading the Job "down-keycloak-s1" always fails
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the switch is "undo-failed" from "a" to "b"
+      And the current switch says "going back stopped (RuntimeError: kubectl get job"
+      And the current switch says "put the standby back to 0 by hand, and Unfreeze"
+      And the switch no longer holds its freeze
+      When owner@example.eu ends the switch "s1"
+      Then no switch is current, the last ended "ended"
+
+    Scenario: A read of the Service's way back that never succeeds leaves the switch stuck
+      Given the public address does not answer for realm "family"
+      And reading the Job "serve-back-s1" always fails
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the switch is "stuck" from "a" to "b"
+      And the current switch says "and Service keycloak on slot a by hand"
+
+    Scenario: A failed unfreeze after a failed archive keeps both in the switch's why
+      Given the Job "archive-s1" will end "Failed" saying "verdict: failed: forbidden"
+      And the freeze will not unfreeze
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the current switch says "run `switch.py archive b` by hand"
+      And the current switch says "did not end: Unfreeze it in the console"
+
+    Scenario: A restart after the Service went back says so once
+      Given the public address does not answer for realm "family"
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0", and the engine stops while "down-keycloak-s1" runs
+      And the engine starts again
+      Then no switch is current, the last ended "failed"
+      And the last switch says "so Service keycloak serves slot a again" once

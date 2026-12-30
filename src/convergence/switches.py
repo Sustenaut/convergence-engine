@@ -72,6 +72,7 @@ FILE = "switches.json"
 HEAD = "convergence.switches"
 KEEP = 50
 FOLLOW = 2.0
+MISSES = 3  # a read of the cluster that fails this many times in a row, `follow` seconds apart, is an error
 JOB_SECONDS = 1800  # a scale waits for a Keycloak's migration; a seed copies the database
 SCRIPT = "/recorder/switch.py"
 SEED = "pgbackup-seed"
@@ -458,13 +459,20 @@ class Switches:
                 c["back"] = why  # journaled before the first Job of going back (review AX1)
             self._write()
         if c["state"] != "stuck":
-            self._undo(c, d)
+            try:
+                self._undo(c, d)
+            except Exception as e:  # noqa: BLE001 - left for a person, never held (review AZ2)
+                self._undo_broke(c, d, f"{type(e).__name__}: {e}")
 
     def _undo(self, c: dict[str, Any], d: Declaration) -> None:
         """Before the Service's move was done: Service keycloak back on the old slot if it was being
         moved, every Job left running waited for, the standby back to 0 and read back so, then the
         freeze ended. Each of its Jobs is waited for to its end (review AX2)."""
-        if "switch" in c["steps"]:
+        for name, state in list(c["jobs"].items()):
+            if state in ("running", "left"):  # a Job that may still act: a late up-keycloak sets 1, a late serve
+                # moves the Service; each is waited for before anything is put back (review AZ1)
+                self._follow(c, d.namespace, name, "", complete_is_enough=True, leave=False)
+        if "switch" in c["steps"] and "serve-back" not in c["steps"]:
             ok, said = self._recorder(c, d, f"serve-back-{c['id']}", ["serve", c["from"]], "serving", leave=False)
             if not ok or self._serves(d) != c["from"]:
                 with self.lock:  # the Service may serve the candidate: a person sees to it
@@ -476,9 +484,6 @@ class Switches:
             with self.lock:
                 c["why"] += f", so Service keycloak serves slot {c['from']} again"
             self._step("serve-back", "done", f"Service keycloak selects slot {c['from']} again")
-        for name, state in list(c["jobs"].items()):
-            if state == "left":  # a Job that may still act: an up-keycloak whose pod starts late sets 1
-                self._follow(c, d.namespace, name, "", complete_is_enough=True, leave=False)
         problems = []
         standby = c["to"]
         if any(s in c["steps"] for s in ("seed", "migrate")):
@@ -488,8 +493,8 @@ class Switches:
                 if not ok:
                     problems.append(f"{d.slots[standby][kind]} not back to 0: {said}")
             for kind, what in (("keycloak", "deployment"), ("postgres", "statefulset")):
-                replicas = int(((self.kube.workload(d.namespace, what, d.slots[standby][kind]) or {}).get("spec") or {})
-                               .get("replicas") or 0)
+                workload = self._read(lambda: self.kube.workload(d.namespace, what, d.slots[standby][kind]))
+                replicas = int(((workload or {}).get("spec") or {}).get("replicas") or 0)
                 if replicas and not any(d.slots[standby][kind] in p for p in problems):
                     problems.append(f"{d.slots[standby][kind]} reads {replicas} replica(s), not 0")
         self._step("undo", "failed" if problems else "done", "; ".join(problems))
@@ -502,10 +507,33 @@ class Switches:
                 return
         self._end(c, "cancelled" if c.get("cancelled_by") else "failed")
 
+    def _undo_broke(self, c: dict[str, Any], d: Declaration, why: str) -> None:
+        """An error while going back: the switch is left for a person to put right and end, and holds
+        nothing: `stuck` while the Service may serve the candidate, else `undo-failed` (review AZ2)."""
+        self.log(f"convergence: switch {c['id']}: going back: {why}")
+        with self.lock:
+            moved = "switch" in c["steps"] and c["steps"].get("serve-back", {}).get("state") != "done"
+            c["state"] = "stuck" if moved else "undo-failed"
+            c["why"] += f"; going back stopped ({why}): put the standby back to 0"
+            if moved:
+                c["why"] += f" and Service keycloak on slot {c['from']}"
+            c["why"] += " by hand, and Unfreeze"
+            self._write()
+
+    def _read(self, read: Callable[[], Any]) -> Any:
+        """One read of the cluster, asked again after a failure; the last failure raised after MISSES."""
+        for missed in range(1, MISSES + 1):
+            try:
+                return read()
+            except Exception:  # noqa: BLE001 - asked again, then raised
+                if missed == MISSES:
+                    raise
+                self.sleep(self.follow)
+
     def _serves(self, d: Declaration) -> str:
         """The slot Service keycloak selects now, or "" when it can't be read."""
         try:
-            service = self.kube.service(d.namespace, "keycloak") or {}
+            service = self._read(lambda: self.kube.service(d.namespace, "keycloak")) or {}
         except Exception:  # noqa: BLE001 - read as no slot
             return ""
         return str(((service.get("spec") or {}).get("selector") or {}).get(SLOT_KEY, ""))
@@ -748,9 +776,10 @@ class Switches:
         if self._end_freeze(c):
             self._step("unfreeze", "done")
         else:  # red, and the declaration goes on (review AX5): the switch no longer holds the freeze
-            with self.lock:
-                c["why"] = f"the freeze {c['freeze']} did not end: Unfreeze it in the console"
-            self._step("unfreeze", "failed", c["why"])
+            said = f"the freeze {c['freeze']} did not end: Unfreeze it in the console"
+            with self.lock:  # after a failed archive's why, not over it
+                c["why"] = f"{c['why']}; {said}" if c.get("why") else said
+            self._step("unfreeze", "failed", said)
         with self.lock:  # the declare step's pull request is merged by tick, from now on
             c["state"] = "declare-pending"
             self._write()
@@ -843,7 +872,7 @@ class Switches:
             c["jobs"][name] = "running"
             self._write()
         while True:
-            job = self.kube.job(namespace, name)
+            job = self._read(lambda: self.kube.job(namespace, name))
             if job is None:
                 return self._job_end(c, name, False, f"Job {name} is gone")
             conditions = {x.get("type") for x in (job.get("status") or {}).get("conditions") or []
