@@ -119,7 +119,7 @@ def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
     path, _, query = rest.partition("?")
     shas = [sha for sha, _ in found.history]
     if path == "deployments":
-        return [r for r in found.records if query.startswith(f"task={r['task'].replace(':', '%3A')}&")][:30]
+        return [r for r in found.records if query.startswith(f"environment=main&task={r['task'].replace(':', '%3A')}&")][:30]
     if path.startswith("deployments/"):
         state = next(r["state"] for r in found.records if str(r["id"]) == path.split("/")[1])
         return [{"id": 1, "state": "in_progress"}, *([{"id": 2, "state": state}] if state != "in_progress" else [])]
@@ -542,6 +542,7 @@ def deploy_is(world: SimpleNamespace, name: str, state: str) -> None:
 
 
 @given(parsers.parse('"{name}" has a unit that was walked'))
+@when(parsers.parse('"{name}" has a unit that was walked'))
 def walked(world: SimpleNamespace, name: str) -> None:
     world.engine.status = SimpleNamespace(services={f"{OWNER}/{name}": SimpleNamespace(
         repository=f"{OWNER}/{name}", last=None, units=[name], failure="", tried_at="")}, problem="")

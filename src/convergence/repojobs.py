@@ -49,6 +49,7 @@ UNREAD = 6 * 3600.0  # after so long without the deployment records a going back
 SUBJECT = 60  # characters of a commit's first line in its option
 Place = tuple[str, Seen, dict[str, Any]]  # a repository, what was seen of it, and one job of it
 UNRECORDED = "The run ended, and no deploy of it is recorded: a newer going back, or a newer end of one, came first."
+UNREADABLE = "The deploy records could not be read, so how it went is not known."
 MOVED = "{name}'s main is at {now} now, not at {then}. Look at what would be started, and ask again."
 
 
@@ -217,14 +218,14 @@ class RepositoryJobs(Dispatches):
             waiting = [row for row in self.rows if row["state"] in OPEN and row.get("proof", {}).get("run")]
         for row in waiting:
             proof, slug = row["proof"], "/".join(row["workflow"].split("/", 2)[:2])
+            why = ""
             try:
                 went = outcome(self.repositories.look_at_deploys(slug), proof["commit"], proof["since"])
             except Exception as e:  # noqa: BLE001 - looked at again next time
                 said.append(f"{row['run']}: its deploy could not be read ({type(e).__name__})")
                 if now - epoch(row["at"]) < UNREAD:
                     continue
-                went = "none"
-            why = ""
+                went, why = "failure", UNREADABLE
             if went in ("open", "none") and proof["run"] != "success":
                 went = proof["run"]
             elif went == "open":

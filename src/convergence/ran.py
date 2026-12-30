@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from pubdeploy import records
 
+RECORD = "main"  # the environment k8s-deploy.yml records in, where its caller names no other
 KEPT = 30  # how many of a unit's newest records are read
 OFFERED = 5
 OPEN = ("in_progress", "queued", "pending")  # the states a deploy can still leave
@@ -40,6 +41,7 @@ class Version:
 class Ran:
     """One service, as its records were at the last look."""
     now: Version | None = None  # what its newest deploy put there, None before the first record
+    state: str = ""  # how that deploy ended, or one of OPEN while it goes on
     known: bool = False  # that deploy ended well, so it is what runs
     held: Version | None = None  # what it went back to and is held at, since when
     brings: str = ""  # while held: what deploying main again would bring, such as "14 merges"
@@ -61,7 +63,8 @@ class Reader:
         deploys: dict[str, list[tuple[records.Deploy, str]]] = {}
         holds = []
         for _directory, unit in lines:
-            found = records.read(self.get(f"/repos/{slug}/deployments?task={quote(f'deploy:{unit}')}&per_page={KEPT}"))
+            found = records.read(self.get(f"/repos/{slug}/deployments?environment={RECORD}&task={quote(f'deploy:{unit}')}"
+                                          f"&per_page={KEPT}"))
             if found.deploys:
                 deploys[unit] = [(d, self._ended(slug, d.id)) for d in found.deploys]
                 holds += [found.held] if found.held else []
@@ -71,7 +74,7 @@ class Reader:
         known = all(each[0][1] == "success" and each[0][0].commit == newest[0].commit for each in deploys.values())
         directories = sorted({directory for directory, unit in lines if unit in deploys})
         held = max(holds, key=lambda d: d.id, default=None)
-        return Ran(self._version(slug, newest[0]), known, self._version(slug, held) if held else None,
+        return Ran(self._version(slug, newest[0]), newest[1], known, self._version(slug, held) if held else None,
                    self._brings(slug, held.commit, main) if held else "",
                    tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "")), deploys)
 

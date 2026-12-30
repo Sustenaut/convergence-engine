@@ -58,7 +58,7 @@ Feature: A service goes back to an earlier version, and is held there
       When the engine looks again
       And the console lists the jobs of repositories
       Then "repository.go-back" offers "ddddddd Paint it, ccccccc Open late" for "commit"
-      And the service "shop" says of what it runs '{"now": "eeeeeeee", "known": false, "last": "dddddddd", "held": null, "brings": ""}'
+      And the service "shop" says of what it runs '{"now": "eeeeeeee", "state": "failed", "known": false, "last": "dddddddd", "held": null, "brings": ""}'
 
     Scenario: No further back than the service says it can
       Given nobody takes "shop" back to before "cccccccc"
@@ -111,7 +111,7 @@ Feature: A service goes back to an earlier version, and is held there
       And the newest deploy of "shop" is now "success"
       And the engine looks again
       Then GitHub was asked 4 time
-      And the service "shop" says of what it runs '{"now": "eeeeeeee", "known": true, "last": "eeeeeeee", "held": null, "brings": ""}'
+      And the service "shop" says of what it runs '{"now": "eeeeeeee", "state": "done", "known": true, "last": "eeeeeeee", "held": null, "brings": ""}'
 
     Scenario: A service whose deploys can't go back says nothing of it
       Given "tool" has a unit that was walked
@@ -135,7 +135,7 @@ Feature: A service goes back to an earlier version, and is held there
       And "repository.deploy-main" asks "repository, commit"
       And "repository.deploy-main" offers "eeeeeee Sell more (brings 2 merges)" for "commit"
       And "repository.go-back" offers "ddddddd Paint it" for "commit"
-      And the service "shop" says of what it runs '{"now": "cccccccc", "known": true, "last": "cccccccc", "held": "cccccccc", "brings": "2 merges"}'
+      And the service "shop" says of what it runs '{"now": "cccccccc", "state": "done", "known": true, "last": "cccccccc", "held": "cccccccc", "brings": "2 merges"}'
 
     Scenario: More than GitHub lists at once
       Given "shop" merged 300 more
@@ -182,6 +182,9 @@ Feature: A service goes back to an earlier version, and is held there
         | dddddddd | d      | in_progress | hold |
       And GitHub's run of it is "in_progress"
       Then the run is "Take shop back to ddddddd", "running": "Running on GitHub"
+      When "shop" has a unit that was walked
+      And the engine looks again
+      Then the service "shop" says of what it runs '{"now": "dddddddd", "state": "running", "known": false, "last": "eeeeeeee", "held": "dddddddd", "brings": "1 merge"}'
       When GitHub's run of it ended "success"
       Then the run is "Take shop back to ddddddd", "running": "Running on GitHub"
       When the newest deploy of "shop" is now "success"
@@ -223,6 +226,7 @@ Feature: A service goes back to an earlier version, and is held there
       When 7 hours pass
       And the engine follows its runs
       Then the run is "Take shop back to ddddddd", "failed": "Failed"
+      And the run says why: "The deploy records could not be read, so how it went is not known."
 
     Scenario: It starts beside a deploy that runs, but not beside itself
       When the console starts "repository.deploy-again" with "repository=Sustenaut/shop shop, commit=eeeeeeee"

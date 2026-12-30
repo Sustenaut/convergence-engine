@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 
 from . import requested
 from .approvals import fulfillable
-from .ran import Ran, Version
+from .ran import OPEN, Ran, Version
 
 PREFIX = "/console/services"
 
@@ -69,11 +69,12 @@ def _jobs(approvals: Any, repository: str, document: dict[str, Any]) -> list[dic
 
 def _runs(ran: Ran) -> dict[str, Any]:
     """What the units run, `known` only when their newest deploy ended well; else `last` is the last
-    version known to work. `held` is what they are held at, and `brings` what main has more."""
+    version known to work, and `state` tells one that still goes on (`running`) from one that `failed`. `held` is what they are held at, and `brings` what main has more."""
     def shown(version: Version | None) -> dict[str, str] | None:
         return {"commit": version.commit, "subject": version.subject, "at": version.at} if version else None
+    state = "" if ran.now is None else "running" if ran.state in OPEN else "done" if ran.known else "failed"
     last = ran.now if ran.known else ran.versions[0] if ran.versions else None
-    return {"now": shown(ran.now), "known": ran.known, "last": shown(last), "held": shown(ran.held), "brings": ran.brings}
+    return {"now": shown(ran.now), "state": state, "known": ran.known, "last": shown(last), "held": shown(ran.held), "brings": ran.brings}
 
 
 def _counted(service: Any) -> dict[str, Any]:
