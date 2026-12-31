@@ -8,7 +8,13 @@ Every value is one the engine offered, and what can have moved since is asked ag
 
 - a commit (`main`) must still be the one main is at, so nobody starts what they were not shown;
 - a version must be one the repository has released;
-- the workflow must have no run going (dispatches.py), or GitHub would hold this one back.
+- a version that ran before (`ran`) must still be one to go back to, by the deploys as recorded;
+- the workflow must have no run going (dispatches.py), or GitHub would hold this one back. A job that
+  says `beside` starts all the same, but not twice for the same units.
+
+Going back holds the units at that version (ran.py). While they are held, deploying main again is
+offered, which ends that; while they are not, deploying again is. How either ended is what the
+deployment records say, since a run that gave way to a newer one ends well too.
 
 A job whose area or permission this engine does not know is not offered, and is said.
 
@@ -20,12 +26,14 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
-from .dispatches import OPEN, Dispatches, iso_of
+from .dispatches import LOST, OPEN, Dispatches, epoch, iso_of
 from .freezes import Refused
 from .packages import AREA
 from .repositories import Seen
+from .ran import outcome
 from .requested import unit_name
 
 HEAD = "convergence.repository-jobs"
@@ -37,8 +45,11 @@ KIND = "repository-job"
 PERMISSIONS = {"releases-publish", "services-deploy", "repositories-run"}
 AREAS = {"releases", "services", "repositories"}
 OWN = "repositories-run"  # a job from a repository's own jobs block
+UNREAD = 6 * 3600.0  # after so long without the deployment records a going back has failed
 SUBJECT = 60  # characters of a commit's first line in its option
 Place = tuple[str, Seen, dict[str, Any]]  # a repository, what was seen of it, and one job of it
+UNRECORDED = "The run ended, and no deploy of it is recorded: a newer going back, or a newer end of one, came first."
+UNREADABLE = "The deploy records could not be read, so how it went is not known."
 MOVED = "{name}'s main is at {now} now, not at {then}. Look at what would be started, and ask again."
 
 
@@ -71,6 +82,8 @@ class RepositoryJobs(Dispatches):
                     continue
                 if not seen.versions and any(asked["values"] == "releases" for asked in job["inputs"]):
                     continue  # nothing is released yet
+                if not _stands(seen, job):
+                    continue
                 own = f"{slug.split('/')[1]}." if job["permission"] == OWN else ""
                 found.setdefault(f"{PREFIX}{own}{job['id']}", {})[f"{slug} {job['about']}".strip()] = (slug, seen, job)
         return found, sorted(unknown)
@@ -111,7 +124,7 @@ class RepositoryJobs(Dispatches):
         asks = [{"name": "repository", "kind": "choice", "label": "Of", "help": "",
                  "options": [{"value": place, "label": _name(slug, job), "max": {}}
                              for place, (slug, _, job) in places.items()]}] if shared else []
-        for asked in first["inputs"]:
+        for asked in _asked(first):
             options = [{**option, "max": {}, **({"of": {"repository": place}} if shared else {})}
                        for place, (_, seen, job) in places.items() for option in self._options(seen, job, asked["name"])]
             asks.append({"name": asked["name"], "kind": "choice", "label": asked["label"], "help": asked["help"],
@@ -128,9 +141,12 @@ class RepositoryJobs(Dispatches):
         asked = next(i for i in job["inputs"] if i["name"] == name)
         if asked["values"] == "releases":
             return [{"value": version, "label": version} for version in seen.versions]
+        if asked["values"] == "ran":
+            return [{"value": version.commit, "label": version.label(), "at": version.at} for version in seen.ran.versions]
         if asked["values"] == "main":
             subject = seen.subject if len(seen.subject) <= SUBJECT else f"{seen.subject[:SUBJECT - 1]}…"
-            return [{"value": seen.commit, "label": f"{seen.commit[:7]} {subject}"}]
+            brings = f" (brings {seen.ran.brings})" if seen.ran.brings and _ends(job) else ""
+            return [{"value": seen.commit, "label": f"{seen.commit[:7]} {subject}{brings}"}]
         return asked["options"]
 
     # --- A person
@@ -146,31 +162,44 @@ class RepositoryJobs(Dispatches):
         slug, seen, job = places[place]
         with self.starting:
             try:
-                why = self._stale(slug, seen, job, values) or self.in_flight(f"{slug}/{job['workflow']}")
+                why = self._stale(slug, seen, job, values) or (
+                    self._asked_already(id_, place) if job.get("beside") else self.in_flight(f"{slug}/{job['workflow']}"))
             except Exception as e:  # noqa: BLE001 - nothing starts on what can't be looked at
                 raise Refused(f"GitHub could not be read ({type(e).__name__}): nothing was started") from None
             if why:
                 raise Refused(why[0].upper() + why[1:])
             now = self.clock()
-            shown = {asked["name"]: values[asked["name"]][:7] if asked["values"] == "main" else values[asked["name"]]
-                     for asked in job["inputs"]}
+            shown = {asked["name"]: values[asked["name"]][:7] if asked["values"] in ("main", "ran") else values[asked["name"]]
+                     for asked in _asked(job)}
             title = _of(job["question"]["title"]).replace("{repository}", _name(slug, job)).removesuffix("?")
             for name, said in shown.items():
                 title = title.replace(f"{{{name}}}", said)
             row = {"run": f"{job['id']}-{slug.split('/')[1]}", "job": id_, "title": title, "area": job["area"],
                    "permission": job["permission"], "workflow": f"{slug}/{job['workflow']}", "values": values,
-                   "inputs": {asked["name"]: values[asked["name"]] for asked in job["inputs"] if asked["values"] != "main"},
+                   "inputs": {asked["name"]: "true" if asked["values"] == "yes" else values[asked["name"]]
+                              for asked in job["inputs"] if asked["values"] != "main"},
                    "by": by, "at": iso_of(now), "github_run": 0, "url": ""}
+            if _ends(job) or _back(job):  # "" is the end of a hold, and a commit is what was gone back to
+                row["proof"] = {"commit": next((values[asked["name"]] for asked in job["inputs"] if asked["values"] == "ran"), "")}
             self._dispatch(row, seen.branch)
             return row
 
     def _stale(self, slug: str, seen: Seen, job: dict[str, Any], values: dict[str, Any]) -> str:
         """Why what the person chose no longer stands, or ""."""
         name = slug.split("/")[1]
-        for asked in job["inputs"]:
+        if seen.rolls is not None and seen.rolls.workflow == job["workflow"]:
+            seen = replace(seen, ran=self.repositories.look_at_deploys(slug))
+            if not _stands(seen, job):
+                held = seen.ran.held
+                return (f"{_name(slug, job)} is held at {held.commit[:7]}: deploy main again instead" if held
+                        else f"{_name(slug, job)} is not held any more" if _ends(job)
+                        else f"{_name(slug, job)} has no version to go back to")
+        for asked in _asked(job):
             given = values[asked["name"]]
             if asked["values"] == "releases" and not self.repositories.released(slug, given):
                 return f"{name} has no release {given}"
+            if asked["values"] == "ran" and given not in [version.commit for version in seen.ran.versions]:
+                return f"{_name(slug, job)} can't go back to {given[:7]} now. Look at the versions again."
             if asked["values"] == "main":
                 now, _ = self.repositories.head(slug, seen.branch)
                 if now != given:
@@ -180,7 +209,42 @@ class RepositoryJobs(Dispatches):
 
     def tick(self) -> list[str]:
         """Follows what is open."""
-        return self._follow(self.clock())
+        return self._follow(self.clock()) + self._judge(self.clock())
+
+    def _judge(self, now: float) -> list[str]:
+        """The rows whose run ended, and whose end the deployment records say."""
+        said = []
+        with self.lock:
+            waiting = [row for row in self.rows if row["state"] in OPEN and row.get("proof", {}).get("run")]
+        for row in waiting:
+            proof, slug = row["proof"], "/".join(row["workflow"].split("/", 2)[:2])
+            why = ""
+            try:
+                went = outcome(self.repositories.look_at_deploys(slug), proof["commit"], proof["since"])
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                said.append(f"{row['run']}: its deploy could not be read ({type(e).__name__})")
+                if now - epoch(row["at"]) < UNREAD:
+                    continue
+                went, why = "failure", UNREADABLE
+            if went in ("open", "none") and proof["run"] != "success":
+                went = proof["run"]
+            elif went == "open":
+                if now - epoch(proof.setdefault("ended", iso_of(now))) < LOST:
+                    continue
+                went, why = "failure", "The run ended, and its deploy never said how it went."
+            elif went == "none":
+                went, why = "failure", UNRECORDED
+            with self.lock:
+                row.update(state=went, ended_at=iso_of(now), **({"why": why} if why else {}))
+                self._write()
+            said.append(f"{row['run']}: {went}")
+        return said
+
+    def _asked_already(self, id_: str, place: str) -> str:
+        """Why the same job of the same units can't be started beside itself, or ""."""
+        with self.lock:
+            going = any(row["job"] == id_ and row["values"].get("repository") == place and row["state"] in OPEN for row in self.rows)
+        return "that was asked for a moment ago, and is still going" if going else ""
 
     def loop(self, stop: threading.Event, every: float = EVERY) -> None:  # pragma: no cover - the pod's thread
         while not stop.wait(every):
@@ -188,6 +252,28 @@ class RepositoryJobs(Dispatches):
                 self.tick()
             except Exception as e:  # noqa: BLE001 - looked at again next time
                 self.log(f"convergence: repository jobs: {type(e).__name__}: {e}")
+
+
+def _asked(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The inputs a person chooses: a `yes` is sent, never asked."""
+    return [asked for asked in job["inputs"] if asked["values"] != "yes"]
+
+
+def _back(job: dict[str, Any]) -> bool:
+    """Whether the job goes back to a version that ran before."""
+    return any(asked["values"] == "ran" for asked in job["inputs"])
+
+
+def _ends(job: dict[str, Any]) -> bool:
+    """Whether the job ends a hold."""
+    return any(asked["values"] == "yes" for asked in job["inputs"])
+
+
+def _stands(seen: Seen, job: dict[str, Any]) -> bool:
+    """Whether a job of the workflow that can go back fits what its units run now."""
+    if seen.rolls is None or seen.rolls.workflow != job["workflow"]:
+        return True
+    return bool(seen.ran.versions) if _back(job) else (seen.ran.held is not None) == _ends(job)
 
 
 def _name(slug: str, job: dict[str, Any]) -> str:

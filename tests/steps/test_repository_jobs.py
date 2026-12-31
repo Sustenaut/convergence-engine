@@ -24,7 +24,7 @@ from convergence.page import create_app
 from convergence.repojobs import RepositoryJobs
 from convergence.repositories import Repositories
 
-scenarios("repository-jobs.feature", "packages.feature", "repository-settings.feature")
+scenarios("repository-jobs.feature", "packages.feature", "repository-settings.feature", "going-back.feature")
 
 APP = "sustenaut-convergence"
 OWNER = "Sustenaut"
@@ -50,7 +50,7 @@ class GitHub:
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
-            config=config, workflows=workflows, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
+            config=config, workflows=workflows, history=[], records=[], trees={}, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
             releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
 
     def files(self, slug: str) -> dict[str, str]:
@@ -72,6 +72,8 @@ class GitHub:
         slug = f"{owner}/{name}"
         found = self.repositories[slug]
         blobs = {hashlib.sha1(text.encode()).hexdigest(): text for text in self.files(slug).values()}
+        if (answer := _of_deploys(found, rest)) is not None:
+            return answer
         if rest == "commits/main":
             return {"sha": found.commit, "commit": {"message": f"{found.subject}\n\nWhy."}}
         if rest.startswith("git/trees/"):
@@ -109,6 +111,28 @@ class GitHub:
             self.no_dispatch = False
             raise RuntimeError("GitHub said 422")
         self.dispatched.append((repository, file, ref, inputs))
+
+
+def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
+    """GitHub's answers about what was deployed: `history` is main's commits and their first lines, newest
+    first, each a merge of the one before; `records` the deployments with their state."""
+    path, _, query = rest.partition("?")
+    shas = [sha for sha, _ in found.history]
+    if path == "deployments":
+        return [r for r in found.records if query.startswith(f"environment=main&task={r['task'].replace(':', '%3A')}&")][:30]
+    if path.startswith("deployments/"):
+        state = next(r["state"] for r in found.records if str(r["id"]) == path.split("/")[1])
+        return [{"id": 1, "state": "in_progress"}, *([{"id": 2, "state": state}] if state != "in_progress" else [])]
+    if path.startswith("commits/") and path.rpartition("/")[2] in shas:
+        return {"sha": path.rpartition("/")[2], "commit": {"message": f"{dict(found.history)[path.rpartition('/')[2]]}\n\nWhy."}}
+    if path == "contents":
+        return [{"name": "k8s", "sha": found.trees.get(query.removeprefix("ref="), "t0")}]
+    if path.startswith("compare/"):
+        old, new = path.removeprefix("compare/").split("...")
+        ahead = shas.index(old) - shas.index(new)
+        listed = [{"sha": sha, "parents": [{"sha": shas[n + 1]}]} for n, sha in enumerate(shas[:shas.index(old)])][:250]
+        return {"status": "ahead" if ahead > 0 else "behind" if ahead < 0 else "identical", "ahead_by": ahead, "commits": listed}
+    return None
 
 
 class Ledger:
@@ -460,6 +484,85 @@ def refused(world: SimpleNamespace, why: str) -> None:
 @then(parsers.parse("the journal was written {count:d} times"))
 def written(world: SimpleNamespace, count: int) -> None:
     assert len(world.ledger.documents) == count
+
+
+# --- Going back
+
+
+BACK = "{ commit: { type: string, default: '' }, end_hold: { type: boolean, default: false } }"
+
+
+@given(parsers.parse('"{name}" can go back, and merged these, newest first'))
+def can_go_back(world: SimpleNamespace, name: str, datatable: list[list[str]]) -> None:
+    found = _of(world, name)
+    text = DEPLOYS.format(inputs=BACK, workflow="k8s-deploy.yml", unit=name)
+    found.workflows["deploy.yml"] = f"{text}      commit: ${{{{ inputs.commit }}}}\n      end-hold: ${{{{ inputs.end_hold || false }}}}\n"
+    found.history = [(commit, subject) for commit, subject in datatable]
+    found.commit, found.subject = found.history[0]
+
+
+@given(parsers.parse('"{name}" deploys a second unit "{unit}"'))
+def second_unit(world: SimpleNamespace, name: str, unit: str) -> None:
+    found = _of(world, name)
+    found.workflows["deploy.yml"] = found.workflows["deploy.yml"].replace(f"deploys: k8s {name}", f"deploys: |\n        k8s {name}\n        k8s {unit}")
+
+
+@given(parsers.parse('"{name}" merged {count:d} more'))
+def merged_more(world: SimpleNamespace, name: str, count: int) -> None:
+    found = _of(world, name)
+    found.history = [(f"{n:07d}0", "More") for n in range(count, 0, -1)] + found.history
+    found.commit, found.subject = found.history[0]
+
+
+@given(parsers.parse('nobody takes "{name}" back to before "{commit}"'))
+def no_further(world: SimpleNamespace, name: str, commit: str) -> None:
+    found = _of(world, name)
+    found.config = json.dumps({"deploy": {"version": 2, "namespace": name, "go_back": {"after": commit, "why": "Its data moved."}}})
+
+
+@given(parsers.parse('the manifests of "{name}" changed at "{commit}"'))
+def manifests(world: SimpleNamespace, name: str, commit: str) -> None:
+    world.github.repositories[f"{OWNER}/{name}"].trees[commit] = f"t-{commit}"
+
+
+@given(parsers.parse('"{name}" was deployed like this, oldest first'))
+@when(parsers.parse('"{name}" was deployed like this, oldest first'))
+def was_deployed(world: SimpleNamespace, name: str, datatable: list[list[str]]) -> None:
+    records = world.github.repositories[f"{OWNER}/{name}"].records
+    for commit, digest, state, says, *unit in datatable[1:]:
+        said = {"hold": {"hold": True}, "": {}}.get(says) if says in ("hold", "") else {"ends": int(says.removeprefix("ends "))}
+        number = len(records) + 1
+        records.insert(0, {"id": number, "task": f"deploy:{unit[0] if unit else name}", "state": state,
+                           "created_at": f"2026-12-26T21:{number:02d}:00Z", "payload": {"commit": commit, "digest": digest, **said}})
+
+
+@when(parsers.parse('the newest deploy of "{name}" is now "{state}"'))
+def deploy_is(world: SimpleNamespace, name: str, state: str) -> None:
+    world.github.repositories[f"{OWNER}/{name}"].records[0]["state"] = state
+
+
+@given(parsers.parse('"{name}" has a unit that was walked'))
+@when(parsers.parse('"{name}" has a unit that was walked'))
+def walked(world: SimpleNamespace, name: str) -> None:
+    world.engine.status = SimpleNamespace(services={f"{OWNER}/{name}": SimpleNamespace(
+        repository=f"{OWNER}/{name}", last=None, units=[name], failure="", tried_at="")}, problem="")
+
+
+@then(parsers.parse("the service \"{name}\" says of what it runs '{said}'"))
+def runs_what(world: SimpleNamespace, name: str, said: str) -> None:
+    runs = _asks(world, "GET", f"/console/services/{OWNER}/{name}")["runs"]
+    shown = runs and {key: value["commit"] if isinstance(value, dict) else value for key, value in runs.items()}
+    assert shown == json.loads(said)
+
+
+@then(parsers.re(r'the run says why: "(?P<why>[^"]*)"'))
+def says_why(world: SimpleNamespace, why: str) -> None:
+    assert _asks(world, "GET", f"/runs/{world.run}")["run"]["why"] == why
+
+
+@when(parsers.parse("{hours:d} hours pass"))
+def hours_pass(world: SimpleNamespace, hours: int) -> None:
+    world.now += hours * 3600
 
 
 # --- The packages

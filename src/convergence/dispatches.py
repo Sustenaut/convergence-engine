@@ -9,6 +9,7 @@ and the engine's App that no other row has, and takes its status and conclusion.
 
 from __future__ import annotations
 
+import copy
 import datetime
 import threading
 import time
@@ -72,7 +73,8 @@ class GitHub:
 
 class Dispatches:
     """The rows of one journal head, each one start of a workflow. A row has at least `run` (its name),
-    `workflow`, `inputs`, `at`, `github_run`, `url` and `state`."""
+    `workflow`, `inputs`, `at`, `github_run`, `url` and `state`. One with a `proof` has not ended when
+    its run has: `proof` then holds when the run began and how it ended, for whoever knows better."""
 
     says = ""  # whose rows they are, in the log
     _write: Callable[[], None]  # each head's own document, journaled
@@ -133,7 +135,7 @@ class Dispatches:
                 said.append(f"{workflow}: GitHub could not be read ({type(e).__name__})")
                 continue
             with self.lock:
-                before = [dict(row) for row in rows]
+                before = copy.deepcopy(rows)
                 claimed = {r["github_run"] for r in self.rows if r["github_run"]}
                 for row in sorted(rows, key=lambda r: r["at"]):
                     if not row["github_run"]:
@@ -143,6 +145,8 @@ class Dispatches:
                                       key=lambda r: r["created_at"])
                         if mine:
                             row.update(github_run=mine[0]["id"], url=mine[0]["url"])
+                            if "proof" in row:
+                                row["proof"]["since"] = mine[0]["created_at"]
                             claimed.add(mine[0]["id"])
                         elif now - epoch(row["at"]) > LOST:
                             row.update(state="lost" if row["state"] == "dispatched" else "not-started",
@@ -155,6 +159,9 @@ class Dispatches:
                     if run is None:
                         continue
                     state = run["conclusion"] or run["status"] if run["status"] == "completed" else run["status"]
+                    if run["status"] == "completed" and "proof" in row:
+                        row["proof"]["run"] = state  # its end is what the records say (repojobs.py)
+                        continue
                     if state != row["state"]:
                         row["state"] = state or row["state"]
                         if run["status"] == "completed":

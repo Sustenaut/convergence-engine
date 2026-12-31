@@ -975,7 +975,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
 
     catalogue.add(app, sources, catalogue.Asker(address_of, roles_of, subject_of), HEADERS,
                   lambda: open_now()["open"], clock)
-    services.add(app, engine, journals, approvals, service, HEADERS, drills)
+    services.add(app, engine, journals, approvals, service, HEADERS, drills, repository_jobs)
     packages.add(app, sources, HEADERS)
     repository_settings.add(app, sources, HEADERS)
     consenting.add(app, consents, address_of, catalogue.asked, HEADERS)
