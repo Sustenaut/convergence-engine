@@ -51,6 +51,7 @@ Feature: How long a service's deploys and its goings back took
         | it gave way                            | 11.1 |       | 20:03 | inactive    | 0      |
         | GitHub no longer has the run           | 99.1 | 20:02 | 20:03 | success     | 0      |
         | its record is older than that          |      | 20:02 | 20:03 | success     | 0      |
+        | it doesn't say when it began           | 11.1 |       | 20:03 | success     | 0      |
         | only its failed jobs ran again, later  | 11.1 | 21:02 | 21:03 | success     | 0      |
 
     Scenario: The newest ten count
@@ -59,7 +60,30 @@ Feature: How long a service's deploys and its goings back took
         | 12.1 | shop |      | 20:19 | 20:21 | success |
       And 10 more attempts deployed "shop", a minute each
       When the engine looks again
-      Then the deploys of "shop" took "10 counted; 0 failed; median 1; longest 1 at 23:10, 0 of it waited"
+      Then the deploys of "shop" took "10 counted; 0 failed; median 1; longest 1 at 22:10, 0 of it waited"
+
+    Scenario Outline: A going back counts though <n> deploys came after it, <how>
+      Given these attempts deployed "shop", oldest first
+        | by   | unit | says | began | ended | state   |
+        | 13.1 | shop | hold | 20:31 | 20:32 | success |
+      And <n> more attempts deployed "shop", a minute each
+      When the engine looks again
+      Then the returns of "shop" took "<took>"
+
+      Examples:
+        | n   | how                    | took                                                              |
+        | 40  | and is still in reach  | 1 counted; 0 failed; median 2; longest 2 at 20:32, 1 of it waited |
+        | 100 | until it is out of it  | 0 counted; 0 failed                                               |
+
+    Scenario: A deploy that failed ends well once its failed jobs run again
+      Given these attempts deployed "shop", oldest first
+        | by   | unit | says | began | ended | state   |
+        | 12.1 | shop | hold | 20:12 | 20:13 | failure |
+      When the engine looks again
+      Then the returns of "shop" took "0 counted; 1 failed"
+      When the newest deploy of "shop" is now "success"
+      And the engine looks again
+      Then the returns of "shop" took "1 counted; 0 failed; median 3; longest 3 at 20:13, 2 of it waited"
 
     Scenario: The run still has a job to do after the deploy: its start is known, and it is read again
       Given GitHub has these attempts of the runs of "shop"

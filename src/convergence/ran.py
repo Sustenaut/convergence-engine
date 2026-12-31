@@ -24,7 +24,8 @@ from pubdeploy import records
 from .times import OPEN, Attempt, Times, Went, of
 
 RECORD = "main"  # the environment k8s-deploy.yml records in, where its caller names no other
-KEPT = 30  # how many of a unit's newest records are read
+READ = 100  # how many of a unit's newest records are read, for a going back that many deploys came after
+KEPT = 30  # how many of those count for more than a going back
 OFFERED = 5
 SUBJECT = 60  # characters of what a commit is called
 MERGE = re.compile(r"Merge pull request (#\d+) from \S+\s+(\S.*)")
@@ -56,7 +57,8 @@ class Ran:
 
 class Reader:
     """`get` asks GitHub for a path. What never changes is asked once: how a deploy ended, a commit's
-    name and directories, and how two commits stand to each other."""
+    name and directories, and how two commits stand to each other. A deploy that failed may still end well,
+    by its failed jobs run again, so only a success is kept."""
 
     def __init__(self, get: Callable[[str], Any]):
         self.get = get
@@ -69,9 +71,9 @@ class Reader:
         holds = []
         for _directory, unit in lines:
             found = records.read(self.get(f"/repos/{slug}/deployments?environment={RECORD}&task={quote(f'deploy:{unit}')}"
-                                          f"&per_page={KEPT}"))
+                                          f"&per_page={READ}"))
             if found.deploys:
-                deploys[unit] = [(d, self._went(slug, d.id).state) for d in found.deploys]
+                deploys[unit] = [(d, self._went(slug, d.id).state) for n, d in enumerate(found.deploys) if n < KEPT or d.asked]
                 holds += [found.held] if found.held else []
         if not deploys:
             return Ran()
@@ -126,7 +128,7 @@ class Reader:
             began = [str(s["created_at"]) for s in found or [] if s["state"] == "in_progress"]
             return Went(records.ended(found), min(began, default=""), max((str(s["created_at"]) for s in found or []), default=""))
         went: Went = self._once(path, read)
-        if went.state in OPEN:
+        if went.state != "success":
             self.known.pop(path, None)
         return went
 

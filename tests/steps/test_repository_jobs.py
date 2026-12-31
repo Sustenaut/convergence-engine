@@ -128,7 +128,8 @@ def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
     path, _, query = rest.partition("?")
     shas = [sha for sha, _ in found.history]
     if path == "deployments":
-        return [r for r in found.records if query.startswith(f"environment=main&task={r['task'].replace(':', '%3A')}&")][:30]
+        return [r for r in found.records
+                if query.startswith(f"environment=main&task={r['task'].replace(':', '%3A')}&")][:int(query.rpartition("=")[2])]
     if path.startswith("deployments/"):
         record = next(r for r in found.records if str(r["id"]) == path.split("/")[1])
         began, ended = record.get("times") or (record["created_at"],) * 2
@@ -640,8 +641,9 @@ def attempts_deployed(world: SimpleNamespace, name: str, datatable: list[list[st
 @given(parsers.parse('{count:d} more attempts deployed "{name}", a minute each'))
 def many(world: SimpleNamespace, count: int, name: str) -> None:
     for n in range(count):
-        attempts_deployed(world, name, [[], [f"{100 + n}.1", name, "", f"23:{n:02d}", f"23:{n + 1:02d}", "success"]])
-        attempts(world, name, [[], [f"{100 + n}.1", f"23:{n:02d}", f"23:{n + 1:02d}"]])
+        began, ended = (f"{22 + m // 60}:{m % 60:02d}" for m in (n, n + 1))
+        attempts_deployed(world, name, [[], [f"{100 + n}.1", name, "", began, ended, "success"]])
+        attempts(world, name, [[], [f"{100 + n}.1", began, ended]])
 
 
 @then(parsers.parse('the {kind} of "{name}" took "{said}"'))

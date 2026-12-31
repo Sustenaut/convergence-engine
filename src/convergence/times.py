@@ -7,7 +7,7 @@ the build. That part is `waited`, up to where the first unit's rollout began. It
 it asked for a hold.
 
 An attempt with a unit that failed counts beside, not in the time. Left out are one that never got
-to the server, one still going, one GitHub no longer has, a record from before pubdeploy named its run,
+to the server or doesn't say when, one still going, one GitHub no longer has, a record from before pubdeploy named its run,
 and a success from after the attempt had ended: someone ran only the failed jobs again, and the hours in
 between are no deploy.
 """
@@ -77,7 +77,7 @@ def of(records: Iterable[tuple[Deploy, Went]], attempt: Callable[[int, int], Att
             continue
         ended = max(went.ended for went in reached)
         run = attempt(*which)
-        if run is None or (run.ended and ended > run.ended):
+        if run is None or not all(went.began for went in reached) or (run.ended and ended > run.ended):
             continue
         began = min(went.began for went in reached)
         took[back].append(Took(ended, round(epoch(ended) - epoch(run.started)), round(epoch(began) - epoch(run.started))))
