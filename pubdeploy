@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by pubrules 0.81.0: `pubrules sync` rewrites this file, and
+# Managed by pubrules 0.83.0: `pubrules sync` rewrites this file, and
 # `pubrules sync --check` fails when it differs.
 #
 # Run this repository's pinned pubdeploy, the deploy walk: what pubrules.json's
@@ -50,7 +50,7 @@ provider() {
   fetch "$1" "$2" providers deploy.providers
   with+=(--with "$fetched")
 }
-provider https://github.com/Sustenaut/pubsec/releases/download/v0.9.1/pubsec-0.9.1-py3-none-any.whl c299a472994c285224ad76cbd9a9e0ab6ded48e9e95a6b982d0c4059354b08c7
+provider https://github.com/Sustenaut/pubsec/releases/download/v0.10.0/pubsec-0.10.0-py3-none-any.whl 622f93e605b88d0851d271941de9ea5fcc650793e5c3ec3f06ed5b8424ab6bfe
 
-fetch https://github.com/Sustenaut/pubdeploy/releases/download/v0.20.6/pubdeploy-0.20.6-py3-none-any.whl f8ab0267c8f0f17356e44bd6e0a43a7db222caf886b255408a5616ba91840156 providers deploy.providers
+fetch https://github.com/Sustenaut/pubdeploy/releases/download/v0.22.0/pubdeploy-0.22.0-py3-none-any.whl 81a445fb0e0686a720811a608391719490b109be5784ed949e078abc75088a0b providers deploy.providers
 exec uvx --from "$fetched" ${with[@]+"${with[@]}"} pubdeploy "$@"
