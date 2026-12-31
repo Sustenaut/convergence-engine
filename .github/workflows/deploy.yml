@@ -35,11 +35,12 @@ on:
 permissions:
   actions: read
   contents: read
+  deployments: write
   packages: write
 
 jobs:
   deploy:
-    uses: Sustenaut/pubdeploy/.github/workflows/k8s-deploy.yml@0382849530de0d7f15745bcf9e4bc41c4a68fd49 # v0.20.6
+    uses: Sustenaut/pubdeploy/.github/workflows/k8s-deploy.yml@6fa6f6244040fe5bb99d7c081adcefc24128cac5 # v0.22.0
     with:
       image: ghcr.io/sustenaut/convergence-engine
       deploys: k8s convergence DEPLOY_CONVERGENCE
