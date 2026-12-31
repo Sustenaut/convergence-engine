@@ -23,6 +23,9 @@ still waits; one whose pull request could not be opened is `failed` then, saying
 `deploy` and `variables` are not changed here: the first gives the engine work in a cluster, the
 second starts a deploy. "Put back" is this same job with what an earlier change changed filled in.
 
+The job `ci.runner` (runner_switch.py) goes the same way, with the file's `ci` block in place of a
+repository's entry: its rows have `part`, name the state repository, and always wait for the apply.
+
 Every step is one event of the head HEAD before it counts, so a new pod goes on where this one was. One
 exception: the pull request is opened before the row that names it. A pod that ends in between leaves
 one that nobody follows, which can't merge by itself, and the next opens another.
@@ -39,6 +42,7 @@ import time
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
+from . import runner_switch
 from .approvals import JournalRefused
 from .dispatches import epoch, iso_of
 from .freezes import Refused
@@ -76,13 +80,40 @@ SWITCHES = {
 class Planned(NamedTuple):
     """One change, worked out from the file as GitHub has it."""
     state: str  # the state repository
-    name: str
+    repository: str  # whose entry it is, or the state repository for a part of the file
+    part: str  # "" for a repository's entry
+    name: str  # what is changed, as a person reads it
     text: str  # the file as read
     whole: dict[str, Any]
     before: dict[str, Any]
     after: dict[str, Any]
     lines: list[str]
     notes: list[str]
+
+
+def found_in(whole: dict[str, Any], row: dict[str, Any]) -> Any:
+    """What a row changes, as the file has it: None where it has none."""
+    if part := row.get("part"):
+        return whole.get(part)
+    return (whole.get("repos") or {}).get(row["repository"].split("/")[1])
+
+
+def put_in(whole: dict[str, Any], row: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+    """The file with that in its place, and all else as it is."""
+    if part := row.get("part"):
+        return {**whole, part: entry}
+    return {**whole, "repos": {**whole["repos"], row["repository"].split("/")[1]: entry}}
+
+
+def subject(row: dict[str, Any]) -> str:
+    """What a row changes, in words."""
+    return runner_switch.TITLE[0].lower() + runner_switch.TITLE[1:] if row.get("part") else \
+        f"the settings of {row['repository'].split('/')[1]}"
+
+
+def needs_apply(row: dict[str, Any]) -> bool:
+    """Whether the change counts only once the apply workflow put it on GitHub."""
+    return bool(row.get("part")) or row["after"].get("protect") is True and row["before"].get("protect") is not True
 
 
 def mark(entry: dict[str, Any]) -> str:
@@ -150,7 +181,7 @@ class SettingsChanges:
             self.ledger.append({"schema": 1, "rows": rows})
             self.rows = rows
         if "state" in moved:
-            self.log(f"convergence: settings of {new['repository']}: {new['state']} {new['why']}".rstrip())
+            self.log(f"convergence: {subject(new)}: {new['state']} {new['why']}".rstrip())
         return new
 
     # --- What the console offers
@@ -187,6 +218,15 @@ class SettingsChanges:
                 # The question depends on what is there now, so it is asked for with the values.
                 "question": {"title": "", "lines": [], "note": "", "confirm": "Show the change"}, "asks_first": True}
 
+    def runner_job(self) -> dict[str, Any] | None:
+        """`ci.runner` as the catalogue lists it: None where no state repository has the block."""
+        blocks = {}
+        for state in self.repositories.engine.settings.states:
+            seen = self.repositories.seen.get(state)
+            if block := runner_switch.block_of(seen.state if seen else None):
+                blocks[state] = block
+        return runner_switch.job(blocks, AREA, PERMISSION, REASON) if blocks else None
+
     def _entries(self) -> dict[str, dict[str, Any]]:
         from .repository_settings import entries_of
         found: dict[str, dict[str, Any]] = {}
@@ -197,9 +237,39 @@ class SettingsChanges:
 
     # --- A person
 
-    def _plan(self, values: dict[str, Any]) -> Planned:
+    def _file(self, state: str) -> tuple[dict[str, Any], str]:
+        try:
+            return self.pulls.state(state, "main")
+        except Exception as e:  # noqa: BLE001 - said, and the person tries again
+            raise Refused(f"GitHub did not give {FILE} ({type(e).__name__}). Nothing was changed.") from None
+
+    def _plan(self, job: str, values: dict[str, Any]) -> Planned:
         """The change these values make now. Refused says why there is none to make."""
         from pubfleet.state import shape
+        plan = self._runner_plan(values) if job == runner_switch.JOB else self._settings_plan(values)
+        if not plan.lines:
+            raise Refused("That is how it is already: nothing would change")
+        if wrong := shape(put_in(plan.whole, plan._asdict(), plan.after)):
+            raise Refused(f"The file would not be sound: {'; '.join(wrong)}")
+        if not plan.part:
+            if plan.after.get("protect") is True and plan.before.get("protect") is not True:
+                self._protectable(plan.repository)
+            if plan.after.get("queue") is True and plan.before.get("queue") is not True:
+                self._queueable(plan.repository, plan.whole)
+        return plan
+
+    def _runner_plan(self, values: dict[str, Any]) -> Planned:
+        state, runner = values["state"], values["runner"]
+        whole, text = self._file(state)
+        before = runner_switch.block_of(whole)
+        if before is None or runner not in before["runners"]:
+            raise Refused(f"{FILE} does not offer {runner} any more")
+        was = before[runner_switch.KEY]
+        lines = [f"{runner_switch.TITLE}: {runner_switch.label(was)} → {runner_switch.label(runner)}"] if was != runner else []
+        return Planned(state, state, runner_switch.PART, "where private CI runs", text, whole, before,
+                       {**before, runner_switch.KEY: runner}, lines, runner_switch.notes(runner))
+
+    def _settings_plan(self, values: dict[str, Any]) -> Planned:
         slug = values["repository"]
         owner, name = slug.split("/")
         if (values["project"] == NEW) != bool(values.get("name", "").strip()):
@@ -207,10 +277,7 @@ class SettingsChanges:
         if values["project"] == NEW and not PROJECT.fullmatch(values["name"].strip()):
             raise Refused("A project's name is up to 40 small letters, digits and dashes")
         for state in self.repositories.engine.settings.states:
-            try:
-                whole, text = self.pulls.state(state, "main")
-            except Exception as e:  # noqa: BLE001 - said, and the person tries again
-                raise Refused(f"GitHub did not give {FILE} ({type(e).__name__}). Nothing was changed.") from None
+            whole, text = self._file(state)
             before = (whole.get("repos") or {}).get(name) if whole.get("owner") == owner else None
             if before is not None:
                 break
@@ -218,15 +285,7 @@ class SettingsChanges:
             raise Refused(f"{name} is in no {FILE} any more")
         after = changed(before, values)
         lines, notes = differences(before, after)
-        if not lines:
-            raise Refused("That is how it is already: nothing would change")
-        if wrong := shape({**whole, "repos": {**whole["repos"], name: after}}):
-            raise Refused(f"The file would not be sound: {'; '.join(wrong)}")
-        if after.get("protect") is True and before.get("protect") is not True:
-            self._protectable(slug)
-        if after.get("queue") is True and before.get("queue") is not True:
-            self._queueable(slug, whole)
-        return Planned(state, name, text, whole, before, after, lines, notes)
+        return Planned(state, slug, "", f"the settings of {name}", text, whole, before, after, lines, notes)
 
     def _queueable(self, slug: str, whole: dict[str, Any]) -> None:
         from .repository_settings import merges
@@ -245,23 +304,25 @@ class SettingsChanges:
         except Exception as e:  # noqa: BLE001 - said, and the person tries again
             raise Refused(f"GitHub did not give its pubrules.json ({type(e).__name__}). Nothing was changed.") from None
 
-    def question(self, values: dict[str, Any]) -> dict[str, Any]:
+    def question(self, job: str, values: dict[str, Any]) -> dict[str, Any]:
         """What a person is asked before the start, and what it was made from."""
-        plan = self._plan(values)
+        plan = self._plan(job, values)
         return {"seen": mark(plan.before), "question": {
-            "title": f"Change the settings of {plan.name}?", "lines": plan.lines, "confirm": "Change it",
+            "title": f"Change {plan.name}?", "lines": plan.lines, "confirm": "Change it",
             "note": " ".join([*plan.notes, "It merges itself once its checks pass."])}}
 
-    def begin(self, values: dict[str, Any], seen: Any, by: str) -> str:
+    def begin(self, job: str, values: dict[str, Any], seen: Any, by: str) -> str:
         """Starts the change that was shown: the id of its run."""
         with self.working:
-            plan = self._plan(values)
+            plan = self._plan(job, values)
             if seen != mark(plan.before):
-                raise Refused(f"The settings of {plan.name} are not the ones you were shown. Look at the change again.")
+                raise Refused(f"{plan.name[0].upper()}{plan.name[1:]} {'is not what' if plan.part else 'are not the ones'} you were "
+                              "shown. Look at the change again.")
             with self.lock:
-                if any(r["repository"] == values["repository"] and r["state"] in ("waiting", "opened") for r in self.rows):
-                    raise Refused(f"A change of {plan.name}'s settings is under way: wait for it, or cancel it")
-            row = {"id": self.new_id(), "repository": values["repository"], "in": plan.state, "before": plan.before,
+                if any((r["repository"], r.get("part", "")) == (plan.repository, plan.part)
+                       and r["state"] in ("waiting", "opened") for r in self.rows):
+                    raise Refused(f"A change of {plan.name} is under way: wait for it, or cancel it")
+            row = {"id": self.new_id(), "repository": plan.repository, "part": plan.part, "in": plan.state, "before": plan.before,
                    "after": plan.after, "lines": plan.lines, "reason": " ".join(values["reason"].split()), "by": by,
                    "at": iso_of(self.clock()), "state": "waiting", "pull": {}, "merged": "", "merged_at": "", "why": "", "opened_at": "",
                    "cancel": "", "ended_at": None}
@@ -300,7 +361,7 @@ class SettingsChanges:
         try:
             {"waiting": self._waiting, "opened": self._opened}.get(row["state"], self._applying)(row)
         except Exception as e:  # noqa: BLE001 - GitHub or the journal failed this time: the next look tries again
-            self.log(f"convergence: settings of {row['repository']}: {type(e).__name__}: {e}")
+            self.log(f"convergence: {subject(row)}: {type(e).__name__}: {e}")
 
     def _waiting(self, row: dict[str, Any]) -> None:
         if row["cancel"]:
@@ -333,12 +394,13 @@ class SettingsChanges:
     def _open(self, row: dict[str, Any]) -> dict[str, Any]:
         """The pull request opened, or why there is none: what the row becomes."""
         whole, text = self.pulls.state(row["in"], "main")
-        name = row["repository"].split("/")[1]
-        if (whole.get("repos") or {}).get(name) != row["before"]:
-            return {"state": "failed", "why": "Someone else changed its settings first. Nothing was changed."}
-        whole["repos"][name] = row["after"]
+        if found_in(whole, row) != row["before"]:
+            return {"state": "failed", "why": f"Someone else changed {subject(row)} first. Nothing was changed."}
+        whole = put_in(whole, row, row["after"])
+        name = row.get("part") or row["repository"].split("/")[1]
         branch = f"{SETTINGS}{name}-{self.new_id()}"
-        made = self.github.propose(row["in"], branch, f"settings of {name}: {'; '.join(row['lines'])}"[:200],
+        title = "; ".join(row["lines"]) if row.get("part") else f"settings of {name}: {'; '.join(row['lines'])}"
+        made = self.github.propose(row["in"], branch, title[:200],
                                    json.dumps(whole, indent=2, ensure_ascii=False) + "\n", _body(row),
                                    blob_sha(text.encode("utf-8")))
         if made.get("status") != "opened":
@@ -348,20 +410,18 @@ class SettingsChanges:
     def _opened(self, row: dict[str, Any]) -> None:
         if not row["cancel"] and self.clock() - epoch(row["opened_at"]) > LIMIT:
             row = self._put(row, cancel="the engine", why=f"Not merged within {int(LIMIT // 60)} minutes.")
-        name = row["repository"].split("/")[1]
 
         def differs(head: dict[str, Any], main: dict[str, Any]) -> str:
-            if (main.get("repos") or {}).get(name) != row["before"]:
-                return "someone else changed its settings on main"
-            if head != {**main, "repos": {**main["repos"], name: row["after"]}}:
+            if found_in(main, row) != row["before"]:
+                return f"someone else changed {subject(row)} on main"
+            if head != put_in(main, row, row["after"]):
                 return "it is not the change that was confirmed"
             return ""
         went = self.pulls.step(row["in"], row["pull"], differs, cancel=bool(row["cancel"]), must=(VALID,))
         if not went.state:
             return
         if went.state == "merged":
-            rules = row["after"].get("protect") is True and row["before"].get("protect") is not True
-            self._put(row, state="applying" if rules else "done", merged=went.sha, merged_at=iso_of(self.clock()),
+            self._put(row, state="applying" if needs_apply(row) else "done", merged=went.sha, merged_at=iso_of(self.clock()),
                       why="It was merged before the cancel came." if row["cancel"] else "")
             self.repositories.look_again([row["in"]])
         elif went.state == "closed":
@@ -373,21 +433,22 @@ class SettingsChanges:
 
     def _applying(self, row: dict[str, Any]) -> None:
         """The newest apply that ended since the merge says how it went; one that was cancelled says nothing,
-        since a newer one took its place."""
+        since a newer one took its place. Only an apply of a merge sets where CI runs: the daily one doesn't."""
         found = self.github.call(self.github.read_token(), "GET",
                                  f"/repos/{row['in']}/actions/workflows/{APPLY}/runs?branch=main&per_page=30") or {}
+        again = "Re-run it on GitHub." if row.get("part") else "It runs again once a day."
+        missing = "so jobs may still start where they did" if row.get("part") else "so this rule may be missing on GitHub"
         since = [r for r in found.get("workflow_runs") or [] if r["status"] == "completed" and r["conclusion"] != "cancelled"
+                 and (not row.get("part") or r["event"] == "push")
                  and (r["head_sha"] == row["merged"] or r["created_at"] > row["merged_at"])]
         if any(r["conclusion"] == "success" for r in since):
             self._put(row, state="done", why="")
         elif row["state"] == "failed":
             return
         elif bad := next((r for r in since if r["conclusion"] in BAD), None):
-            self._put(row, state="failed", why="Merged, but the apply ended red, so this rule may be missing on GitHub. It runs "
-                                               f"again once a day. {bad['html_url']}")
+            self._put(row, state="failed", why=f"Merged, but the apply ended red, {missing}. {again} {bad['html_url']}")
         elif self.clock() - epoch(row["merged_at"]) > APPLIES:
-            self._put(row, state="failed", why="Merged, but no apply has ended since, so this rule may be missing on GitHub. "
-                                               "It runs once a day.")
+            self._put(row, state="failed", why=f"Merged, but no apply has ended since, {missing}. {again}")
 
     def loop(self, stop: threading.Event, every: float = EVERY) -> None:  # pragma: no cover - the pod's thread
         while not stop.wait(every):
@@ -398,7 +459,7 @@ class SettingsChanges:
 
 
 def _taken(row: dict[str, Any]) -> str:
-    return (f"{row['by']} is changing the settings of {row['repository'].split('/')[1]}, in the same file: try again in a "
+    return (f"{row['by']} is changing {subject(row)}, in the same file: try again in a "
             "minute or two")
 
 
@@ -422,11 +483,15 @@ def run_of(row: dict[str, Any]) -> dict[str, Any]:
     state, step = RUN[row["state"]]
     if row["state"] == "waiting" and row["why"]:
         step = "Its pull request is not open yet: it is tried again"
+    if row["state"] == "applying" and row.get("part"):
+        step = "Merged: it is being set on GitHub"
     if row["cancel"] and row["state"] in ("waiting", "opened"):
         step = "Cancelling: its pull request is being closed"
     may = row["state"] in ("waiting", "opened") and not row["cancel"]
-    return {"id": f"{KIND}:{row['id']}", "kind": KIND, "area": AREA, "permission": PERMISSION, "action": JOB,
-            "about": [row["repository"]], "title": f"Settings of {row['repository'].split('/')[1]}", "state": state,
+    return {"id": f"{KIND}:{row['id']}", "kind": KIND, "area": AREA, "permission": PERMISSION,
+            "action": runner_switch.JOB if row.get("part") else JOB,
+            "about": [row["repository"]], "title": subject(row)[0].upper() + subject(row)[1:] if row.get("part") else
+            f"Settings of {row['repository'].split('/')[1]}", "state": state,
             "step": step, "steps": [], "by": row["by"], "reason": row["reason"], "since": row["at"], "expected_end": None,
             "ended_at": row["ended_at"], "why": row["why"], "note": ". ".join(row["lines"]) + ".",
             "journal": row["pull"].get("url") or f"https://github.com/{row['in']}/pulls",
