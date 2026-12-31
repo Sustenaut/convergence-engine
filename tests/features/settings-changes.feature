@@ -81,7 +81,7 @@ Feature: Changing what is switched on for a repository, from the console
     Scenario: One change of a repository at a time
       Given a person changed "shop": queue=on
       When a person asks and starts to change "shop": board=off
-      Then it is refused: "A change of shop's settings is under way"
+      Then it is refused: "A change of the settings of shop is under way"
 
     Scenario: A start the journal refuses opens nothing
       Given the journal refuses every row
@@ -136,7 +136,7 @@ Feature: Changing what is switched on for a repository, from the console
       Examples:
         | given                                         | why                                          |
         | someone pushed another setting to it          | it is not the change that was confirmed      |
-        | someone else changed "shop" on GitHub         | someone else changed its settings on main    |
+        | someone else changed "shop" on GitHub         | someone else changed the settings of shop on main    |
 
     Scenario: A red check
       Given the check "state / valid" ended "failure" and GitHub shows it blocked
@@ -292,7 +292,7 @@ Feature: Changing what is switched on for a repository, from the console
       And the access change has ended
       When the engine takes a step
       Then the run is "failed": "Failed"
-      And it says "Someone else changed its settings first. Nothing was changed."
+      And it says "Someone else changed the settings of shop first. Nothing was changed."
       And an access change may start
 
   Rule: Protection is done once it is on GitHub
@@ -334,3 +334,86 @@ Feature: Changing what is switched on for a repository, from the console
       Given 61 minutes pass
       When the engine takes a step
       Then it says "Merged, but no apply has ended since"
+
+  Rule: Where private CI runs is chosen the same way
+
+    Background:
+      Given state.json runs private CI on "ubuntu-latest", of "sustenaut-ci, ubuntu-latest"
+
+    Scenario: The job says where it runs now, and offers the file's own runners
+      When the console lists the jobs
+      Then "Choose where private CI runs" says "Now: GitHub's runners (ubuntu-latest)."
+      And it offers "sustenaut-ci, ubuntu-latest"
+
+    Scenario: No job without the block
+      Given state.json does not say where private CI runs
+      When the console lists the jobs
+      Then "Choose where private CI runs" is not offered
+
+    Scenario Outline: The person sees the exact change
+      Given state.json runs private CI on "<now>", of "sustenaut-ci, ubuntu-latest"
+      When a person asks to run private CI on "<runner>"
+      Then they are shown "<lines>"
+      And they are told "<note>"
+
+      Examples:
+        | now           | runner        | lines                                                                                         | note                                |
+        | ubuntu-latest | sustenaut-ci  | Where private CI runs: GitHub's runners (ubuntu-latest) → Our own runners (sustenaut-ci)      | One that failed to start needs a re-run |
+        | sustenaut-ci  | ubuntu-latest | Where private CI runs: Our own runners (sustenaut-ci) → GitHub's runners (ubuntu-latest)      | no private job starts there         |
+
+    Scenario Outline: What can't be asked is refused
+      Given <given>
+      When a person asks to run private CI on "<runner>"
+      Then it is refused: "<why>"
+
+      Examples:
+        | given                                | runner        | why                                      |
+        | nothing else                         | ubuntu-latest | nothing would change                     |
+        | nothing else                         | macos-latest  | Run them on: choose one of               |
+        | "sustenaut-ci" was taken off since   | sustenaut-ci  | does not offer sustenaut-ci any more     |
+
+    Scenario: A start after someone else switched it is refused
+      Given a person was shown private CI on "sustenaut-ci"
+      And someone else changed where private CI runs
+      When they start it
+      Then it is refused: "Where private CI runs is not what you were shown"
+
+    Scenario: One pull request that changes that alone, done once it is applied
+      Given a person switched private CI to "sustenaut-ci"
+      Then the pull request changes only where private CI runs, to "sustenaut-ci"
+      And its title is "Where private CI runs: GitHub's runners (ubuntu-latest) → Our own runners (sustenaut-ci)"
+      Given the check "state / valid" ended "success" and GitHub shows it clean
+      When the engine takes a step
+      Then the run is "running": "Merged: it is being set on GitHub"
+      Given a daily apply after the merge ended "success"
+      And 1 minutes pass
+      When the engine takes a step
+      Then the run is "running": "Merged: it is being set on GitHub"
+      Given an apply after the merge ended "success"
+      And 1 minutes pass
+      When the engine takes a step
+      Then the run is "done": "Changed"
+
+    Scenario: An apply that ends red says what to do
+      Given a person switched private CI to "sustenaut-ci"
+      And the check "state / valid" ended "success" and GitHub shows it clean
+      And the engine takes a step
+      And an apply after the merge ended "failure"
+      And 1 minutes pass
+      When the engine takes a step
+      Then the run is "failed": "Failed"
+      And it says "so jobs may still start where they did. Re-run it on GitHub."
+
+    Scenario: What else was pushed to it is not merged
+      Given a person switched private CI to "sustenaut-ci"
+      And someone pushed another setting to it
+      And the check "state / valid" ended "success" and GitHub shows it clean
+      When the engine takes a step
+      Then the run is "failed": "Failed"
+      And it says "it is not the change that was confirmed"
+      And nothing was merged
+
+    Scenario: A repository's settings wait for it
+      Given a person switched private CI to "sustenaut-ci"
+      When a person changes "shop": queue=on
+      Then the run is "asked": "Waits for another change of the same file"

@@ -78,7 +78,7 @@ class GitHub:
         if (answer := _of_deploys(found, rest)) is not None:
             return answer
         if rest == "commits/main":
-            return {"sha": found.commit, "commit": {"message": f"{found.subject}\n\nWhy."}}
+            return {"sha": found.commit, "commit": {"message": _message(found.subject)}}
         if rest.startswith("git/trees/"):
             return {"truncated": found.truncated, "tree": [{"path": ".github", "type": "tree", "sha": "t"},
                              *({"path": p, "type": "blob", "sha": hashlib.sha1(text.encode()).hexdigest()}
@@ -116,6 +116,12 @@ class GitHub:
         self.dispatched.append((repository, file, ref, inputs))
 
 
+def _message(subject: str) -> str:
+    """A commit's message; one called "#48 Title" is GitHub's own of a merge."""
+    number, _, title = subject.partition(" ")
+    return f"Merge pull request {number} from {OWNER}/a-branch\n\n{title}" if number.startswith("#") else f"{subject}\n\nWhy."
+
+
 def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
     """GitHub's answers about what was deployed: `history` is main's commits and their first lines, newest
     first, each a merge of the one before; `records` the deployments with their state."""
@@ -127,7 +133,7 @@ def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
         state = next(r["state"] for r in found.records if str(r["id"]) == path.split("/")[1])
         return [{"id": 1, "state": "in_progress"}, *([{"id": 2, "state": state}] if state != "in_progress" else [])]
     if path.startswith("commits/") and path.rpartition("/")[2] in shas:
-        return {"sha": path.rpartition("/")[2], "commit": {"message": f"{dict(found.history)[path.rpartition('/')[2]]}\n\nWhy."}}
+        return {"sha": path.rpartition("/")[2], "commit": {"message": _message(dict(found.history)[path.rpartition("/")[2]])}}
     if path == "contents":
         return [{"name": "k8s", "sha": found.trees.get(query.removeprefix("ref="), "t0")}]
     if path.startswith("compare/"):

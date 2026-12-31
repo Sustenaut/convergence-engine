@@ -41,7 +41,7 @@ from pubrules.api import repository_jobs
 
 from . import packages
 from .dispatches import epoch
-from .ran import Ran, Reader
+from .ran import Ran, Reader, called
 
 STATE = "state.json"
 EVERY = 300.0  # how often it looks, in seconds
@@ -67,7 +67,7 @@ class Seen:
     pushed: str
     branch: str
     commit: str
-    subject: str  # the commit's first line
+    subject: str  # what the commit is called (ran.py)
     private: bool = False
     jobs: list[dict[str, Any]] = field(default_factory=list)
     versions: list[str] = field(default_factory=list)
@@ -193,9 +193,9 @@ class Repositories:
                           [slug for slug in slugs if slug in seen]))
 
     def head(self, slug: str, branch: str) -> tuple[str, str]:
-        """The commit `branch` is at now, and its first line."""
+        """The commit `branch` is at now, and what it is called."""
         found = self.get(f"/repos/{slug}/commits/{quote(branch, safe='')}")
-        return str(found["sha"]), str(found["commit"]["message"]).partition("\n")[0]
+        return str(found["sha"]), called(str(found["commit"]["message"]))
 
     def released(self, slug: str, version: str) -> bool:
         """Whether the repository has a release of this version now."""

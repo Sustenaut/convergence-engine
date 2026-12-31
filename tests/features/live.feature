@@ -74,19 +74,60 @@ Feature: A released package goes live by itself once staging ran it healthily
       | a newer staging deploy is still running                            | a newer staging deploy is running                  |
       | staging's last deploy is green on "ccc333", which changes 300 files | staging runs release code changed since the tag   |
 
+  Scenario: Staging's deploy record, once there is one, says what staging runs, not its newest run
+    Given staging's last deploy failed
+    And staging's newest deploy record is "success" on "bbb222"
+    When the live deployer looks
+    And 10 minutes pass and the live deployer looks
+    Then deploy-live.yml was dispatched with the version "0.29.4"
+
+  Scenario Outline: A staging the records do not show running the release holds the leg: <why>
+    Given <staging>
+    When the live deployer looks
+    And 11 minutes pass and the live deployer looks
+    Then nothing was dispatched
+    And the live deployer said "waiting: <why>"
+
+    Examples:
+      | staging                                                         | why                                                        |
+      | staging's newest deploy record is "failure" on "bbb222"         | what staging runs is unknown: its last deploy was failure     |
+      | staging's newest deploy record is "in_progress" on "bbb222"     | what staging runs is unknown: its last deploy was in_progress |
+      | staging's newest deploy record has no status yet                | what staging runs is unknown: its last deploy was in_progress |
+      | staging went back to "aaa111" and is held there                 | staging is held at aaa111                                     |
+
+  Scenario: A merge recorded after a hold does not end it
+    Given staging went back to "aaa111" and is held there
+    And a merge of "bbb222" was recorded after the hold
+    When the live deployer looks
+    And 11 minutes pass and the live deployer looks
+    Then nothing was dispatched
+    And the live deployer said "waiting: staging is held at aaa111"
+
+  Scenario: A deploy with end-hold frees staging, and the leg goes on
+    Given staging went back to "aaa111" and is held there
+    And a deploy with end-hold of "bbb222" ended the hold
+    When the live deployer looks
+    And 10 minutes pass and the live deployer looks
+    Then deploy-live.yml was dispatched with the version "0.29.4"
+
   Scenario: Staging on a later commit that leaves the release code alone passes the gate
     Given staging's last deploy is green on "ccc333", which changes "README.md"
     When the live deployer looks
     And 10 minutes pass and the live deployer looks
     Then deploy-live.yml was dispatched with the version "0.29.4"
 
-  Scenario: A staging that never passes skips the leg after an hour; the release stays released
-    Given staging's health route does not answer
+  Scenario Outline: A staging that never passes skips the leg after an hour, saying why; the release stays released
+    Given <staging>
     When the live deployer looks
     And 60 minutes pass and the live deployer looks
-    Then the leg "integrations-0.29.4" is "skipped" in the journal, saying "staging"
+    Then the leg "integrations-0.29.4" is "skipped" in the journal, saying "<why>"
     When the live deployer looks
     Then no other leg was opened
+
+    Examples:
+      | staging                                          | why                                    |
+      | staging's health route does not answer           | staging's health route does not answer |
+      | staging went back to "aaa111" and is held there  | staging is held at aaa111              |
 
   Scenario: A person's deploy of live ends a leg still waiting
     When the live deployer looks
@@ -228,3 +269,4 @@ Feature: A released package goes live by itself once staging ran it healthily
       | '{"version": 2, "live": {}}'                                                             | live.json is not {"version": 1, "live": {...}}       |
       | '{"version": 1, "live": {"Sustenaut/integrations": {"package": "pubint"}}}'               | Sustenaut/integrations needs package, unit, workflow |
       | '{"version": 1, "live": {"Sustenaut/integrations": {"package": "pubint", "unit": "integrations", "workflow": "deploy-live.yml", "staging_workflow": "deploy.yml", "staging": "http://x"}}}' | staging is not an https URL |
+      | '{"version": 1, "live": {"Sustenaut/integrations": {"package": "pubint", "unit": "integrations", "workflow": "deploy-live.yml", "staging_workflow": "deploy.yml", "staging": "https://x", "staging_unit": 7}}}' | staging_unit is not a name |

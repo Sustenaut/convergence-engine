@@ -155,10 +155,11 @@ def _values(world: SimpleNamespace, name: str, given_: str) -> dict[str, str]:
 def _show(world: SimpleNamespace, name: str, given_: str) -> None:
     values = _values(world, name, given_)
     world.shown = {"values": values, "seen": _ask(world, "POST", f"/{JOB}/question", json={"values": values}).get("seen")}
+    world.job = JOB
 
 
 def _begin(world: SimpleNamespace) -> None:
-    found = _ask(world, "POST", f"/{JOB}/start", json=world.shown)
+    found = _ask(world, "POST", f"/{world.job}/start", json=world.shown)
     if world.status == 200:
         world.run = found["run"]["id"]
 
@@ -344,8 +345,81 @@ def later(world: SimpleNamespace, minutes: int) -> None:
 @given(parsers.parse('an apply {when_} the merge ended "{how}"'))
 def apply(world: SimpleNamespace, when_: str, how: str) -> None:
     at = iso_of(world.now + (5 if when_ == "after" else -500))
-    world.github.applies.insert(0, {"status": "completed", "conclusion": how, "head_sha": "x", "created_at": at,
+    world.github.applies.insert(0, {"status": "completed", "conclusion": how, "head_sha": "x", "created_at": at, "event": "push",
                                     "html_url": "https://github.com/run/1"})
+
+
+@given(parsers.parse('a daily apply after the merge ended "{how}"'))
+def daily(world: SimpleNamespace, how: str) -> None:
+    apply(world, "after", how)
+    world.github.applies[0]["event"] = "schedule"
+
+
+# --- Where private CI runs (runner_switch.py)
+
+RUNNER = "ci.runner"
+
+
+@given(parsers.parse('state.json runs private CI on "{now}", of "{runners}"'))
+def private_ci(world: SimpleNamespace, now: str, runners: str) -> None:
+    world.github.main["ci"] = {"version": 1, "private-runner": now, "runners": runners.split(", "),
+                               "billing": "https://github.com/organizations/Sustenaut/settings/billing", "included-compute-usd": 18}
+    world.repositories.seen[STATE].state["ci"] = copy.deepcopy(world.github.main["ci"])
+
+
+@given("state.json does not say where private CI runs")
+def no_private_ci(world: SimpleNamespace) -> None:
+    del world.repositories.seen[STATE].state["ci"]
+
+
+@given('"sustenaut-ci" was taken off since')
+def runner_taken_off(world: SimpleNamespace) -> None:
+    world.github.main["ci"]["runners"] = ["ubuntu-latest"]
+
+
+@given("someone else changed where private CI runs")
+def someone_else_switched(world: SimpleNamespace) -> None:
+    world.github.main["ci"]["runners"].append("other")
+
+
+@when(parsers.parse('a person asks to run private CI on "{runner}"'))
+@given(parsers.parse('a person was shown private CI on "{runner}"'))
+def asks_runner(world: SimpleNamespace, runner: str) -> None:
+    values = {"state": STATE, "runner": runner, "reason": WHY}
+    world.shown = {"values": values, "seen": _ask(world, "POST", f"/{RUNNER}/question", json={"values": values}).get("seen")}
+    world.job = RUNNER
+
+
+@given(parsers.parse('a person switched private CI to "{runner}"'))
+def switched(world: SimpleNamespace, runner: str) -> None:
+    asks_runner(world, runner)
+    assert world.status == 200, world.answer
+    _begin(world)
+
+
+@then(parsers.parse('"{title}" says "{words}"'))
+def job_says(world: SimpleNamespace, title: str, words: str) -> None:
+    world.offered = next(j for j in world.answer["jobs"] if j["title"] == title)
+    assert words in world.offered["help"]
+
+
+@then(parsers.parse('it offers "{runners}"'))
+def offers(world: SimpleNamespace, runners: str) -> None:
+    ask = next(a for a in world.offered["asks"] if a["name"] == "runner")
+    assert [o["value"] for o in ask["options"]] == runners.split(", ")
+
+
+@then(parsers.parse('"{title}" is not offered'))
+def not_offered(world: SimpleNamespace, title: str) -> None:
+    assert title not in [j["title"] for j in world.answer["jobs"]]
+
+
+@then(parsers.parse('the pull request changes only where private CI runs, to "{runner}"'))
+def only_runner(world: SimpleNamespace, runner: str) -> None:
+    made = world.github.proposed[-1]
+    want = copy.deepcopy(made["base"])
+    want["ci"]["private-runner"] = runner
+    assert json.loads(made["text"]) == want and list(json.loads(made["text"])) == list(want)
 
 
 @when("the console lists the jobs")

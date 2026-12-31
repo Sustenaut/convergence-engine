@@ -13,6 +13,7 @@ last version known to work is offered too, first. None from before the deploy bl
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,13 +25,14 @@ RECORD = "main"  # the environment k8s-deploy.yml records in, where its caller n
 KEPT = 30  # how many of a unit's newest records are read
 OFFERED = 5
 OPEN = ("in_progress", "queued", "pending")  # the states a deploy can still leave
-SUBJECT = 60  # characters of a commit's first line
+SUBJECT = 60  # characters of what a commit is called
+MERGE = re.compile(r"Merge pull request (#\d+) from \S+\s+(\S.*)")
 
 
 @dataclass(frozen=True)
 class Version:
     commit: str
-    subject: str  # its first line
+    subject: str  # what it is called (called)
     at: str  # when it was last deployed
 
     def label(self) -> str:
@@ -51,7 +53,7 @@ class Ran:
 
 class Reader:
     """`get` asks GitHub for a path. What never changes is asked once: how a deploy ended, a commit's
-    first line and directories, and how two commits stand to each other."""
+    name and directories, and how two commits stand to each other."""
 
     def __init__(self, get: Callable[[str], Any]):
         self.get = get
@@ -121,7 +123,7 @@ class Reader:
 
     def _version(self, slug: str, deploy: records.Deploy) -> Version:
         subject = self._once(f"/repos/{slug}/commits/{deploy.commit}",
-                             lambda found: str(found["commit"]["message"]).partition("\n")[0])
+                             lambda found: called(str(found["commit"]["message"])))
         return Version(deploy.commit, subject if len(subject) <= SUBJECT else f"{subject[:SUBJECT - 1]}…", deploy.at)
 
     def _trees(self, slug: str, commit: str, directories: list[str]) -> tuple[str, ...]:
@@ -150,6 +152,12 @@ class Reader:
                 count, at = count + 1, listed[at][0]["sha"]
             return f"{count} merge{'' if count == 1 else 's'}"
         return str(self._once(f"/repos/{slug}/compare/{commit}...{main}", counted))
+
+
+def called(message: str) -> str:
+    """What a commit is called: its first line, and a merge by its pull request's number and title."""
+    merge = MERGE.match(message)
+    return f"{merge[1]} {merge[2]}" if merge else message.partition("\n")[0]
 
 
 def outcome(ran: Ran, commit: str, since: str) -> str:

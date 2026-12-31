@@ -30,6 +30,19 @@ Feature: A service goes back to an earlier version, and is held there
       Then "repository.go-back" offers "ccccccc Open late, aaaaaaa Open" for "commit"
       And they are "repository.data.ingest, repository.deploy-again, repository.go-back, repository.publish-wheel"
 
+    Scenario: A merge is called by its pull request, not by GitHub's own words
+      Given "shop" can go back, and merged these, newest first
+        | eeeeeeee | #12 Sell more |
+        | cccccccc | #9 Open late  |
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | cccccccc | c      | success |      |
+        | eeeeeeee | e      | success |      |
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "ccccccc #9 Open late" for "commit"
+      And "repository.deploy-again" offers "eeeeeee #12 Sell more" for "commit"
+
     Scenario: Nothing is recorded yet: there is no way back
       When the engine looks again
       And the console lists the jobs of repositories

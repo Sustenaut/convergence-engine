@@ -447,7 +447,8 @@ well too. `GET /console/services/OWNER/NAME` says in `runs` what runs, and what 
 
 The engine's own deploy waits for a quiet moment; a hold ends that wait (`scripts/wait-until-quiet.sh`).
 Going back doesn't wait: the question names what is open and would break, and what opened after it was
-asked refuses the start. The engine goes back no further than the first version that can end a hold.
+asked refuses the start. With an engine too broken to ask, run `deploy.yml` by hand on GitHub with
+`commit`: that asks nothing. The engine goes back no further than the first version that can end a hold.
 
 ## Changing a repository's settings
 
@@ -469,6 +470,10 @@ pull request opened just as a pod ends is left open, unfollowed, and never merge
 not in `/busy`. `queue` can't be switched on where a merge applies Terraform: a person merges
 there until the state file's `automerge` block says `"terraform": true` (pubfleet's `merges`, the
 nightly's rule too). `deploy` and `variables` are not changed here.
+
+`ci.runner` (`runner_switch.py`) goes the same way for where the private repositories' CI runs: it
+changes `private-runner` in the file's `ci` block, to one of that block's own `runners`. It is done
+once the apply of that merge has ended well, which is what sets `CI_RUNS_ON` on GitHub.
 
 ## The nightly upgrade check
 
@@ -538,16 +543,19 @@ still says standby, makes the need missing, saying what to do by hand.
 
 A state repository declares the packages that run a live service in `live.json` beside state.json
 (live.py's docstring has the shape): the package, its live unit, the workflow that deploys a released
-version (`deploy-live.yml`), the one that deploys main to staging, and staging's health route. Once a
+version (`deploy-live.yml`), the one that deploys main to staging, staging's health route, and
+optionally `staging_unit`, the unit k8s-deploy.yml records staging's deploys under. Once a
 minute the engine looks: the newest release PyPI took (a tag whose commit has a successful `pypi`
 deployment) that the environment `live` does not run yet opens a leg. The leg waits until staging's
 last deploy is green on the release's commit, or a later one that leaves release.json's `code` alone,
-and its health route (through the `web.links` plugin) has answered for ten minutes; then the engine
+and its health route (through the `web.links` plugin) has answered for ten minutes. What staging runs
+is its newest deploy record's commit where there are records (pubdeploy 0.21.0 and later), known only
+when that deploy succeeded; while staging is held after a person went back, the leg waits. Then the engine
 journals the intent and dispatches the workflow with the version, with a token minted for that
 repository alone. It finds the run by its name (`deploy-live <unit> <version>`) and reads its end:
 `live`; `failed` when it failed before deploying; or, when it failed after, the workflow's own
 rollback run, which ends the leg `rolled-back` or `failed`. The engine never rolls back itself. After
-an hour without a passing staging the leg ends `skipped`; a person's own deploy of live ends a waiting
+an hour without a passing staging the leg ends `skipped`, with the gate's last reason; a person's own deploy of live ends a waiting
 leg (`overtaken`), a newer release ends it too (`superseded`). Every leg of the last day is journaled
 in storage's head `convergence.live`; a restart reads it back and asks GitHub before it acts, and
 /busy holds the engine's own deploy while a leg dispatches, deploys or rolls back.
