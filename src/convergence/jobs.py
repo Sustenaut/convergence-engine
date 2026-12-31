@@ -293,9 +293,11 @@ class Kubectl:  # pragma: no cover - the pod's: kubectl as the engine's ServiceA
             raise RuntimeError(f"kubectl get pods: {done.stderr.strip()[-300:]}")
         return json.loads(done.stdout).get("items") or []
 
-    def pod_log(self, namespace: str, pod: str, container: str) -> str:
-        """A pod's log (one container's, when named), its last 5000 lines: read for counts and facts, never shown."""
-        done = self._kubectl(["logs", pod, "-n", namespace, "--tail=5000", *(["-c", container] if container else [])])
+    def pod_log(self, namespace: str, pod: str, container: str, since: str = "") -> str:
+        """A pod's log (one container's, when named), its last 5000 lines, or only those of the last `since`
+        ("15m"): read for counts and facts, never shown."""
+        done = self._kubectl(["logs", pod, "-n", namespace, "--tail=5000", *(["-c", container] if container else []),
+                              *([f"--since={since}"] if since else [])])
         if done.returncode != 0:
             raise RuntimeError(f"kubectl logs: {done.stderr.strip()[-300:]}")
         return done.stdout
