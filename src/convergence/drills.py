@@ -122,7 +122,7 @@ class Drills:
         self.lock = upgrades.lock  # one restore at a time: both look and start under it
         self.threads: list[threading.Thread] = []
         upgrades.first = self.ahead
-        engine.more_facts = self.states
+        engine.more_facts.append(self.states)
         runs.ended_hooks.append(self.ended)
 
     # --- The journal

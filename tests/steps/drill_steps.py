@@ -41,6 +41,7 @@ def _make(live: Any) -> None:
     w = live.world
     _checker(live)
     live.upgrades.start()
+    w.engine.more_facts.clear()  # a restarted engine is a new one
     live.drills = _drills.Drills(w.approvals, live.runs, w.engine, _Ledger(w.storage, head=_drills.HEAD, name="drill.json"), live.upgrades,
                                  log=w.lines.append,
                                  clock=lambda: live.upgrade_now)
@@ -185,7 +186,7 @@ def walks_while(live: Any, why: str) -> None:
 def cannot_tell(live: Any) -> None:
     def fails(_: Any) -> None:
         raise KeyError("first")
-    live.world.engine.more_facts = fails
+    live.world.engine.more_facts[:] = [fails]
 
 
 @then("observability is told of the needs alone")

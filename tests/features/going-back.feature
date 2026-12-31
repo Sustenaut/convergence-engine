@@ -298,6 +298,34 @@ Feature: A service goes back to an earlier version, and is held there
         | hold | repository.deploy-again | eeeeeeee | Shop is held at ddddddd: deploy main again instead               |
         |      | repository.go-back      | dddddddd | Shop can't go back to ddddddd now. Look at the versions again. |
 
+  Rule: A walk tells observability whether the unit is held
+
+    Background:
+      Given "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | dddddddd | d      | success |      |
+        | eeeeeeee | e      | success |      |
+      And the engine has looked at the repositories
+
+    Scenario: It isn't, then it is
+      Then a walk of "shop" tells of "hold:deploy" "ready", named ""
+      When "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | dddddddd | d      | success | hold |
+      And the engine looks again
+      Then a walk of "shop" tells of "hold:deploy" "drift", named "ddddddd"
+
+    Scenario Outline: Nothing is told when <why>
+      When <what>
+      And the engine looks again
+      Then a walk of "<name>" tells of nothing more
+
+      Examples:
+        | why                         | what                       | name |
+        | the records can't be read   | GitHub answers nothing     | shop |
+        | its deploys can't go back   | the engine looks again     | tool |
+        | it is no repository of ours | the engine looks again     | else |
+
   Rule: It is asked for with what is there now
 
     Background:

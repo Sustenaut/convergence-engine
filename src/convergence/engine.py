@@ -81,7 +81,7 @@ class Engine:
         # The installation token that may write: a Fulfil's alone. Rounds read with github_token.
         self.fulfil_token = fulfil_token
         self.journals = journals  # the walks storage holds, shown until a round walks a service
-        self.more_facts: Any = None  # drills.py's states: what a walk sends to observability besides its needs
+        self.more_facts: list[Callable[[dict[str, Any]], list[dict[str, Any]]]] = []  # what a walk sends to observability besides its needs: drills.py's states, and repositories.py's holds
         self.freezes: Any = None  # freezes.py, set by main: a frozen unit is neither fulfilled nor run
         self.switches: Any = None  # switches.py, set by main: its need when a standby's Keycloak waits
         self.status = Status()
@@ -424,19 +424,18 @@ class Engine:
             return
         service = document["service"]
         try:
-            if self.more_facts is not None:
-                document = {**document, "needs": [*document["needs"], *self._more(document)]}
+            document = {**document, "needs": [*document["needs"], *(row for more in self.more_facts for row in self._more(more, document))]}
             data = facts.encode(facts.rows([document]))
             self.buffer.put_buffer(facts.place(service["repository"], service["unit"],
                                                document["walk"]["started_at"], data), data)
         except Exception as e:  # noqa: BLE001 - facts are best effort; the journal is the record
             self.log(f"convergence: {service['repository']} {service['unit']}: no facts put ({type(e).__name__})")
 
-    def _more(self, document: dict[str, Any]) -> list[dict[str, Any]]:
+    def _more(self, more: Callable[[dict[str, Any]], list[dict[str, Any]]], document: dict[str, Any]) -> list[dict[str, Any]]:
         try:
-            return self.more_facts(document)
+            return more(document)
         except Exception as e:  # noqa: BLE001 - the walk's own needs are told without it
-            self.log(f"convergence: {document['service']['repository']}: no state of its drill ({type(e).__name__})")
+            self.log(f"convergence: {document['service']['repository']}: no state besides its needs ({type(e).__name__})")
             return []
 
     def healthy(self) -> bool:

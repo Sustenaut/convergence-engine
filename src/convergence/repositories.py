@@ -158,6 +158,17 @@ class Repositories:
             self.seen = {**self.seen, slug: replace(self.seen.get(slug, seen), ran=ran)}
         return ran
 
+    def holds(self, document: dict[str, Any]) -> list[dict[str, Any]]:
+        """Whether a walk's unit is held at a version it went back to, for facts.py: observability's rule
+        says it to people once that lasts. Nothing where its deploys can't go back or weren't read."""
+        of = document["service"]
+        seen = self.seen.get(of["repository"])
+        if seen is None or of["unit"] not in seen.ran.deploys or self.unread.keys() & {of["repository"], "GitHub"}:
+            return []
+        held = seen.ran.held
+        return [{"id": "hold:deploy", "type": "deploy.hold", "name": held.commit[:7] if held else "", "grade": "manual",
+                 "state": "drift" if held else "ready"}]
+
     def _look_at_deploys_of(self, slug: str, seen: Seen) -> None:
         self._keep(slug, lambda: replace(seen, ran=self._ran(slug, seen.rolls, seen.commit)))
 
