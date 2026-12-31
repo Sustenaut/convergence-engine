@@ -435,7 +435,7 @@ since a new pod follows them on from the journal.
 pubdeploy's `k8s-deploy.yml` records each deploy at GitHub and keeps its image, and where a
 service's own deploy.yml takes `commit` and `end_hold` it can deploy an earlier one again. `ran.py`
 reads those records, at every look since a deploy pushes nothing, and offers up to five versions
-that every unit ran well, that differ from what runs in image or manifests, and that are not from
+that every unit ran well (a unit whose variable isn't `on` doesn't count), that differ from what runs in image or manifests, and that are not from
 before the deploy block's `go_back`. When the newest deploy failed nobody knows what runs, and the
 last version known to work is offered first.
 
@@ -446,6 +446,8 @@ one ended is what the records say and not the run, because a run that gave way t
 well too. `GET /console/services/OWNER/NAME` says in `runs` what runs, and what it is held at.
 
 The engine's own deploy waits for a quiet moment; a hold ends that wait (`scripts/wait-until-quiet.sh`).
+Going back doesn't wait: the question names what is open and would break, and what opened after it was
+asked refuses the start. The engine goes back no further than the first version that can end a hold.
 
 ## Changing a repository's settings
 

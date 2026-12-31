@@ -368,7 +368,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         return await call_next(request)
     key = key or secrets.token_bytes(32)  # a new pod's forms are made afresh
     sources = operations.Sources(freezes, waves, fleet_runs, approvals, upgrades, drills, repository_jobs, consents,
-                                 settings, standing, wholes, switches)
+                                 settings, standing, wholes, switches, lambda: open_now()["open"])
 
     def token(*parts: str) -> str:
         return hmac.new(key, "\n".join(parts).encode(), hashlib.sha256).hexdigest()

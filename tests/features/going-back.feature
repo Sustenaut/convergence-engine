@@ -85,6 +85,43 @@ Feature: A service goes back to an earlier version, and is held there
       And the console lists the jobs of repositories
       Then "repository.go-back" offers "ccccccc Open late" for "commit"
 
+    Scenario Outline: A unit that is switched <switched> counts <counts>
+      Given "shop" deploys a second unit "till" while "DEPLOY_TILL" is on
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says | unit |
+        | bbbbbbbb | b      | success |      | shop |
+        | cccccccc | c      | success |      | shop |
+        | cccccccc | c2     | success |      | till |
+        | dddddddd | d      | success |      | shop |
+        | eeeeeeee | e      | success |      | shop |
+      And the variable "DEPLOY_TILL" of "shop" is <value>
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "<offered>" for "commit"
+
+      Examples:
+        | switched | counts     | value | offered                                                 |
+        | on       | as one     | "on"  | ccccccc Open late                                       |
+        | off      | for nothing | "off" | ddddddd Paint it, ccccccc Open late, bbbbbbb Open early |
+        | off      | when unset | ""    | ddddddd Paint it, ccccccc Open late, bbbbbbb Open early |
+
+    Scenario Outline: Of two units, one still goes on and the other <state>
+      Given "shop" deploys a second unit "till"
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state       | says | unit |
+        | dddddddd | d      | success     |      | shop |
+        | dddddddd | d2     | success     |      | till |
+        | eeeeeeee | e      | in_progress |      | shop |
+        | eeeeeeee | e2     | <state>     |      | till |
+      When "shop" has a unit that was walked
+      And the engine looks again
+      Then the service "shop" says of what it runs '{"now": "eeeeeeee", "state": "running", "known": false, "last": "dddddddd", "held": null, "brings": ""}'
+
+      Examples:
+        | state   |
+        | success |
+        | failure |
+
     Scenario: Five at most
       Given "shop" merged 7 more
       And "shop" was deployed like this, oldest first
@@ -247,3 +284,48 @@ Feature: A service goes back to an earlier version, and is held there
         | says | job                     | commit   | why                                                              |
         | hold | repository.deploy-again | eeeeeeee | Shop is held at ddddddd: deploy main again instead               |
         |      | repository.go-back      | dddddddd | Shop can't go back to ddddddd now. Look at the versions again. |
+
+  Rule: It is asked for with what is there now
+
+    Background:
+      Given "convergence-engine" is a service of the state too
+      And "convergence-engine" deploys its unit "convergence-engine" by deploy.yml, at commit "eeeeeeee" "Sell more"
+      And "convergence-engine" can go back, and merged these, newest first
+        | eeeeeeee | Sell more |
+        | dddddddd | Paint it  |
+      And "convergence-engine" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | dddddddd | d      | success |      |
+        | eeeeeeee | e      | success |      |
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | dddddddd | d      | success |      |
+        | eeeeeeee | e      | success |      |
+      And the engine has looked at the repositories
+
+    Scenario: Another service's question is what it declares, with the version in it
+      Given the engine has open: wave w1
+      When the console asks about "repository.go-back" with "repository=Sustenaut/shop shop, commit=dddddddd"
+      Then it asks "Take shop back to ddddddd?"
+      And it does not say "breaks"
+
+    Scenario: The engine's own says what is open, since it does not wait
+      Given the engine has open: wave w1, release r1, release r2, switch s1, live l1
+      When the console asks about "repository.go-back" with "repository=Sustenaut/convergence-engine convergence-engine, commit=dddddddd"
+      Then it asks "Take convergence-engine back to ddddddd?"
+      And it says "This breaks what is open now: 1 wave, 2 releases, 1 switch, 1 live deploy."
+      When the person says yes
+      Then GitHub started "deploy.yml" of "Sustenaut/convergence-engine" on "main" with '{"commit": "dddddddd"}'
+
+    Scenario: Nothing is open: it says nothing of it
+      When the console asks about "repository.go-back" with "repository=Sustenaut/convergence-engine convergence-engine, commit=dddddddd"
+      Then it asks "Take convergence-engine back to ddddddd?"
+      And it does not say "breaks"
+
+    Scenario: What opened since the question is said before anything starts
+      Given the engine has open: wave w1
+      When the console asks about "repository.go-back" with "repository=Sustenaut/convergence-engine convergence-engine, commit=dddddddd"
+      And the engine has open: wave w1, release r1
+      And the person says yes
+      Then it is refused: "This would break what you were not shown, and is open now: 1 release. Start it anew to see it."
+      And GitHub started nothing

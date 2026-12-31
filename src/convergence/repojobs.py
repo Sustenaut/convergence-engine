@@ -16,6 +16,10 @@ Going back holds the units at that version (ran.py). While they are held, deploy
 offered, which ends that; while they are not, deploying again is. How either ended is what the
 deployment records say, since a run that gave way to a newer one ends well too.
 
+A going back asks its question with what is there now (`asks_first`): the engine's own doesn't wait
+for a quiet moment as its other deploys do, so it says what is open and would break. What opened
+since is said before anything starts.
+
 A job whose area or permission this engine does not know is not offered, and is said.
 
 Each start is a row of the journal head HEAD, with who asked, and runs as dispatches.py says.
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -35,6 +40,7 @@ from .packages import AREA
 from .repositories import Seen
 from .ran import outcome
 from .requested import unit_name
+from .wave_updates import ENGINE
 
 HEAD = "convergence.repository-jobs"
 KEEP = 500  # rows kept in the journal's head document
@@ -134,7 +140,8 @@ class RepositoryJobs(Dispatches):
         names = [slug.split("/")[1] for slug, *_ in places.values()]
         return {"id": id_, "title": first["title"], "help": first["help"], "words": sorted({*first["words"], *names}),
                 "area": first["area"], "permission": first["permission"], "care": first["care"], "cancel": "none",
-                "when": "", "next": "", "blocked": "", "asks": asks, "question": question}
+                "when": "", "next": "", "blocked": "", "asks": asks,
+                **({"asks_first": True, "question": {**question, "title": ""}} if _back(first) else {"question": question})}
 
     def _options(self, seen: Seen, job: dict[str, Any], name: str) -> list[dict[str, str]]:
         """What one input of a repository's job may be."""
@@ -151,29 +158,42 @@ class RepositoryJobs(Dispatches):
 
     # --- A person
 
-    def begin(self, id_: str, values: dict[str, Any], by: str) -> dict[str, Any]:
-        """Starts the job with what the person chose: its row. Refused says why not.
-        A start names a branch, so a merge in the moment after main was looked at is what is built,
-        as that merge would have been anyway."""
+    def _place(self, id_: str, values: dict[str, Any]) -> Place:
         places = self._found()[0].get(id_) or {}
         place = values.get("repository") or next(iter(places), "")
         if place not in places:
             raise Refused("That job is not offered any more")
-        slug, seen, job = places[place]
+        return places[place]
+
+    def question(self, id_: str, values: dict[str, Any], opened: list[dict[str, str]]) -> dict[str, Any]:
+        """What a person is asked before going back. `opened` is what a restart of the engine breaks now
+        (busy.py), and `seen` names what of it they are shown."""
+        slug, _, job = self._place(id_, values)
+        said = {key: [_filled(line, slug, job, values) for line in text] if key == "lines" else _filled(text, slug, job, values)
+                for key, text in job["question"].items()}
+        if slug != ENGINE:
+            return {"question": said, "seen": ""}
+        breaks = [f"The engine doesn't wait for a quiet moment. This breaks what is open now: {_counted(opened)}."] if opened else []
+        return {"question": {**said, "lines": [*said["lines"], *breaks]}, "seen": " ".join(o["id"] for o in opened)}
+
+    def begin(self, id_: str, values: dict[str, Any], by: str, seen_: Any = "",
+              opened: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        """Starts the job with what the person chose: its row. Refused says why not.
+        A start names a branch, so a merge in the moment after main was looked at is what is built,
+        as that merge would have been anyway."""
+        slug, seen, job = self._place(id_, values)
+        if slug == ENGINE and _back(job) and (new := [o for o in opened or [] if o["id"] not in str(seen_ or "").split()]):
+            raise Refused(f"This would break what you were not shown, and is open now: {_counted(new)}. Start it anew to see it.")
         with self.starting:
             try:
                 why = self._stale(slug, seen, job, values) or (
-                    self._asked_already(id_, place) if job.get("beside") else self.in_flight(f"{slug}/{job['workflow']}"))
+                    self._asked_already(id_, values.get("repository")) if job.get("beside") else self.in_flight(f"{slug}/{job['workflow']}"))
             except Exception as e:  # noqa: BLE001 - nothing starts on what can't be looked at
                 raise Refused(f"GitHub could not be read ({type(e).__name__}): nothing was started") from None
             if why:
                 raise Refused(why[0].upper() + why[1:])
             now = self.clock()
-            shown = {asked["name"]: values[asked["name"]][:7] if asked["values"] in ("main", "ran") else values[asked["name"]]
-                     for asked in _asked(job)}
-            title = _of(job["question"]["title"]).replace("{repository}", _name(slug, job)).removesuffix("?")
-            for name, said in shown.items():
-                title = title.replace(f"{{{name}}}", said)
+            title = _filled(job["question"]["title"], slug, job, values).removesuffix("?")
             row = {"run": f"{job['id']}-{slug.split('/')[1]}", "job": id_, "title": title, "area": job["area"],
                    "permission": job["permission"], "workflow": f"{slug}/{job['workflow']}", "values": values,
                    "inputs": {asked["name"]: "true" if asked["values"] == "yes" else values[asked["name"]]
@@ -240,7 +260,7 @@ class RepositoryJobs(Dispatches):
             said.append(f"{row['run']}: {went}")
         return said
 
-    def _asked_already(self, id_: str, place: str) -> str:
+    def _asked_already(self, id_: str, place: str | None) -> str:
         """Why the same job of the same units can't be started beside itself, or ""."""
         with self.lock:
             going = any(row["job"] == id_ and row["values"].get("repository") == place and row["state"] in OPEN for row in self.rows)
@@ -288,3 +308,18 @@ def _went(state: str) -> str:
 def _of(said: str) -> str:
     """A question's words: the part a job is `about` is in the name of what it is of."""
     return said.replace("{about}", "{repository}")
+
+
+def _filled(said: str, slug: str, job: dict[str, Any], values: dict[str, Any]) -> str:
+    """A question's words with what was chosen in them, a commit by its first 7 characters."""
+    said = _of(said).replace("{repository}", _name(slug, job))
+    for asked in _asked(job):
+        given = values[asked["name"]]
+        said = said.replace(f"{{{asked['name']}}}", given[:7] if asked["values"] in ("main", "ran") else given)
+    return said
+
+
+def _counted(opened: list[dict[str, str]]) -> str:
+    """What is open, by kind: `1 wave, 2 releases`."""
+    many = Counter({"live": "live deploy"}.get(o["kind"], o["kind"]) for o in opened)
+    return ", ".join(f"{n} {kind}{'' if n == 1 else 's' if kind[-1] != 'h' else 'es'}" for kind, n in many.items())

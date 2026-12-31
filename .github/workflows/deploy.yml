@@ -9,6 +9,10 @@
 # deployed over. A held run holds the runs after it too, so to deploy at once cancel it and run
 # this workflow by hand with "anyway".
 #
+# With "commit" it goes back to a version that ran before, from the image that is kept, and asks
+# nothing first: whatever is open breaks, which the console says before a person starts it. A held
+# deploy sees that at its next look and ends. Merges are not deployed until a run with "end_hold".
+#
 # CALL_LOG_METRIC_SECONDS (the engine's heartbeat metric; unset or empty: none) and
 # CALL_LOG_DEADLINE_SECONDS (the call log's deadline; unset or empty: a file every two
 # minutes) and CONVERGENCE_IMAGE (the executor image a Job walks in; unset or empty: a run that
@@ -31,6 +35,8 @@ on:
         description: Deploy even if a wave, a release, a run or a freeze's Job is open, and break it (cancel a held deploy first)
         type: boolean
         default: false
+      commit: { description: "Go back to this commit (all 40 characters), which ran before, over whatever is open. Merges are not deployed from then on.", type: string, default: '' }
+      end_hold: { description: Deploy main again after going back, type: boolean, default: false }
 
 permissions:
   actions: read
@@ -44,6 +50,8 @@ jobs:
     with:
       image: ghcr.io/sustenaut/convergence-engine
       deploys: k8s convergence DEPLOY_CONVERGENCE
+      commit: ${{ inputs.commit || '' }}
+      end-hold: ${{ inputs.end_hold || false }}
       # Its CI is ci.yml, where k8s-deploy's default waits for a workflow named main.
       require: ci ?integrations
       # It starts as its own user, has its tools and dependencies, and serves nothing
@@ -56,7 +64,7 @@ jobs:
       # sent; whether main has moved on is looked at after it, so a held deploy never sends an
       # older commit over a newer one.
       render: |
-        DEPLOY_ANYWAY='${{ inputs.anyway }}' ../scripts/wait-until-quiet.sh https://convergence.sustenaut.eu
+        DEPLOY_ANYWAY='${{ inputs.anyway || inputs.commit != '' }}' ../scripts/wait-until-quiet.sh https://convergence.sustenaut.eu
         var() { jq -r --arg name "$1" '.[$name] // ""' <<<"$VARS"; }
         kustomize edit add configmap settings \
           --from-literal="CALL_LOG_METRIC_SECONDS=$(var CALL_LOG_METRIC_SECONDS)" \

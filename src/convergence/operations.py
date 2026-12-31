@@ -315,6 +315,7 @@ class Sources:
     standing: Any = None  # standing.py
     wholes: Any = None  # whole_waves.py
     switches: Any = None  # switches.py
+    opened: Any = None  # what a restart of the engine would break now, as busy.py lists it
 
 
 def document(of: Sources, now: float, groups: set[str]) -> dict[str, Any]:

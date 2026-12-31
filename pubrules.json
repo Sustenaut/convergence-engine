@@ -87,6 +87,10 @@
     "host": "convergence.sustenaut.eu",
     "workflow": "deploy.yml",
     "gate": "DEPLOY_CONVERGENCE",
+    "go_back": {
+      "after": "0bb3883d3e0de44f151d4aa1326108dee72de850",
+      "why": "An older engine can't say what a service runs, so nobody could deploy main again from the console."
+    },
     "needs": [
       {
         "type": "k8s.manifests",

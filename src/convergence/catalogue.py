@@ -278,9 +278,9 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             packages.look_again(sources.repository_jobs.repositories, [v for v in values.values() if isinstance(v, str)])
         return next((j for j in document(sources)["jobs"] if j["id"] == id_), None)
 
-    def repository_job(id_: str, values: dict[str, Any], by: str) -> str:
+    def repository_job(id_: str, values: dict[str, Any], by: str, seen: Any) -> str:
         """One of a repository's jobs, by a person: the id of its run."""
-        return operations.start_id(sources.repository_jobs.begin(id_, values, by), repojobs.KIND)
+        return operations.start_id(sources.repository_jobs.begin(id_, values, by, seen, sources.opened()), repojobs.KIND)
 
     def whole_wave(seen: Any, by: str, request: Request) -> JSONResponse:
         """A whole wave started by a person, and where GitHub asks them for its approval. Where that can't be
@@ -356,6 +356,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         try:
             if refused := job["blocked"] or problem(job["asks"], body.get("values")):
                 raise Refused(refused)
+            if id_.startswith(repojobs.PREFIX):
+                return answer(sources.repository_jobs.question(id_, body["values"], sources.opened()))
             return answer(sources.wholes.question() if id_ == whole_waves.JOB else sources.settings.question(body["values"]))
         except Refused as e:
             return answer({"refused": str(e)}, 409)
@@ -382,7 +384,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             if id_ == whole_waves.JOB:
                 return whole_wave(body.get("seen"), by, request)
             if id_.startswith(repojobs.PREFIX):
-                return begun(repository_job(id_, values, by), request)
+                return begun(repository_job(id_, values, by, body.get("seen")), request)
             if id_ == switches.JOB:
                 made = sources.switches.switch(values["repository"], values["reason"], by)
                 return begun(f"{switches.KIND}:{made['id']}", request)
@@ -420,7 +422,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
             if kind == repojobs.KIND:
                 with sources.repository_jobs.lock:
                     row = next(r for r in sources.repository_jobs.rows if operations.start_id(r, kind) == id_)
-                return begun(repository_job(row["job"], row["values"], by), request)
+                return begun(repository_job(row["job"], row["values"], by, ""), request)
             if do == "again":
                 with fleet_runs.lock:
                     values = next(r for r in fleet_runs.rows if operations.start_id(r) == id_).get("values", {})

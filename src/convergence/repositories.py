@@ -35,7 +35,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote
 
-from pubdeploy.units import deploys
+import yaml
+from pubdeploy.units import CALLS
 from pubrules.api import repository_jobs
 
 from . import packages
@@ -56,7 +57,7 @@ WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
 class Rolls:
     """The workflow that deploys a repository's units, where it can go back to an earlier version."""
     workflow: str
-    lines: list[tuple[str, str]]  # each unit's directory, and the unit
+    lines: list[tuple[str, str, str]]  # each unit's directory, the unit, and the variable that must be `on` for it, or ""
     after: str  # nobody goes back to before this commit; "" where any may be
 
 
@@ -161,7 +162,15 @@ class Repositories:
         self._keep(slug, lambda: replace(seen, ran=self._ran(slug, seen.rolls, seen.commit)))
 
     def _ran(self, slug: str, rolls: Rolls | None, main: str) -> Ran:
-        return self.reader.read(slug, rolls.lines, rolls.after, main) if rolls is not None else Ran()
+        if rolls is None:
+            return Ran()
+        lines = [(directory, unit) for directory, unit, variable in rolls.lines if not variable or self._on(slug, variable)]
+        return self.reader.read(slug, lines, rolls.after, main)
+
+    def _on(self, slug: str, variable: str) -> bool:
+        """Whether a unit's variable is `on`: k8s-deploy.yml leaves the unit out while it isn't."""
+        found = self.get(f"/repos/{slug}/actions/variables/{variable}")
+        return found is not None and found["value"] == "on"
 
     def _keep(self, slug: str, read: Callable[[], Seen]) -> None:
         """What `read` gives is what was seen of the repository. When it can't, what was seen before is."""
@@ -263,7 +272,7 @@ class Repositories:
             return {**held, "broken": True, "said": ["pubrules.json is not JSON"]}
         jobs, said = repository_jobs(config, workflows)
         back = next((job["workflow"] for job in jobs if any(asked["values"] == "ran" for asked in job["inputs"])), "")
-        rolls = Rolls(back, deploys(workflows[back]) or [], (config["deploy"].get("go_back") or {}).get("after", "")) if back else None
+        rolls = Rolls(back, _lines(workflows[back]), (config["deploy"].get("go_back") or {}).get("after", "")) if back else None
         return {**held, "jobs": jobs, "said": said, "config": config, "rolls": rolls}
 
     def _text(self, slug: str, blob: str) -> str:
@@ -284,3 +293,10 @@ class Repositories:
                 self.log(f"convergence: repositories: {type(e).__name__}: {e}")
             if stop.wait(every):
                 return
+
+
+def _lines(workflow: str) -> list[tuple[str, str, str]]:
+    """The lines of `deploys` of a workflow that calls k8s-deploy.yml, each `DIRECTORY UNIT [VARIABLE]`."""
+    calls = [job["with"]["deploys"] for job in yaml.safe_load(workflow)["jobs"].values() if CALLS.search(str(job.get("uses", "")))]
+    words = [line.split() for said in calls for line in said.splitlines() if line.strip()]
+    return [(line[0], line[1], line[2] if len(line) > 2 else "") for line in words]
