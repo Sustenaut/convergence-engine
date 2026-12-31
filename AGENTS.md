@@ -1,6 +1,6 @@
 # Working in this repository
 
-Managed by pubrules 0.84.0: `pubrules sync` rewrites this file and `pubrules
+Managed by pubrules 0.85.0: `pubrules sync` rewrites this file and `pubrules
 sync --check` fails when it differs, so every pub* repository gives agents
 and people the same rules. Repository-specific guidance lives in the
 README. The standard behind these rules is pubrules' README:
@@ -21,6 +21,8 @@ README. The standard behind these rules is pubrules' README:
   changes code carries the cublets record it makes: run `make cublets`
   (`pubdep cublets --write`) and commit cublets.json. The functional job's
   `pubdep cublets --check` fails a stale one.
+  Where git ignores cublets.json, CI and the package build make it: commit
+  nothing.
 
 ## Branches: tidy before the push
 
