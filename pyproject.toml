@@ -15,7 +15,7 @@ dependencies = [
   "pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.30.0/pubint-0.30.0-py3-none-any.whl#sha256=7fdcff0bda91a0fbcb436dda55517f8cddf51ec85701d1f95cd2836709421435",
   "pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.22.1/pubdeploy-0.22.1-py3-none-any.whl#sha256=da04a07d90faea28a862e99d95f6c1db26b520ad5bd7e82ba73f9d3aa752c710",
   "pubrules==0.78.0",
-  "pyyaml==6.0.3",
+  "pyyaml",
   "pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.18.0/pubfleet-0.18.0-py3-none-any.whl#sha256=7e348433e7156d2d8bcbb21f2a06ff4289474d601d04e4e67223e33ae4551ced",
   "fastapi",
   "uvicorn",
