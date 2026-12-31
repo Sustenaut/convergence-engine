@@ -225,6 +225,10 @@ fastavro==1.13.1 \
     --hash=sha256:ffa147df1278b8a849586da1f2b520e856e78ea797edc4c974c8bb1e6b4bfd66 \
     --hash=sha256:ffa4b0b942e3aa7e66cc97a1862a2da6a3fce3dbcbd17a9b4be6ff1c33c93976
     # via pubint
+gherkin-official==43.1.2 \
+    --hash=sha256:841888ee2177e8582792e449b413d2fad9bf4dbf1764d8207e67f283e1f5c5c2 \
+    --hash=sha256:be0281f8e393bdfe705a55df2200d91486a2d618f1a250192770f1d03c7a3edd
+    # via pubdep
 h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
@@ -237,26 +241,35 @@ opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
     --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
     # via fastapi
-pubbase==0.2.0 \
-    --hash=sha256:ff24d9961541a0111962d8d68215988c3b8658c3363a622982f5fd3f1de46593
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
+    --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+    # via pubdep
+pubbase==0.3.0 \
+    --hash=sha256:c02e38cbd63b93464e8520414e72b82eeae604a3769d4140c87a0db1c30490c6
     # via
+    #   pubdep
     #   pubdeploy
     #   pubrules
-pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.22.1/pubdeploy-0.22.1-py3-none-any.whl#sha256=da04a07d90faea28a862e99d95f6c1db26b520ad5bd7e82ba73f9d3aa752c710 \
-    --hash=sha256:da04a07d90faea28a862e99d95f6c1db26b520ad5bd7e82ba73f9d3aa752c710
+pubdep==0.4.2 \
+    --hash=sha256:3466b98f468fa20ac6b0cdf7c43d72b24371298d3f4ae2137f77a750f5017b99
+    # via pubfleet
+pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.23.0/pubdeploy-0.23.0-py3-none-any.whl#sha256=4627ad408b2b68d0936a1be6ffb829a100dd2d4f40d5012221175b0698de400e \
+    --hash=sha256:4627ad408b2b68d0936a1be6ffb829a100dd2d4f40d5012221175b0698de400e
     # via -r requirements.in
-pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.18.0/pubfleet-0.18.0-py3-none-any.whl#sha256=7e348433e7156d2d8bcbb21f2a06ff4289474d601d04e4e67223e33ae4551ced \
-    --hash=sha256:7e348433e7156d2d8bcbb21f2a06ff4289474d601d04e4e67223e33ae4551ced
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.19.1/pubfleet-0.19.1-py3-none-any.whl#sha256=4c45a5c393dcb6d7288ff9cfc57dcf54d86640e49a625e0838ce9fc058a12218 \
+    --hash=sha256:4c45a5c393dcb6d7288ff9cfc57dcf54d86640e49a625e0838ce9fc058a12218
     # via -r requirements.in
 pubint @ https://github.com/Sustenaut/integrations/releases/download/v0.30.0/pubint-0.30.0-py3-none-any.whl#sha256=7fdcff0bda91a0fbcb436dda55517f8cddf51ec85701d1f95cd2836709421435 \
     --hash=sha256:7fdcff0bda91a0fbcb436dda55517f8cddf51ec85701d1f95cd2836709421435
     # via
     #   -r requirements.in
+    #   pubdep
     #   pubdeploy
     #   pubfleet
     #   pubrules
-pubrules==0.84.0 \
-    --hash=sha256:e7583317332f395a1f307079cecc10907592d2d015a64bcd258e9a613e399997
+pubrules==0.85.0 \
+    --hash=sha256:c5bae428964890e17b13b5aec568856a2c7e1826b51e37ece9be534e3e754e18
     # via
     #   -r requirements.in
     #   pubfleet
@@ -502,6 +515,7 @@ typing-extensions==4.16.0 \
     # via
     #   anyio
     #   fastapi
+    #   gherkin-official
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core
