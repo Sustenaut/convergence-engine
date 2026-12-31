@@ -4,7 +4,7 @@
     {
       "ecosystem": "npm",
       "package": "glob",
-      "min": "15.0.1",
+      "min": "15.0.14",
       "added": "2026-12-30",
       "advisories": [
         {
@@ -21,6 +21,49 @@
           ],
           "aliases": [
             "CVE-2026-162277"
+          ],
+          "source": "ghsa-reviewed"
+        },
+        {
+          "id": "GHSA-c2rc-mfgr-7g6v",
+          "affected": [
+            {
+              "introduced": "14.0.0",
+              "fixed": "14.0.9"
+            },
+            {
+              "introduced": "15.0.0",
+              "fixed": "15.0.3"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-162274"
+          ],
+          "source": "ghsa-reviewed"
+        },
+        {
+          "id": "GHSA-ph72-6qx5-m2gq",
+          "affected": [
+            {
+              "introduced": "10.4.0",
+              "fixed": "15.0.5"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-162270"
+          ],
+          "source": "ghsa-reviewed"
+        },
+        {
+          "id": "GHSA-w4g8-mp59-hhc3",
+          "affected": [
+            {
+              "introduced": "9.2.0",
+              "fixed": "15.0.14"
+            }
+          ],
+          "aliases": [
+            "CVE-2026-162268"
           ],
           "source": "ghsa-reviewed"
         }
