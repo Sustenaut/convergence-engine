@@ -198,7 +198,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
         # Everything that is due, tier after tier, on one approval (pubrules' whole-wave workflow).
         wholes = WholeWaves(waves, repositories, fleet_runs, Ledger(plane, head=WHOLE_WAVES, name="whole-wave.json"),
                             tokens.dispatch, app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"),
-                            # Off until pubrules' tiers wait for an update, and the controlplane has its workflow.
+                            # On in k8s/engine.yaml: it needs pubrules 0.84.0's tiers and the controlplane's wave-update.yml.
                             processes=PROCESSES if os.environ.get("CONVERGENCE_WAVE_UPDATES") == "on" else [])
         wholes.start()
         fleet_runs.holds = wholes.holds
