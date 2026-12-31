@@ -27,6 +27,10 @@ A tier says why the packages it doesn't hold can't go (`out`) or wait (`held`), 
 (`waves --next --wave`). What became of a package that was in a tier is that tier's word: released
 once its done job found it, failed when it failed or was not found.
 
+**Between two tiers** a package that waited may move to the versions just released: that change is made
+by a process the approval names, and no other merge is taken (wave_updates.py, wave_changes.py). The
+processes are part of what is approved: with any, the SHA-256 is of them and the list.
+
 **It ends** when a tier's plan finds nothing left, or its run is over: `look`, every EVERY seconds while
 one is open, asks GitHub. A wave that nobody approves within APPROVE_SECONDS is cancelled there and
 ends. Stop, by a person, is journaled: no tier is opened after it, and the one under way goes to its
@@ -38,6 +42,7 @@ one of those runs.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import secrets
@@ -56,6 +61,8 @@ from .freezes import Refused as Said
 from .packages import BREAKING, FIX, NEW, SIZES
 from .releases import HEX64, PACKAGE
 from .runner_cuts import canonical
+from .wave_changes import names_of
+from .wave_updates import Updates
 from .waves import CONTROLPLANE, ENVIRONMENT, MAX_ROWS, REPOSITORY, ROW_KEYS, TIER_WORKFLOW, VERSION, Row, Wave, Waves, is_leg
 from .waves import WORKFLOW as WAVE_WORKFLOW  # its caller's in the controlplane too: one tier, or one package
 from .workflows import minted
@@ -77,13 +84,15 @@ APPROVE_SECONDS = 3600.0  # from Start to the approval
 LASTS = 6 * 3600.0  # from the approval to the last tier's start
 LOST = 600.0  # a start with no run found after this long started none
 OPEN = ("starting", "waiting", "approved")
+LATER = ("processes", "names", "updates")  # what a wave's record has only where it takes updates
 PLAIN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")  # a version whose steps can be told apart
 OUT = ("nothing", "moved", "left-out")  # what a tier's plan may say of a package that can't go
 
 
 @dataclass
 class Listed:
-    """One package of the approved list. The approval is of the first four."""
+    """One package of the approved list. The approval is of the first four; the last three are only in
+    the journal once they say something."""
     repository: str
     package: str
     sha: str
@@ -93,6 +102,18 @@ class Listed:
     outcome: str = "waiting"  # waiting, released, nothing, failed, moved or left-out
     why: str = ""
     state: str = "planned"  # as waves.py's Row has it, which Waves.not_enrolled reads
+    now: str = ""  # the commit an accepted update made of `sha`
+    needs: list[str] = field(default_factory=list)  # the repositories of the wave it waited for last
+    update: dict[str, Any] = field(default_factory=dict)  # what its one update did (wave_updates.py)
+
+    @property
+    def at(self) -> str:
+        """The commit the wave takes of it."""
+        return self.now or self.sha
+
+    def record(self) -> dict[str, Any]:
+        more = {k: v for k in ("now", "needs", "update") if (v := getattr(self, k))}
+        return {**self.approved(), "version": self.version, "tier": self.tier, "outcome": self.outcome, "why": self.why, **more}
 
     def approved(self) -> dict[str, str]:
         return {"repository": self.repository, "package": self.package, "sha": self.sha, "size": self.size}
@@ -114,6 +135,9 @@ class Whole:
     tiers: list[str] = field(default_factory=list)  # the ids of waves.py's waves, "" for one that held nothing
     stopped: dict[str, str] = field(default_factory=dict)  # by, at
     changes: list[dict[str, str]] = field(default_factory=list)
+    processes: list[dict[str, Any]] = field(default_factory=list)  # whose merges it takes, as they were approved
+    names: dict[str, list[str]] = field(default_factory=dict)  # of the packages of each repository of ours, at Start
+    updates: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def run_url(self) -> str:
@@ -137,8 +161,8 @@ class Whole:
                 "run_id": self.run_id, "state": self.state, "why": self.why, "approver": self.approver,
                 "approve": self.approve.record() if self.approve else None, "tiers": self.tiers,
                 "stopped": self.stopped, "changes": self.changes,
-                "rows": [{**r.approved(), "version": r.version, "tier": r.tier, "outcome": r.outcome, "why": r.why}
-                         for r in self.rows]}
+                "rows": [r.record() for r in self.rows],
+                **{k: v for k in LATER if (v := getattr(self, k))}}
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> Whole | None:
@@ -147,14 +171,17 @@ class Whole:
             approve = record["approve"]
             return cls(**{k: record[k] for k in ("id", "by", "sha256", "at", "repository", "run_id", "state", "why",
                                                  "approver", "tiers", "stopped", "changes")},
+                       **{k: record[k] for k in LATER if k in record},
                        rows=[Listed(**r) for r in record["rows"]],
                        approve=Requester.from_record(approve) if approve else None)
         except (KeyError, TypeError, ValueError):
             return None
 
 
-def list_sha256(rows: list[Listed]) -> str:
-    return hashlib.sha256(canonical([r.approved() for r in rows]).encode()).hexdigest()
+def list_sha256(rows: list[Listed], processes: list[dict[str, Any]]) -> str:
+    """Of what is approved: the list, and the processes whose merges it takes, if any."""
+    listed = [r.approved() for r in rows]
+    return hashlib.sha256(canonical({"packages": listed, "processes": processes} if processes else listed).encode()).hexdigest()
 
 
 def bigger(before: str, after: str, size: str) -> bool:
@@ -183,11 +210,12 @@ class WholeWaves:
 
     def __init__(self, waves: Waves, repositories: Any, fleet_runs: Any, ledger: Any,
                  dispatch_token: Callable[[str], str], *, app: str, clock: Callable[[], float] = time.time,
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print, processes: list[dict[str, Any]] | None = None):
         self.waves, self.repositories, self.fleet_runs, self.ledger = waves, repositories, fleet_runs, ledger
         self.dispatch_token, self.app, self.clock, self.log = dispatch_token, app, clock, log
         self.wholes: dict[str, Whole] = {}
-        self._lock = threading.RLock()
+        self.lock = threading.RLock()
+        self.processes, self.updates, self.lost = processes or [], Updates(self), LOST
 
     def start(self) -> None:
         """The waves of the last day back from the journal, each as its newest event left it."""
@@ -235,13 +263,18 @@ class WholeWaves:
             return "releasing", ""
         return "failed", "not confirmed on its registry"
 
+    def released(self, whole: Whole) -> dict[str, str]:
+        """The version it released of each repository so far."""
+        return {row.repository: row.version for id_ in whole.tiers if (tier := self.waves.waves.get(id_)) is not None
+                for row in tier.rows if row.found.get("found")}
+
     def _keep_outcomes(self, whole: Whole) -> None:
         """What became of each package so far, kept in the wave's own journal. A package whose tier is
         still under way has no more to say when this is asked, since the run is past that tier."""
         for row, outcome, why in self.outcomes(whole):
             row.outcome, row.why = ("failed", "not confirmed on its registry") if outcome == "releasing" else (outcome, why)
 
-    def _over(self, whole: Whole) -> str:
+    def over(self, whole: Whole) -> str:
         """Why no other tier is opened, or ""."""
         if whole.state != "approved":
             return f"it is {whole.state}"
@@ -300,18 +333,21 @@ class WholeWaves:
                    "changes": sorted(changes[r.repository], key=lambda c: SIZES.index(packages.size_of([c])))}
                   for r in sorted(rows, key=lambda r: (SIZES.index(r.size), r.package)) if r.tier == n]
                  for n in range(1, count + 1)]
-        return {"seen": list_sha256(rows), "question": {
+        processes = [f"{p['name'].capitalize()} between the tiers are covered too: one {p['does']}, once its checks pass."
+                     for p in self.processes]
+        return {"seen": list_sha256(rows, self.processes), "question": {
             "title": f"Release {len(rows)} package{'' if len(rows) == 1 else 's'}, signed with your key?",
             "lines": [f"They go in {count} tiers, one after the other. Your approval at GitHub covers all of them." if count > 1
                       else "Your approval at GitHub covers all of them.",
-                      "Each is released as its main is now. What is merged into one before its turn takes it out of this wave."],
+                      "Each is released as its main is now. " + ("Anything else that is merged" if processes else "What is merged")
+                      + " into one before its turn takes it out of this wave.", *processes],
             "tiers": tiers, "note": "", "confirm": "Continue to GitHub"}}
 
     def begin(self, seen: Any, by: str) -> Whole:
         """The wave of the list this person was shown, journaled, then its run started."""
-        with self._lock:
+        with self.lock:
             rows = self._fresh()
-            if seen != list_sha256(rows):
+            if seen != list_sha256(rows, self.processes):
                 raise Said("What is due is not what you were shown. Look at it again.")
             if why := self.blocked():
                 raise Said(why)
@@ -324,7 +360,10 @@ class WholeWaves:
                     raise Said(f"{waiting[0].upper()}{waiting[1:]}. Wait for it to end.")
             now = self.clock()
             whole = Whole(f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now))}-{secrets.token_hex(4)}", by, rows,
-                          list_sha256(rows), now, self.waves.controlplane)
+                          list_sha256(rows, self.processes), now, self.waves.controlplane)
+            if self.processes:
+                whole.processes = copy.deepcopy(self.processes)
+                whole.names = {slug: names_of(slug, seen_) for slug, seen_ in self.repositories.seen.items()}
             try:
                 self._move(whole, "starting")
             except Refused:
@@ -338,40 +377,47 @@ class WholeWaves:
         return whole
 
     def _dispatch(self, whole: Whole) -> None:
-        owner, name = whole.repository.split("/", 1)
+        run_id, why = self.dispatch(whole.repository, WORKFLOW.rpartition("/")[2], {"wave": whole.id, "sha256": whole.sha256})
+        if why:
+            self._settle(whole, "ended", why)
+        elif run_id:
+            self._found(whole, run_id)
+
+    def dispatch(self, repository: str, file: str, inputs: dict[str, str]) -> tuple[str, str]:
+        """A workflow started on main: its run's id, and why none was started. With neither, it may have
+        started all the same: `look` finds it by its name."""
         try:
             status, found = self.waves.github.call(
-                "POST", f"/repos/{owner}/{name}/actions/workflows/{WORKFLOW.rpartition('/')[2]}/dispatches",
-                minted(self.dispatch_token, name),
-                {"ref": MAIN.removeprefix("refs/heads/"), "inputs": {"wave": whole.id, "sha256": whole.sha256},
-                 "return_run_details": True}, "dispatch")
-        except Refused as e:
-            if e.reason == "github-refused":  # no token was minted, so nothing was asked
-                self._settle(whole, "ended", "the engine's App may not start it")
-            return  # it may have started all the same: `look` finds it by its name
+                "POST", f"/repos/{repository}/actions/workflows/{file}/dispatches",
+                minted(self.dispatch_token, repository.split("/", 1)[1]),
+                {"ref": MAIN.removeprefix("refs/heads/"), "inputs": inputs, "return_run_details": True}, "dispatch")
+        except Refused as e:  # with no token minted, nothing was asked
+            return "", "the engine's App may not start it" if e.reason == "github-refused" else ""
         if status >= 400:
-            self._settle(whole, "ended", f"GitHub answered {status}")
-        elif isinstance(found, dict) and str(found.get("workflow_run_id") or "").isdigit():
-            self._found(whole, str(found["workflow_run_id"]))
+            return "", f"GitHub answered {status}"
+        run_id = str(found.get("workflow_run_id") or "") if isinstance(found, dict) else ""
+        return run_id if run_id.isdigit() else "", ""
 
     def _found(self, whole: Whole, run_id: str) -> None:
         whole.run_id = run_id
         self._settle(whole, "waiting")
 
     def _find(self, whole: Whole) -> None:
-        """The run of a wave that was started, by its name: the first, whatever came after it."""
-        listed = self.waves.github.get(f"/repos/{whole.repository}/actions/workflows/{WORKFLOW.rpartition('/')[2]}"
-                                       "/runs?event=workflow_dispatch&per_page=30") or {}
-        mine = [r["id"] for r in listed.get("workflow_runs") or [] if r.get("display_title") == whole.name
+        if run_id := self.named(whole.repository, WORKFLOW.rpartition("/")[2], whole.name):
+            self._found(whole, run_id)
+
+    def named(self, repository: str, file: str, name: str) -> str:
+        """The run of a workflow the engine started, by its name, or "": the first, whatever came after it."""
+        listed = self.waves.github.get(f"/repos/{repository}/actions/workflows/{file}/runs?event=workflow_dispatch&per_page=30") or {}
+        mine = [r["id"] for r in listed.get("workflow_runs") or [] if r.get("display_title") == name
                 and (r.get("actor") or {}).get("login") == f"{self.app}[bot]"]
-        if mine:
-            self._found(whole, str(min(mine)))
+        return str(min(mine)) if mine else ""
 
     # --- The run -----------------------------------------------------------------------------------
 
     def _of_run(self, id_: str, requester: Requester) -> Whole:
         """The wave, for a job of the run that was started for it and no other."""
-        with self._lock:
+        with self.lock:
             whole = self.wholes.get(id_)
             if whole is not None and whole.state == "starting" and not whole.run_id:
                 self._find(whole)
@@ -381,16 +427,22 @@ class WholeWaves:
         return whole
 
     def get(self, id_: str, requester: Requester) -> Whole:
-        return self._of_run(id_, requester)
+        """The wave for its run. The job a tier begins with asks here, so the update before it starts now."""
+        whole = self._of_run(id_, requester)
+        with self.lock:
+            if whole.processes and whole.approve is not None and is_tier(whole.approve, requester):
+                self.updates.begin(whole)
+        return whole
 
     def answer(self, whole: Whole, tier: int = 0) -> dict[str, Any]:
         """The wave as its run reads it. `next` says whether another tier may be opened, and `tier`
-        its number; `opened` is the one just asked for, as waves.py answers a wave, null when it holds nothing."""
-        over = self._over(whole)
+        its number; while `updating` it isn't yet. `opened` is the one just asked for, as waves.py answers a wave, null when it holds nothing."""
+        over = self.over(whole)
         opened = self.waves.waves.get(whole.tiers[tier - 1]) if 0 < tier <= len(whole.tiers) else None
         return {"id": whole.id, "sha256": whole.sha256, "state": whole.state, "run": whole.run_url,
                 "approver": whole.approver, "next": not over, "tier": len(whole.tiers) + 1, "why": whole.why or over,
-                "packages": [{**r.approved(), "version": r.version, "tier": r.tier, "why": why,
+                "updating": not over and self.updates.going(whole) is not None, "processes": whole.processes,
+                "packages": [{**r.approved(), "now": r.at, "version": r.version, "tier": r.tier, "why": why,
                               "outcome": "failed" if outcome == "releasing" else outcome}
                              for r, outcome, why in self.outcomes(whole)],
                 "opened": self.waves.answer(opened) if opened is not None else None}
@@ -402,7 +454,7 @@ class WholeWaves:
         self.waves.check_environment(requester)
         if not isinstance(body, dict) or body.get("sha256") != whole.sha256:
             raise Refused(403, "not-the-planned-wave")
-        with self._lock:
+        with self.lock:
             if whole.state != "waiting":
                 return whole
             try:
@@ -423,7 +475,7 @@ class WholeWaves:
         if whole.approve is None or not is_tier(whole.approve, requester):
             raise Refused(403, "not-a-tier-of-the-approved-run")
         number, rows, out, held = self._asked(whole, body)
-        with self._lock:
+        with self.lock:
             if number <= len(whole.tiers):  # its answer was lost, and it asks again
                 if whole.tiers[number - 1]:
                     opened = self.waves.waves.get(whole.tiers[number - 1])
@@ -433,14 +485,16 @@ class WholeWaves:
                 return whole, number
             if number != len(whole.tiers) + 1:
                 raise Refused(409, "not-the-next-tier")
-            if self._over(whole):
+            if self.over(whole):
                 return whole, 0
-            before = [(r.outcome, r.why) for r in whole.rows]
+            if self.updates.going(whole) is not None:
+                raise Refused(409, "an-update-is-under-way")
+            before = [(r.outcome, r.why, r.needs) for r in whole.rows]
             try:
                 opened = self._open(whole, requester, rows, out, held)
             except Refused:  # nothing was opened: the same plan may be posted again
                 for row, was in zip(whole.rows, before, strict=True):
-                    row.outcome, row.why = was
+                    row.outcome, row.why, row.needs = was
                 raise
             if opened is None:
                 return whole, 0
@@ -448,7 +502,7 @@ class WholeWaves:
         return whole, number
 
     def _open(self, whole: Whole, requester: Requester, rows: list[dict[str, str]], out: list[dict[str, str]],
-              held: list[dict[str, str]]) -> Wave | None:
+              held: list[dict[str, Any]]) -> Wave | None:
         """What a tier's plan says kept on the list, and the tier it holds journaled, or None for none."""
         self._keep_outcomes(whole)
         listed = {r.repository: r for r in whole.rows}
@@ -459,6 +513,7 @@ class WholeWaves:
             listed[each["repository"]].why = each["why"]
         for each in held:
             listed[each["repository"]].why = each["why"]
+            listed[each["repository"]].needs = each.get("needs", [])
         going = []
         for each in rows:
             mine = listed[each["repository"]]
@@ -485,13 +540,14 @@ class WholeWaves:
     def _journal_tier(self, whole: Whole) -> None:
         """The wave with its newest tier; one that nobody knows of releases nothing, and is asked for again."""
         try:
-            self._journal(whole)
+            self.journal(whole)
         except Refused:
             whole.tiers.pop()
             raise
 
-    def _asked(self, whole: Whole, body: Any) -> tuple[int, list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
-        """A tier's plan, once each package it names is of the list, and at its approved commit."""
+    def _asked(self, whole: Whole, body: Any) -> tuple[int, list[dict[str, str]], list[dict[str, str]], list[dict[str, Any]]]:
+        """A tier's plan, once each package it names is of the list, and at the commit the wave takes of it.
+        What is held may say which repositories it `needs`."""
         bad = Refused(400, "not-a-tier")
         if not isinstance(body, dict) or set(body) != {"tier", "packages", "out", "held"} \
                 or type(body["tier"]) is not int or not 1 <= body["tier"] <= TIERS:
@@ -503,7 +559,10 @@ class WholeWaves:
             if not isinstance(body[key], list) or len(body[key]) > (MAX_ROWS if key == "packages" else MAX_LIST):
                 raise bad
             for row in body[key]:
-                if not isinstance(row, dict) or set(row) != keys or not all(isinstance(v, str) for v in row.values()) \
+                needs = row.get("needs", []) if isinstance(row, dict) and key == "held" else []
+                if not isinstance(row, dict) or set(row) - ({"needs"} if key == "held" else set()) != keys \
+                        or not isinstance(needs, list) or len(needs) > MAX_LIST or not all(isinstance(n, str) and REPOSITORY.fullmatch(n) for n in needs) \
+                        or not all(isinstance(v, str) for k, v in row.items() if k != "needs") \
                         or not REPOSITORY.fullmatch(row["repository"]) or not PACKAGE.fullmatch(row["package"]) \
                         or row["repository"] in named:
                     raise bad
@@ -516,7 +575,7 @@ class WholeWaves:
                 if key == "packages":
                     if not VERSION.fullmatch(row["version"]) or not HEX64.fullmatch(row["plan_sha256"]):
                         raise bad
-                    if row["sha"] != mine.sha:
+                    if row["sha"] != mine.at:
                         raise Refused(403, "not-the-approved-commit")
         out, held = ([{**row, "why": row["why"][:WHY]} for row in body[key]] for key in ("out", "held"))
         return body["tier"], body["packages"], out, held
@@ -525,18 +584,23 @@ class WholeWaves:
 
     def stop(self, id_: str, by: str) -> None:
         """No other tier: one that was not approved yet ends at once, and its run is cancelled."""
-        with self._lock:
+        with self.lock:
             whole = self.wholes.get(id_)
             if whole is None or whole.state not in OPEN or whole.stopped:
                 raise Said("This wave can't be stopped now")
             whole.stopped = {"by": by, "at": iso_of(self.clock())}
             try:
-                self._journal(whole)
+                self.journal(whole)
             except Refused:
                 whole.stopped = {}
                 raise Said("The journal refused it: it goes on") from None
             if whole.awaits:
                 self._cancel(whole, f"stopped by {by} before it was approved")
+            else:
+                try:
+                    self.updates.look(whole)
+                except Refused:
+                    pass  # GitHub doesn't answer: the next look does it
 
     def _cancel(self, whole: Whole, why: str) -> None:
         """Ends a wave that was not approved, and its run. The engine takes no approval of it after this,
@@ -554,7 +618,7 @@ class WholeWaves:
 
     def look(self) -> None:
         """The open wave followed: its run found, its hour watched, and its run's end taken as its own."""
-        with self._lock:
+        with self.lock:
             whole = self.open
             if whole is None:
                 return
@@ -569,12 +633,17 @@ class WholeWaves:
             if not isinstance(run, dict) or run.get("status") == "completed":
                 said = str((run or {}).get("conclusion") or "gone")
                 if whole.state == "approved":
+                    self.updates.look(whole, "its run ended")
+                    if self.updates.going(whole) is not None:
+                        return  # its run isn't found yet, so it can't be cancelled either
                     self._keep_outcomes(whole)
                     self._settle(whole, "done", "" if said == "success" else f"its run on GitHub ended: {said}")
                 else:
                     self._settle(whole, "ended", f"its run on GitHub ended before it was approved: {said}")
             elif whole.awaits and now - whole.at > APPROVE_SECONDS and not self._just_approved(whole):
                 self._cancel(whole, "nobody approved it within an hour")
+            elif whole.state == "approved":
+                self.updates.look(whole)
 
     def _just_approved(self, whole: Whole) -> bool:
         """Whether GitHub has an approval that the run's approve job is yet to bring: it has another hour."""
@@ -592,7 +661,7 @@ class WholeWaves:
 
     # --- The journal ---------------------------------------------------------------------------------
 
-    def _journal(self, whole: Whole) -> None:
+    def journal(self, whole: Whole) -> None:
         try:
             self.ledger.append({"schema": SCHEMA, **whole.record()})
         except JournalRefused:
@@ -602,7 +671,7 @@ class WholeWaves:
         was, whole.state = whole.state, state
         whole.changes.append({"state": state, "at": iso_of(self.clock())})
         try:
-            self._journal(whole)
+            self.journal(whole)
         except Refused:
             whole.state = was
             whole.changes.pop()

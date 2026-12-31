@@ -69,6 +69,8 @@ def view(approvals: Any, runs: Any = None, releases: Any = None, waves: Any = No
     switch = switches.current if switches is not None else None
     if switch is not None and switch["state"] == "switching":  # going forward or going back: its Jobs act
         found.append(_row("switch", switch["id"], "going back" if switch.get("back") else "switching", switch["at"]))
+    if switches is not None and switches.ending:  # its Jobs scale the old slot to 0
+        found.append(_row("switch", switches.ending, "ending its fall-back", _iso(time.time())))
     if live is not None:
         found += [_row("live", leg["id"], leg["state"], leg["at"]) for leg in live.busy()]
     return {"format": FORMAT, "busy": bool(found), "open": found}

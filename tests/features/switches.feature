@@ -395,6 +395,7 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
         | max_minutes 600                | max_minutes (1 to 120)                 |
         | no slots                       | needs unit, namespace                  |
         | allowed_errors ["("]           | is not a pattern                       |
+        | fallback_wal_mb 10             | fallback_wal_mb (64 to 4096)           |
 
     Scenario Outline: A switches.json that is not one declares nothing
       Given switches.json is the text '<text>'
@@ -565,3 +566,251 @@ Feature: The slot switch: a Keycloak version reaches production by moving Servic
       And the engine starts again
       Then no switch is current, the last ended "failed"
       And the last switch says "so Service keycloak serves slot a again" once
+
+  Rule: The old slot's fall-back ends once its WAL grew past the limit (step-4-4-fallback-wal-limit.md, review BG1 to BG5)
+
+    Scenario: The old slot's WAL is measured each round, from the first size, and journaled on the switch
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 340 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "up" at 300 MB, from 300, of 1024
+      And no Job "fallback-keycloak-s1-1" was made
+      And the console's view of the switch shows its fall-back "up"
+      When the old slot's wal-g sidecar says it keeps 400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "up" at 400 MB, from 300, of 1024
+      When 61 minutes pass
+      And the switcher looks
+      Then the switch's fall-back is "up" at 400 MB, from 300, of 1024
+
+    Scenario: A fall-back whose WAL grew past the limit is scaled to 0, Keycloak first, and is watched no more
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+      And the switch's fall-back says "its WAL grew by 1100 MB, past 1024 MB: scaled to 0"
+      And the Jobs made end with "fallback-keycloak-s1-1, fallback-postgres-s1-1"
+      And the Job "fallback-postgres-s1-1" runs "python /recorder/switch.py scale postgres a 0 --wait 300"
+      And the old slot is at 0 replicas
+      When the switcher looks
+      Then the Job "fallback-postgres-s1-1" was made once
+
+    Scenario: A limit declared lower ends it sooner
+      Given switches.json's switch has fallback_wal_mb 256
+      And a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 600 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+
+    Scenario: The old slot is watched from the archive step on, also while the declaration waits
+      Given the switch's declare pull request will wait
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      And the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch is "declare-pending" from "a" to "b"
+      And the switch's fall-back is "ended"
+
+    Scenario: A sidecar whose last line is older than 15 minutes gives no size, and after 30 minutes the fall-back ends
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar has written nothing for 20 minutes
+      When the switcher looks
+      Then the switch's fall-back is "up"
+      When 31 minutes pass
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+      And the switch's fall-back says "no size from its sidecar for 31 minutes"
+
+    Scenario: A new slot that still says standby keeps its WAL: the need says so, and it is never scaled
+      Given the Job "archive-s1" will end "Failed" saying "verdict: failed: forbidden"
+      And the new slot's wal-g sidecar says standby, keeping 500 MB of WAL
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      And the switcher looks, and a round walks Sustenaut/auth
+      Then the need "switch:auth" is "missing", saying "Slot b serves but its sidecar says standby, and its PostgreSQL keeps 500 MB of WAL"
+      And no Job "fallback-keycloak-s1-1" was made
+
+    Scenario: A fall-back a deploy put at 0 is ended, and no Job is made
+      Given a switch from slot a to slot b has ended switched
+      And a deploy has put the old slot at 0
+      When the switcher looks
+      Then the switch's fall-back is "ended"
+      And the switch's fall-back says "a deploy or a person ended it"
+      And no Job "fallback-keycloak-s1-1" was made
+
+    Scenario: A Service moved back by hand is not the switch's any more, and its fall-back is not watched
+      Given a switch from slot a to slot b has ended switched
+      And Service keycloak is moved back to slot "a" by hand
+      When the switcher looks
+      Then the switch's fall-back is "left"
+
+    Scenario: A failed Job is tried again under a new name
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      And the Job "fallback-keycloak-s1-1" will end "Failed" saying "verdict: failed: timed out"
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+      And the Jobs made end with "fallback-keycloak-s1-1, fallback-keycloak-s1-2, fallback-postgres-s1-1"
+
+    Scenario: A Keycloak that can't be scaled to 0 still has its PostgreSQL scaled, and the unit says what's left
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      And the Job "fallback-keycloak-s1-1" will end "Failed" saying "verdict: failed: forbidden"
+      And the Job "fallback-keycloak-s1-2" will end "Failed" saying "verdict: failed: forbidden"
+      And the Job "fallback-keycloak-s1-3" will end "Failed" saying "verdict: failed: forbidden"
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "failed"
+      And the switch's fall-back says "keycloak-a not at 0 after 3 tries: failed: forbidden"
+      And the old slot's PostgreSQL is at 0 replicas, its Keycloak not
+      When the switcher looks, and a round walks Sustenaut/auth
+      Then the need "switch:auth" is "missing", saying "The fall-back in slot a keeps 1400 MB of WAL and was not ended"
+      And the need "switch:auth" is "missing", saying "scale keycloak-a and postgres to 0 by hand."
+
+    Scenario: A Job that can't be made keeps it ending, PostgreSQL is still scaled, and after 30 minutes the unit says so
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      And the cluster refuses to make "fallback-keycloak-s1-1"
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "ending"
+      And the old slot's PostgreSQL is at 0 replicas, its Keycloak not
+      When 31 minutes pass
+      And the switcher looks, and a round walks Sustenaut/auth
+      Then the need "switch:auth" is "missing", saying "has been ending for 31 minutes (keycloak-a: RuntimeError: kubectl create Job: forbidden)"
+      And the Job "fallback-postgres-s1-1" was made once
+      When someone scales keycloak-a to 0 by hand
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+
+    Scenario: Reads that fail while a Job runs keep it ending, and the next round follows the same Job
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      And reading the Job "fallback-keycloak-s1-1" fails 4 times
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "ending"
+      When owner@example.eu switches Sustenaut/auth because "again"
+      Then the switch is refused, saying "the old slot's fall-back is being scaled to 0"
+      When the switcher looks
+      Then the switch's fall-back is "ended"
+      And the Job "fallback-keycloak-s1-1" was made once
+      And the Job "fallback-postgres-s1-1" was made once
+
+    Scenario: A Service that can't be read is no reason to stop watching
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      And Service keycloak can't be read for the next 3 reads
+      When the switcher looks
+      Then the switch's fall-back is "up"
+      When the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+
+    Scenario: A log that can't be read is no size, and after 30 minutes of it the fall-back ends
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's PostgreSQL pod log can't be read
+      When the switcher looks
+      Then the switch's fall-back is "up"
+      When 31 minutes pass
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+
+    Scenario: After a restart the 30 minutes count from the first look, not from the last size journaled
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      When the switcher looks
+      And 50 minutes pass
+      And the engine starts again
+      And the old slot's sidecar gives no size
+      And the switcher looks
+      Then the switch's fall-back is "up"
+
+    Scenario: A late first look counts at most 1024 MB as the start
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 3500 MB of WAL
+      When the switcher looks
+      Then the switch's fall-back is "ended"
+      And the switch's fall-back says "its WAL grew by 2476 MB, past 1024 MB"
+
+    Scenario: A slot moved back by hand that says standby is reported, and never scaled
+      Given a switch from slot a to slot b has ended switched
+      And Service keycloak is moved back to slot "a" by hand
+      And the old slot's wal-g sidecar says it keeps 700 MB of WAL
+      When the switcher looks
+      And the switcher looks, and a round walks Sustenaut/auth
+      Then the switch's fall-back is "left"
+      And the need "switch:auth" is "missing", saying "Slot a serves but its sidecar says standby, and its PostgreSQL keeps 700 MB of WAL"
+      And no Job "fallback-keycloak-s1-1" was made
+
+    Scenario: While the archive step runs, the new slot saying standby asks nothing of a person
+      Given the new slot's wal-g sidecar says standby, keeping 500 MB of WAL
+      And the switcher looks while "archive-s1" runs
+      When owner@example.eu switches Sustenaut/auth because "Keycloak 26.9.0"
+      Then the look during it said nothing of a slot that says standby
+
+    Scenario: An engine that stops while it ends the fall-back follows the same Jobs after a restart
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks, and the engine stops while ending the fall-back
+      And the engine starts again
+      And the switcher looks
+      Then the switch's fall-back is "ended"
+      And the Job "fallback-postgres-s1-1" was made once
+
+    Scenario: No new switch starts while the fall-back's Jobs may act, and /busy lists them
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's wal-g sidecar says it keeps 300 MB of WAL
+      And a switch is asked for, and /busy looked at, while "fallback-postgres-s1-1" runs
+      When the switcher looks
+      And the old slot's wal-g sidecar says it keeps 1400 MB of WAL
+      And the switcher looks
+      Then the switch is refused, saying "the old slot's fall-back is being scaled to 0"
+      And /busy said only "ending its fall-back"
+      And the switch's fall-back is "ended"
+
+    Scenario: An old slot whose PostgreSQL has no pod gives no size
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's PostgreSQL has no pod
+      When the switcher looks
+      Then the switch's fall-back is "up"
+      And no Job "fallback-keycloak-s1-1" was made
+
+    Scenario: A fall-back whose slot switches.json no longer names is logged, and looked at again next round
+      Given a switch from slot a to slot b has ended switched
+      And switches.json's switch has slots {"c": {"keycloak": "keycloak-a", "postgres": "postgres"}, "b": {"keycloak": "keycloak-b", "postgres": "postgres-b"}}
+      When the switcher looks
+      Then the switcher logged "switch: Sustenaut/auth: fall-back not read (KeyError)"
+
+    Scenario: A fall-back that can't be read is looked at again next round, and says so
+      Given a switch from slot a to slot b has ended switched
+      And the old slot's PostgreSQL pod can't be read
+      When the switcher looks
+      Then the switcher logged "switch: fall-back: not read (RuntimeError)"
+      And the switch's fall-back is "up"
+
+    Scenario: After a switch to a newer Keycloak, the older one left in the old slot asks for no switch back
+      Given the standby's Keycloak runs an image whose Dockerfile says 26.9.0, the serving one 26.8.2
+      And a switch from slot a to slot b has ended switched
+      When the switcher looks, and a round walks Sustenaut/auth
+      Then the round has no switch need
+
+    Scenario: Step 0 refuses a switch to an older Keycloak
+      Given Service keycloak serves slot "b"
+      And release-state declares slot "b"
+      And a deploy has put the old slot at 0
+      When owner@example.eu switches Sustenaut/auth because "back"
+      Then the switch is refused, saying "slot a runs Keycloak 26.8.2, older than 26.9.0 in slot b"

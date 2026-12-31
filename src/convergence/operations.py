@@ -239,10 +239,22 @@ WHOLE_STATES = {"starting": ("asked", "GitHub is starting it"), "waiting": ("wai
 OUTCOMES = {"waiting": "waiting", "releasing": "running", "released": "done", "failed": "failed"}
 
 
+def _updated(listed: Any) -> str:
+    """What the update before its tier moved in a package's repository, "" when none was taken."""
+    did = listed.update
+    if did.get("outcome") != "merged":
+        return ""
+    said = f"moved to new versions in #{did['pr']}: {', '.join(did['moved'])}"
+    for key, what in (("outside", "with packages of others"), ("waived", "waived for now"), ("no_wheel", "released without a wheel")):
+        said += f"; {what}: {', '.join(did[key])}" if did[key] else ""
+    return said
+
+
 def of_whole(whole: Any, wholes: Any) -> dict[str, Any]:
     """A whole wave (whole_waves.py): each package a step, with the number of its `tier`."""
     waves, over = wholes.waves, whole.state not in ("starting", "waiting", "approved")
     opened = {row.repository: (n, row) for n, id_ in enumerate(whole.tiers, 1) if (tier := waves.waves.get(id_)) for row in tier.rows}
+    updating = None if over else wholes.updates.going(whole)
     steps = []
     for listed, outcome, why in wholes.outcomes(whole):
         number, row = opened.get(listed.repository, (max(listed.tier, len(whole.tiers) + (not over)), None))
@@ -254,6 +266,9 @@ def of_whole(whole: Any, wholes: Any) -> dict[str, Any]:
             said = {"released": "released", "nothing": "it has nothing to release"}.get(outcome) or DROPPED.get(why, why)
             if outcome == "waiting" and (whole.why or whole.stopped):  # what it waited for then says nothing of now
                 said = ""
+            if state == "waiting" and updating is not None and listed.repository in updating["asked"]:
+                state, said = "running", "moving to the versions this wave released"
+            said = "; ".join(part for part in (said, _updated(listed)) if part)
             step = {"name": name, "state": state, "at": "", "said": said or ("not released: its turn didn't come" if state == "stopped" else "")}
         steps.append({**step, "name": name, "tier": number})
     steps.sort(key=lambda s: s["tier"])
@@ -263,6 +278,8 @@ def of_whole(whole: Any, wholes: Any) -> dict[str, Any]:
     if whole.state == "approved":
         going = [s for s in steps if s["state"] == "running"]
         state, step = "running", f"Tier {len(whole.tiers)} of {tiers}: releasing" if going else f"Tier {min(len(whole.tiers) + 1, tiers)} of {tiers}: preparing"
+        if updating is not None:
+            step = f"Tier {len(whole.tiers) + 1} of {tiers}: moving its packages to the new versions"
         if whole.stopped:
             step += ", then it stops"
     elif whole.state == "done":

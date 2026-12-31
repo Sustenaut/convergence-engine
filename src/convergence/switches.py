@@ -15,7 +15,7 @@ reviewed pull request:
                   "b": {"keycloak": "keycloak-b", "postgres": "postgres-b"}},
         "configmap": "slot", "variable": "AUTH_ACTIVE_SLOT", "realm_job": "auth-realm",
         "public": "https://auth.sustenaut.eu", "realms": ["sustenaut", "family", "team"],
-        "allowed_errors": [], "max_minutes": 60}}}
+        "allowed_errors": [], "max_minutes": 60, "fallback_wal_mb": 1024}}}
 
 The recorder image, its secret and the deploy workflow are the repository's freezes.json entry's:
 one digest, read from one place. A switch holds that repository's freeze for its whole run.
@@ -50,6 +50,12 @@ realm Job with its own account. The engine itself only reads.
 
 Any failure before step 6, a Cancel, or a run past its end before step 6 puts the standby's
 Keycloak and PostgreSQL back to 0 and unfreezes. From step 6 on the switch goes forward.
+
+The fall-back. After a switch the old slot keeps running, frozen, until the next deploy puts it at
+0. Its archive_command fails on purpose, so its PostgreSQL keeps every WAL segment it writes. Each
+round reads the size from its wal-g sidecar's standby line and journals it on the switch, and once
+it passes `fallback_wal_mb` the old slot's Keycloak and PostgreSQL are scaled to 0 by the recorder's
+Jobs (keycloak-upgrade/step-4-4-fallback-wal-limit.md).
 """
 
 from __future__ import annotations
@@ -72,6 +78,12 @@ FILE = "switches.json"
 HEAD = "convergence.switches"
 KEEP = 50
 FOLLOW = 2.0
+MB = 1024 * 1024
+FRESH = "15m"  # only the sidecar's lines this recent count: a hung sidecar shows its last line for ever
+FALLBACK_BLIND = 30 * 60  # without a size this long, the fall-back ends as if it were over its limit
+FALLBACK_TRIES = 3  # each of the fall-back's two Jobs, each try under its own name
+START_MOST_MB = 1024  # a first size counts as the start up to this; above it, the rest is growth (review)
+NOTE_MB = 64  # a size is journaled when it moved this much, or once an hour
 MISSES = 3  # a read of the cluster that fails this many times in a row, `follow` seconds apart, is an error
 JOB_SECONDS = 1800  # a scale waits for a Keycloak's migration; a seed copies the database
 SCRIPT = "/recorder/switch.py"
@@ -114,6 +126,7 @@ class Declaration:
     realms: tuple[str, ...]
     allowed_errors: tuple[str, ...]
     max_minutes: int
+    fallback_wal_mb: int = 1024  # the old slot's WAL past which its fall-back ends
     state: str = ""  # the state repository that declares it
 
 
@@ -134,7 +147,7 @@ def declarations(text: str, where: str = FILE) -> list[Declaration]:
                             tuple(str(t) for t in e.get("seed_empty", [])), str(e["model_query"]), slots,
                             str(e["configmap"]), str(e["variable"]), str(e["realm_job"]), str(e["public"]).rstrip("/"),
                             tuple(str(r) for r in e["realms"]), tuple(str(p) for p in e.get("allowed_errors", [])),
-                            int(e.get("max_minutes", 60)))
+                            int(e.get("max_minutes", 60)), int(e.get("fallback_wal_mb", 1024)))
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError(f"{where}: {repository} needs unit, namespace, account, seed, database {{name, user, "
                              "secret {name, key}}, model_query, slots (two, each {keycloak, postgres}), configmap, "
@@ -144,9 +157,9 @@ def declarations(text: str, where: str = FILE) -> list[Declaration]:
         if (len(slots) != 2 or not all(NAME.fullmatch(n) for n in names) or "@sha256:" not in d.seed
                 or not ENV.fullmatch(d.variable) or not re.fullmatch(r"\w+", d.database)
                 or not all(re.fullmatch(r"\w+", t) for t in d.seed_empty) or not d.public.startswith("https://")
-                or not 1 <= d.max_minutes <= 120):
+                or not 1 <= d.max_minutes <= 120 or not 64 <= d.fallback_wal_mb <= 4096):
             raise ValueError(f"{where}: {repository}'s names, seed digest (name@sha256:...), variable, public "
-                             "address (https://) or max_minutes (1 to 120) is not right")
+                             "address (https://), max_minutes (1 to 120) or fallback_wal_mb (64 to 4096) is not right")
         for pattern in d.allowed_errors:
             try:
                 re.compile(pattern)
@@ -209,6 +222,27 @@ def archived(log: str, slot: str) -> str:
     return said
 
 
+def newer(version: str, than: str) -> bool:
+    """Whether a Keycloak version is newer than another, by their numbers ("26.10.0" > "26.9.1")."""
+    def key(v: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in re.findall(r"\d+", v))
+    return key(version) > key(than)
+
+
+def wal_bytes(log: str) -> int | None:
+    """The WAL a standby's PostgreSQL keeps, from its sidecar's last standby line; None without one."""
+    found = None
+    for line in log.splitlines():
+        try:
+            fact = json.loads(line[line.index("{"):])
+        except ValueError:
+            continue
+        if fact.get("fact") == "wal_archive":  # the last such line says what the slot is now
+            size = fact.get("pg_wal_bytes")
+            found = size if fact.get("standby") and isinstance(size, int) else None
+    return found
+
+
 class Switches:
     def __init__(self, engine: Any, changes: Any, freezes: Any, kube: Any, pulls: Any, ledger: Any, *,
                  file: Callable[[str, str, str], str], public: Callable[[str], Any], site: str = "", log: Callable[[str], None] = print,
@@ -223,6 +257,8 @@ class Switches:
         self.ended: list[dict[str, Any]] = []
         self.lock = threading.RLock()
         self.threads: list[threading.Thread] = []
+        self.ending = ""  # the switch whose fall-back is being ended now, in a thread
+        self.looked: dict[str, float] = {}  # switch id -> this engine's first look at its fall-back
         self.problem = ""
         self.versions: dict[str, str] = {}  # commit -> Keycloak version
         self.waiting: dict[str, dict[str, Any]] = {}  # repository -> what the need says
@@ -325,6 +361,9 @@ class Switches:
         with self.lock:
             if self.current is not None:
                 raise Refused(f"switch {self.current['id']} is current: wait for it")
+            if self.ending or ((self.watched(repository) or {}).get("fallback") or {}).get("state") == "ending":
+                # its Jobs may still scale a slot to 0, which a new switch would start (review BG3)
+                raise Refused("the old slot's fall-back is being scaled to 0: wait for its Jobs to end")
             serving, standby, versions = self._refusals(d)
             now = self.clock()
             row = {"id": self.new_id(), "repository": repository, "unit": d.unit, "by": by, "reason": reason,
@@ -389,6 +428,9 @@ class Switches:
             if not version:  # review AX4: without it, neither the judge nor the migration model checks a version
                 raise Refused(f"the Keycloak version of slot {slot}'s image ({self._image(found[(slot, 'keycloak')])}) "
                               "can't be told from its Dockerfile: look again in a minute")
+        if newer(versions[serving], versions[standby]):  # back to an older Keycloak: its database can't (review BG5)
+            raise Refused(f"slot {standby} runs Keycloak {versions[standby]}, older than {versions[serving]} in slot "
+                          f"{serving}: a switch goes to the same version or a newer one")
         return serving, standby, versions
 
     @staticmethod
@@ -915,6 +957,13 @@ class Switches:
         """The need of each declared repository; a switch's declare pull request one step on."""
         waiting = {}
         for repository, d in self.declared().items():
+            try:  # first, and whatever else can't be read (review BJ2)
+                fallback = self.fallback(d)
+            except Exception as e:  # noqa: BLE001 - looked at again next time
+                self.log(f"convergence: switch: {repository}: fall-back not read ({type(e).__name__})")
+                fallback = ""
+            if fallback:
+                waiting[repository] = {"unit": d.unit, "summary": f"{fallback[0].upper()}{fallback[1:]}."}
             try:
                 serving = self.declared_slot(d)
                 if serving not in d.slots:
@@ -926,15 +975,159 @@ class Switches:
             except Exception as e:  # noqa: BLE001 - looked at again next time
                 self.log(f"convergence: switch: {repository}: not read ({type(e).__name__})")
                 continue
-            if versions[standby] and versions[serving] and versions[standby] != versions[serving]:
-                waiting[repository] = {"unit": d.unit, "summary": (
-                    f"Keycloak {versions[standby]} waits in slot {standby}; slot {serving} serves {versions[serving]}. "
-                    f"Switch it in the console's Jobs area ({self.site}).")}
+            if versions[standby] and versions[serving] and newer(versions[standby], versions[serving]):
+                # Only a newer one: after a switch the old slot keeps the older version until it is rebuilt
+                summary = (f"Keycloak {versions[standby]} waits in slot {standby}; slot {serving} serves "
+                           f"{versions[serving]}. Switch it in the console's Jobs area ({self.site}).")
+                waiting[repository] = {"unit": d.unit, "summary": f"{summary} {fallback[:1].upper()}{fallback[1:]}"
+                                                                  f"{'.' if fallback else ''}".strip()}
         self.waiting = waiting
         try:
             self.declare_step()
         except Exception as e:  # noqa: BLE001 - looked at again next time
             self.log(f"convergence: switch: declare: {type(e).__name__}: {e}")
+
+    def watched(self, repository: str) -> dict[str, Any] | None:
+        """The switch whose old slot may be keeping WAL: the unit's current or last one, from its archive
+        step on (ConfigMap slot moved, so the old slot stops archiving), whatever its state (review BG1)."""
+        c = self.current
+        if c is not None and c["repository"] == repository:
+            return c if "archive" in c["steps"] else None
+        row = next((r for r in reversed(self.ended) if r["repository"] == repository), None)
+        return row if row is not None and "archive" in row["steps"] else None
+
+    def fallback(self, d: Declaration) -> str:
+        """The old slot after a switch: the WAL its PostgreSQL keeps, read from its sidecar and journaled,
+        and the fall-back ended (both to 0) once it grew past the limit or gave no size for
+        FALLBACK_BLIND. A read that fails is no size, never an end of the watch (review BJ1, BJ2).
+        What a person must know, else ""."""
+        with self.lock:
+            row = self.watched(d.repository)
+            if row is None:
+                return ""
+            now = self.clock()
+            f = row.setdefault("fallback", {"state": "up", "since": _iso(now), "since_at": now, "most": d.fallback_wal_mb})
+            looked = self.looked.setdefault(row["id"], now)  # blind time counts from this engine's first look
+        if f["state"] == "ended":
+            return ""
+        old = d.slots[row["from"]]
+        serving = self._serves(d)  # "" when it can't be read: then nothing is concluded from it
+        said = []
+        archiving = row["steps"].get("archive", {}).get("state") == "started"
+        if serving and not (serving == row["to"] and archiving):  # the sidecar reads ConfigMap slot a minute late
+            size = self._quietly(lambda: self._standby_bytes(d, serving))
+            if size is not None:  # it serves and archives nothing: reported, never scaled
+                said.append(f"slot {serving} serves but its sidecar says standby, and its PostgreSQL keeps "
+                            f"{size // MB} MB of WAL: ConfigMap {d.configmap} must name it (`switch.py archive {serving}`)")
+        if f["state"] == "left":
+            return "; ".join(said)
+        if serving and serving != row["to"]:
+            self._fallback_is(row, "left", why=f"Service keycloak selects slot {serving}, not {row['to']}: not watched")
+            return "; ".join(said)
+        if f["state"] == "ending":
+            with self.lock:
+                if not self.ending:  # its Jobs are followed again, as after a restart (review BJ3)
+                    self._start_ending(row, d)
+            f = row["fallback"]
+            minutes = int((now - f.get("ending_at", now)) // 60)
+            if f["state"] == "ending" and minutes > FALLBACK_BLIND // 60:
+                said.append(f"the fall-back in slot {row['from']} has been ending for {minutes} minutes "
+                            f"({f.get('error') or f.get('why', '')}): scale {old['keycloak']} and {old['postgres']} "
+                            "to 0 by hand")
+            return "; ".join(said)
+        replicas = self._quietly(lambda: [int((((self._read(lambda k=k, n=n: self.kube.workload(d.namespace, k, n)) or {})
+                                                .get("spec") or {}).get("replicas") or 0))
+                                          for k, n in (("deployment", old["keycloak"]), ("statefulset", old["postgres"]))])
+        if replicas is not None and not any(replicas):
+            self._fallback_is(row, "ended", why="at 0 replicas: a deploy or a person ended it")
+            return "; ".join(said)
+        size = self._quietly(lambda: self._standby_bytes(d, row["from"]))
+        if size is not None:
+            mb = size // MB
+            # PostgreSQL may keep up to max_wal_size (1 GB) for itself, so the growth counts; a late first
+            # look may already hold some growth, so the start is at most that much
+            start = f.get("start_mb", min(mb, START_MOST_MB))
+            if "start_mb" not in f or abs(mb - f.get("mb", mb)) >= NOTE_MB or now - f.get("noted_at", 0) >= 3600:
+                self._fallback_is(row, f["state"], mb=mb, start_mb=start, sized_at=now, noted_at=now)
+            else:
+                with self.lock:
+                    f["sized_at"] = now
+            over = mb - start > d.fallback_wal_mb and f"its WAL grew by {mb - start} MB, past {d.fallback_wal_mb} MB"
+        else:
+            blind = now - max(f.get("sized_at", f["since_at"]), looked)
+            over = blind > FALLBACK_BLIND and f"no size from its sidecar for {int(blind // 60)} minutes"
+        f = row["fallback"]
+        if f["state"] == "failed":
+            said.append(f"the fall-back in slot {row['from']} keeps {f.get('mb', '?')} MB of WAL and was not ended "
+                        f"({f.get('why', '')}): scale {old['keycloak']} and {old['postgres']} to 0 by hand")
+        elif over:
+            self._fallback_is(row, "ending", why=over, ending_at=now)
+            self.log(f"convergence: switch {row['id']}: the fall-back in slot {row['from']}: {over}: ended")
+            with self.lock:
+                self._start_ending(row, d)
+        return "; ".join(said)
+
+    def _quietly(self, read: Callable[[], Any]) -> Any:
+        """A read of the cluster, None when it fails (after _read's tries): said in the engine's log."""
+        try:
+            return read()
+        except Exception as e:  # noqa: BLE001 - no answer is no size
+            self.log(f"convergence: switch: fall-back: not read ({type(e).__name__})")
+            return None
+
+    def _standby_bytes(self, d: Declaration, slot: str) -> int | None:
+        """The WAL a slot's PostgreSQL keeps when its sidecar says standby in the last FRESH (review BG2)."""
+        name = d.slots[slot]["postgres"]
+        pods = self._read(lambda: self.kube.selected(d.namespace, {"statefulset.kubernetes.io/pod-name": f"{name}-0"}))
+        if not pods:
+            return None
+        return wal_bytes(self._read(lambda: self.kube.pod_log(d.namespace, pods[-1]["metadata"]["name"], "wal-g", FRESH)))
+
+    def _start_ending(self, row: dict[str, Any], d: Declaration) -> None:
+        self.ending = row["id"]
+        self._spawn(lambda: self._end_fallback(row, d))
+
+    def _fallback_is(self, row: dict[str, Any], state: str, **kept: Any) -> None:
+        with self.lock:
+            row["fallback"] = {**row.get("fallback", {}), **kept, "state": state, "at": _iso(self.clock())}
+            self._write()
+
+    def _end_fallback(self, row: dict[str, Any], d: Declaration) -> None:
+        """The old slot's Keycloak, then its PostgreSQL, to 0, each tried FALLBACK_TRIES times under its own
+        Job name and each Job followed to its end; PostgreSQL even when Keycloak failed, since that alone
+        stops the growth (review BG4). An error (a read, a Job not made) leaves it `ending`, and the next
+        round follows the same Jobs (review BJ3); one put at 0 by hand meanwhile is done."""
+        problems, errors = [], []
+        try:
+            for kind, what in (("keycloak", "deployment"), ("postgres", "statefulset")):
+                workload = d.slots[row["from"]][kind]
+                try:
+                    said, done = "", False
+                    for attempt in range(1, FALLBACK_TRIES + 1):
+                        name = f"fallback-{kind}-{row['id']}-{attempt}"
+                        if attempt == 1 and self._read(lambda n=name: self.kube.job(d.namespace, n)) is None and not int(
+                                (((self._read(lambda: self.kube.workload(d.namespace, what, workload)) or {})
+                                  .get("spec") or {}).get("replicas") or 0)):
+                            done = True  # at 0 already, and no Job of ours acts on it
+                            break
+                        done, said = self._recorder(row, d, name, ["scale", kind, row["from"], "0", "--wait", "300"],
+                                                    "scaled", leave=False)
+                        if done:
+                            break
+                    if not done:
+                        problems.append(f"{workload} not at 0 after {FALLBACK_TRIES} tries: {said}")
+                except Exception as e:  # noqa: BLE001 - tried again next round, the other workload still now
+                    errors.append(f"{workload}: {type(e).__name__}: {e}")
+        except BaseException:  # the engine stops: still `ending`, and a restart follows the same Jobs
+            self.ending = ""
+            raise
+        if errors:
+            self._fallback_is(row, "ending", error="; ".join(errors))
+        elif problems:
+            self._fallback_is(row, "failed", why="; ".join(problems), error="")
+        else:
+            self._fallback_is(row, "ended", why=f"{row['fallback'].get('why', '')}: scaled to 0", error="")
+        self.ending = ""  # only once its state is written: a switch waits for it (review BG3)
 
     def loop(self, stop: threading.Event, every: float = 60.0) -> None:  # pragma: no cover - the pod's thread
         while not stop.wait(every):
@@ -947,7 +1140,8 @@ class Switches:
 
     def view_one(self, c: dict[str, Any]) -> dict[str, Any]:
         return {k: c[k] for k in ("id", "repository", "unit", "by", "reason", "at", "until", "ended_at", "state", "from",
-                                   "to", "versions", "seeded_at", "lost", "why", "pull", "freeze") if k in c} | {
+                                   "to", "versions", "seeded_at", "lost", "why", "pull", "freeze", "fallback")
+                if k in c} | {
             "kind": KIND, "steps": {k: dict(v) for k, v in c["steps"].items()}, "jobs": dict(c["jobs"]),
             "lines": {k: list(v) for k, v in c["lines"].items()}, "cancelled": bool(c.get("cancelled_by")),
             "forward": forward(c)}
@@ -982,7 +1176,9 @@ class Switches:
                                        "Accounts made while it runs are lost by the switch: the page counts them.",
                                        "Until the Service moves you can cancel, and the standby goes back to 0. "
                                        "From then on it goes forward.",
-                                       "The old slot stays as it is until the next deploy: that is the way back."],
+                                       "The old slot stays as it is, the way back, until the next deploy or until its "
+                                       "PostgreSQL has kept fallback_wal_mb more WAL (1024 MB: about an hour if it "
+                                       "writes each minute); then it is scaled to 0."],
                              "note": "The journal says why: {reason}"}}
 
     def end(self, switch_id: str, by: str) -> None:
