@@ -451,6 +451,10 @@ not in `/busy`. `queue` can't be switched on where a merge applies Terraform: a 
 there until the state file's `automerge` block says `"terraform": true` (pubfleet's `merges`, the
 nightly's rule too). `deploy` and `variables` are not changed here.
 
+`ci.runner` (`runner_switch.py`) goes the same way for where the private repositories' CI runs: it
+changes `private-runner` in the file's `ci` block, to one of that block's own `runners`. It is done
+once the apply of that merge has ended well, which is what sets `CI_RUNS_ON` on GitHub.
+
 ## The nightly upgrade check
 
 A state repository declares it in `upgrade-checks.json` beside state.json (upgrades.py's docstring has

@@ -46,7 +46,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import callers, drills, fleetruns, operations, packages, repojobs, requested, services, settings_changes, switches, whole_waves
+from . import callers, drills, fleetruns, operations, packages, repojobs, requested, runner_switch, services, settings_changes, switches, whole_waves
 from .approvals import REASONS
 from .dispatches import OPEN
 from .freezes import Refused
@@ -195,6 +195,7 @@ def document(of: operations.Sources) -> dict[str, Any]:
         wrong.append(said)
     if of.settings is not None:
         jobs.append(of.settings.job())
+        jobs += [job] if (job := of.settings.runner_job()) else []
     if of.wholes is not None:
         jobs.append(of.wholes.job())
     if of.switches is not None:
@@ -356,7 +357,7 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
         try:
             if refused := job["blocked"] or problem(job["asks"], body.get("values")):
                 raise Refused(refused)
-            return answer(sources.wholes.question() if id_ == whole_waves.JOB else sources.settings.question(body["values"]))
+            return answer(sources.wholes.question() if id_ == whole_waves.JOB else sources.settings.question(id_, body["values"]))
         except Refused as e:
             return answer({"refused": str(e)}, 409)
 
@@ -377,8 +378,8 @@ def add(app: FastAPI, sources: operations.Sources, who: Asker, headers: dict[str
                 return begun(tried(values["unit"], by), request)
             if id_.startswith("fleet-run."):
                 return begun(fleet(id_.removeprefix("fleet-run."), values, by), request)
-            if id_ == settings_changes.JOB:
-                return begun(sources.settings.begin(values, body.get("seen"), by), request)
+            if id_ in (settings_changes.JOB, runner_switch.JOB):
+                return begun(sources.settings.begin(id_, values, body.get("seen"), by), request)
             if id_ == whole_waves.JOB:
                 return whole_wave(body.get("seen"), by, request)
             if id_.startswith(repojobs.PREFIX):
