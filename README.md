@@ -445,6 +445,10 @@ again" and says how many merges it brings. All of it is read again as a start is
 one ended is what the records say and not the run, because a run that gave way to a newer one ends
 well too. `GET /console/services/OWNER/NAME` says in `runs` what runs, and what it is held at.
 
+Each walk tells observability whether the unit is held: `hold:deploy` of type `deploy.hold`, `drift` with
+the version as its name while it is and `ready` while it isn't, nothing when the records couldn't be read.
+Its rule `deploy_held` says it to people once a hold is a day old.
+
 The engine's own deploy waits for a quiet moment; a hold ends that wait (`scripts/wait-until-quiet.sh`).
 Going back doesn't wait: the question names what is open and would break, and what opened after it was
 asked refuses the start. With an engine too broken to ask, run `deploy.yml` by hand on GitHub with

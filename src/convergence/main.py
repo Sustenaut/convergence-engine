@@ -135,6 +135,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     from .repositories import Repositories
     # The jobs pub* packages declare for each repository: read from GitHub, started as fleet runs are.
     repositories = Repositories(engine, lambda path: dispatching.github.call(tokens.read(), "GET", path))
+    engine.more_facts.append(repositories.holds)
     threading.Thread(target=repositories.loop, args=(stop,), daemon=True, name="repositories").start()
     repository_jobs = RepositoryJobs(repositories, dispatching,
                                      Ledger(plane, head=REPOSITORY_JOBS, name="repository-job.json"),

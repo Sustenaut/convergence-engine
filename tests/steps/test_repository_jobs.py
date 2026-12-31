@@ -531,6 +531,20 @@ def named_too(world: SimpleNamespace, name: str) -> None:
     _name(world, name)
 
 
+def _told(world: SimpleNamespace, name: str) -> list[dict[str, Any]]:
+    return world.repositories.holds({"service": {"repository": f"{OWNER}/{name}", "unit": name}})
+
+
+@then(parsers.re(r'a walk of "(?P<name>[^"]+)" tells of "(?P<need>[^"]+)" "(?P<state>[^"]+)", named "(?P<called>[^"]*)"'))
+def tells(world: SimpleNamespace, name: str, need: str, state: str, called: str) -> None:
+    assert _told(world, name) == [{"id": need, "type": "deploy.hold", "name": called, "grade": "manual", "state": state}]
+
+
+@then(parsers.parse('a walk of "{name}" tells of nothing more'))
+def tells_nothing(world: SimpleNamespace, name: str) -> None:
+    assert _told(world, name) == []
+
+
 @given(parsers.parse("the engine has open: {what}"))
 @when(parsers.parse("the engine has open: {what}"))
 def engine_has_open(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, what: str) -> None:

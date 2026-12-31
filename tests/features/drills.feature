@@ -91,7 +91,7 @@ Feature: Drills: the newest backup restored beside the live database, checked an
     Given the drills' state can't be told
     When the engine walks the service
     Then observability is told of the needs alone
-    And the log says "no state of its drill (KeyError)"
+    And the log says "no state besides its needs (KeyError)"
 
   Scenario: A person tries the backup at once, as themselves, with the same stripped Job
     Given it is now "2026-12-15 12:00"
