@@ -95,6 +95,8 @@ class Fleet(Dispatches):
 
 
 class Whole:
+    processes: list[dict] = []
+
     def __init__(self, ww: WaveWorld) -> None:
         self.ww, self.gh = ww, ww.gh
         self.repositories, self.fleet = Repositories(), Fleet()
@@ -130,7 +132,8 @@ class Whole:
         self.ww.boot()
         self.ww.waves.on_done, self.ww.waves.end_cut = lambda slugs: None, self.ww.cuts.give_up
         self.wholes = WholeWaves(self.ww.waves, self.repositories, self.fleet, Ledger(b.storage, head=HEAD, name="whole.json"),
-                                 self.token, app="engine", clock=lambda: b.now, log=self.ww.rel.lines.append)
+                                 self.token, app="engine", clock=lambda: b.now, log=self.ww.rel.lines.append,
+                                 processes=self.processes)
         self.wholes.start()
 
         def sleep(seconds: float) -> None:

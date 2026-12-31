@@ -193,10 +193,13 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
 
         waves.on_done, waves.end_cut = wave_done, cuts.give_up
         waves.start()
+        from .wave_changes import PROCESSES
         from .whole_waves import HEAD as WHOLE_WAVES, WholeWaves
         # Everything that is due, tier after tier, on one approval (pubrules' whole-wave workflow).
         wholes = WholeWaves(waves, repositories, fleet_runs, Ledger(plane, head=WHOLE_WAVES, name="whole-wave.json"),
-                            tokens.dispatch, app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"))
+                            tokens.dispatch, app=os.environ.get("CONVERGENCE_APP_SLUG", "sustenaut-convergence"),
+                            # Off until pubrules' tiers wait for an update, and the controlplane has its workflow.
+                            processes=PROCESSES if os.environ.get("CONVERGENCE_WAVE_UPDATES") == "on" else [])
         wholes.start()
         fleet_runs.holds = wholes.holds
         threading.Thread(target=wholes.loop, args=(stop,), daemon=True, name="whole waves").start()
