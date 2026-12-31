@@ -24,7 +24,7 @@ from convergence.page import create_app
 from convergence.repojobs import RepositoryJobs
 from convergence.repositories import Repositories
 
-scenarios("repository-jobs.feature", "packages.feature", "repository-settings.feature", "going-back.feature")
+scenarios("repository-jobs.feature", "packages.feature", "repository-settings.feature", "going-back.feature", "deploy-times.feature")
 
 APP = "sustenaut-convergence"
 OWNER = "Sustenaut"
@@ -50,7 +50,7 @@ class GitHub:
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
-            config=config, workflows=workflows, history=[], records=[], trees={}, variables={}, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
+            config=config, workflows=workflows, history=[], records=[], attempts={}, trees={}, variables={}, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
             releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
 
     def files(self, slug: str) -> dict[str, str]:
@@ -75,7 +75,7 @@ class GitHub:
         if rest.startswith("actions/variables/"):
             value = found.variables.get(rest.rpartition("/")[2])
             return {"value": value} if value else None
-        if (answer := _of_deploys(found, rest)) is not None:
+        if (answer := _of_deploys(found, rest)) is not None or "/attempts/" in rest:
             return answer
         if rest == "commits/main":
             return {"sha": found.commit, "commit": {"message": _message(found.subject)}}
@@ -130,8 +130,12 @@ def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
     if path == "deployments":
         return [r for r in found.records if query.startswith(f"environment=main&task={r['task'].replace(':', '%3A')}&")][:30]
     if path.startswith("deployments/"):
-        state = next(r["state"] for r in found.records if str(r["id"]) == path.split("/")[1])
-        return [{"id": 1, "state": "in_progress"}, *([{"id": 2, "state": state}] if state != "in_progress" else [])]
+        record = next(r for r in found.records if str(r["id"]) == path.split("/")[1])
+        began, ended = record.get("times") or (record["created_at"],) * 2
+        return [*([{"id": 1, "state": "in_progress", "created_at": began}] if began else []),
+                *([{"id": 2, "state": record["state"], "created_at": ended}] if record["state"] != "in_progress" else [])]
+    if path.startswith("actions/runs/") and "/attempts/" in path:
+        return found.attempts.get(path.removeprefix("actions/runs/").replace("/attempts/", "."))
     if path.startswith("commits/") and path.rpartition("/")[2] in shas:
         return {"sha": path.rpartition("/")[2], "commit": {"message": _message(dict(found.history)[path.rpartition("/")[2]])}}
     if path == "contents":
@@ -608,6 +612,54 @@ def was_deployed(world: SimpleNamespace, name: str, datatable: list[list[str]]) 
         number = len(records) + 1
         records.insert(0, {"id": number, "task": f"deploy:{unit[0] if unit else name}", "state": state,
                            "created_at": f"2026-12-26T21:{number:02d}:00Z", "payload": {"commit": commit, "digest": digest, **said}})
+
+
+def _at(text: str) -> str:
+    return f"2026-12-26T{text}:00Z" if text else ""
+
+
+@given(parsers.parse('GitHub has these attempts of the runs of "{name}"'))
+@when(parsers.parse('GitHub has these attempts of the runs of "{name}"'))
+def attempts(world: SimpleNamespace, name: str, datatable: list[list[str]]) -> None:
+    for which, started, ended in datatable[1:]:
+        world.github.repositories[f"{OWNER}/{name}"].attempts[which] = {
+            "run_started_at": _at(started), "updated_at": _at(ended or started), "status": "completed" if ended else "in_progress"}
+
+
+@given(parsers.parse('these attempts deployed "{name}", oldest first'))
+def attempts_deployed(world: SimpleNamespace, name: str, datatable: list[list[str]]) -> None:
+    """One row a record: `by` is RUN.ATTEMPT, `began` when its job had its turn, `ended` its last status."""
+    records = world.github.repositories[f"{OWNER}/{name}"].records
+    for by, unit, says, began, ended, state in datatable[1:]:
+        run, _, attempt = by.partition(".")
+        made = {"run": int(run), "attempt": int(attempt)} if by else {}
+        records.insert(0, {"id": len(records) + 1, "task": f"deploy:{unit}", "state": state, "created_at": _at(began or ended),
+                           "times": (_at(began), _at(ended)), "payload": {"commit": "eeeeeeee", "digest": "e", **made, **({"hold": True} if says else {})}})
+
+
+@given(parsers.parse('{count:d} more attempts deployed "{name}", a minute each'))
+def many(world: SimpleNamespace, count: int, name: str) -> None:
+    for n in range(count):
+        attempts_deployed(world, name, [[], [f"{100 + n}.1", name, "", f"23:{n:02d}", f"23:{n + 1:02d}", "success"]])
+        attempts(world, name, [[], [f"{100 + n}.1", f"23:{n:02d}", f"23:{n + 1:02d}"]])
+
+
+@then(parsers.parse('the {kind} of "{name}" took "{said}"'))
+def took(world: SimpleNamespace, kind: str, name: str, said: str) -> None:
+    [listed] = _asks(world, "GET", "/console/services")["services"]
+    of = _asks(world, "GET", f"/console/services/{OWNER}/{name}")["times"]
+    assert listed["times"] == of
+    shown = of[kind]
+    longest = shown["longest"]
+    words = [f"{shown['count']} counted", f"{shown['failed']} failed"]
+    if longest:
+        words += [f"median {shown['median'] / 60:g}", f"longest {longest['seconds'] / 60:g} at {longest['at'][11:16]}, {longest['waited'] / 60:g} of it waited"]
+    assert "; ".join(words) == said
+
+
+@then(parsers.parse('"{name}" has no times'))
+def no_times(world: SimpleNamespace, name: str) -> None:
+    assert _asks(world, "GET", f"/console/services/{OWNER}/{name}")["times"] is None
 
 
 @when(parsers.parse('the newest deploy of "{name}" is now "{state}"'))
