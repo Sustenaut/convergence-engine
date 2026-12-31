@@ -13,5 +13,7 @@ pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.22.1/pub
 pubrules==0.84.0
 # pubfleet: the fleet-runs schema, slots and due times (pubfleet.fleet_runs) the fleet runs loop reads.
 pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.18.0/pubfleet-0.18.0-py3-none-any.whl#sha256=7e348433e7156d2d8bcbb21f2a06ff4289474d601d04e4e67223e33ae4551ced
+# The lines of a deploy workflow (repositories.py).
+pyyaml==6.0.3
 fastapi==0.142.2
 uvicorn==0.54.0

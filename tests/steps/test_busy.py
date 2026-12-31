@@ -229,10 +229,18 @@ def read_workflow(ctx: Any) -> dict[Any, Any]:
 def render_waits(workflow: dict[Any, Any]) -> None:
     host = yaml.safe_load((ROOT / "k8s" / "ingress.yaml").read_text())["spec"]["rules"][0]["host"]
     assert workflow["jobs"]["deploy"]["with"]["render"].splitlines()[0] == \
-        f"DEPLOY_ANYWAY='${{{{ inputs.anyway }}}}' ../scripts/wait-until-quiet.sh https://{host}"
+        f"DEPLOY_ANYWAY='${{{{ inputs.anyway || inputs.commit != '' }}}}' ../scripts/wait-until-quiet.sh https://{host}"
 
 
 @then('"anyway" is an input of a run by hand, off unless chosen')
 def anyway_input(workflow: dict[Any, Any]) -> None:
     given_ = workflow[True]["workflow_dispatch"]["inputs"]["anyway"]  # YAML 1.1 reads the key `on` as true
     assert (given_["type"], given_["default"]) == ("boolean", False)
+
+
+@then("going back asks nothing, and the hold ends only when a run says so")
+def going_back(workflow: dict[Any, Any]) -> None:
+    given_, passed = workflow[True]["workflow_dispatch"]["inputs"], workflow["jobs"]["deploy"]["with"]
+    assert "inputs.commit != ''" in passed["render"].splitlines()[0]
+    assert (given_["end_hold"]["type"], given_["end_hold"]["default"]) == ("boolean", False)
+    assert (passed["commit"], passed["end-hold"]) == ("${{ inputs.commit || '' }}", "${{ inputs.end_hold || false }}")

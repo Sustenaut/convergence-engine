@@ -3,7 +3,7 @@ to, by the deployments k8s-deploy.yml records on GitHub (pubdeploy's records.py 
 
 A look (repositories.py's, every five minutes, and one at a start) reads the newest KEPT records of
 each unit the deploy workflow names, and how each ended: that is asked once for a deploy that ended,
-and again only while it is open. A unit without a record is one whose deploys are off.
+and again only while it is open. A unit whose variable isn't `on` is not deployed, and not read.
 
 A version to go back to is a commit every unit ran well. The ones offered are OFFERED different
 ones: a version whose images and manifests are those of what runs now, or of a newer one offered,
@@ -13,6 +13,7 @@ last version known to work is offered too, first. None from before the deploy bl
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,13 +25,14 @@ RECORD = "main"  # the environment k8s-deploy.yml records in, where its caller n
 KEPT = 30  # how many of a unit's newest records are read
 OFFERED = 5
 OPEN = ("in_progress", "queued", "pending")  # the states a deploy can still leave
-SUBJECT = 60  # characters of a commit's first line
+SUBJECT = 60  # characters of what a commit is called
+MERGE = re.compile(r"Merge pull request (#\d+) from \S+\s+(\S.*)")
 
 
 @dataclass(frozen=True)
 class Version:
     commit: str
-    subject: str  # its first line
+    subject: str  # what it is called (called)
     at: str  # when it was last deployed
 
     def label(self) -> str:
@@ -41,7 +43,7 @@ class Version:
 class Ran:
     """One service, as its records were at the last look."""
     now: Version | None = None  # what its newest deploy put there, None before the first record
-    state: str = ""  # how that deploy ended, or one of OPEN while it goes on
+    state: str = ""  # how that deploy ended, or one of OPEN while any unit's goes on
     known: bool = False  # that deploy ended well, so it is what runs
     held: Version | None = None  # what it went back to and is held at, since when
     brings: str = ""  # while held: what deploying main again would bring, such as "14 merges"
@@ -51,7 +53,7 @@ class Ran:
 
 class Reader:
     """`get` asks GitHub for a path. What never changes is asked once: how a deploy ended, a commit's
-    first line and directories, and how two commits stand to each other."""
+    name and directories, and how two commits stand to each other."""
 
     def __init__(self, get: Callable[[str], Any]):
         self.get = get
@@ -71,10 +73,11 @@ class Reader:
         if not deploys:
             return Ran()
         newest = max((each[0] for each in deploys.values()), key=lambda pair: pair[0].id)
+        state = next((each[0][1] for each in deploys.values() if each[0][1] in OPEN), newest[1])
         known = all(each[0][1] == "success" and each[0][0].commit == newest[0].commit for each in deploys.values())
         directories = sorted({directory for directory, unit in lines if unit in deploys})
         held = max(holds, key=lambda d: d.id, default=None)
-        return Ran(self._version(slug, newest[0]), newest[1], known, self._version(slug, held) if held else None,
+        return Ran(self._version(slug, newest[0]), state, known, self._version(slug, held) if held else None,
                    self._brings(slug, held.commit, main) if held else "",
                    tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "")), deploys)
 
@@ -120,7 +123,7 @@ class Reader:
 
     def _version(self, slug: str, deploy: records.Deploy) -> Version:
         subject = self._once(f"/repos/{slug}/commits/{deploy.commit}",
-                             lambda found: str(found["commit"]["message"]).partition("\n")[0])
+                             lambda found: called(str(found["commit"]["message"])))
         return Version(deploy.commit, subject if len(subject) <= SUBJECT else f"{subject[:SUBJECT - 1]}…", deploy.at)
 
     def _trees(self, slug: str, commit: str, directories: list[str]) -> tuple[str, ...]:
@@ -149,6 +152,12 @@ class Reader:
                 count, at = count + 1, listed[at][0]["sha"]
             return f"{count} merge{'' if count == 1 else 's'}"
         return str(self._once(f"/repos/{slug}/compare/{commit}...{main}", counted))
+
+
+def called(message: str) -> str:
+    """What a commit is called: its first line, and a merge by its pull request's number and title."""
+    merge = MERGE.match(message)
+    return f"{merge[1]} {merge[2]}" if merge else message.partition("\n")[0]
 
 
 def outcome(ran: Ran, commit: str, since: str) -> str:

@@ -19,7 +19,7 @@ interval=${INTERVAL:-60} retry=${RETRY:-10}
 deadline=$((SECONDS + ${WAIT:-45} * 60))
 
 if [[ "${DEPLOY_ANYWAY:-}" == true ]]; then
-  echo "::warning::Deployed without asking whether anything is open: started by hand with \"anyway\"."
+  echo "::warning::Deployed without asking whether anything is open: started by hand with \"anyway\", or to go back with \"commit\"."
   exit 0
 fi
 

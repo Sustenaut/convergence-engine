@@ -113,3 +113,4 @@ Feature: The engine's deploy waits while a restart would break something
     When I read the deploy workflow
     Then its render step starts with the wait, on the ingress's host
     And "anyway" is an input of a run by hand, off unless chosen
+    And going back asks nothing, and the hold ends only when a run says so

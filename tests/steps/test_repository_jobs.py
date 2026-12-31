@@ -50,7 +50,7 @@ class GitHub:
 
     def add(self, name: str, config: str, workflows: dict[str, str], releases: list[str]) -> None:
         self.repositories[f"{OWNER}/{name}"] = SimpleNamespace(
-            config=config, workflows=workflows, history=[], records=[], trees={}, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
+            config=config, workflows=workflows, history=[], records=[], trees={}, variables={}, files={}, tags=[], published=[], truncated=False, archived=False, private=False, pushed=NOW, commit="c" * 8, subject="Start",
             releases=[{"tag_name": f"v{v}", "draft": False, "prerelease": False} for v in releases])
 
     def files(self, slug: str) -> dict[str, str]:
@@ -72,10 +72,13 @@ class GitHub:
         slug = f"{owner}/{name}"
         found = self.repositories[slug]
         blobs = {hashlib.sha1(text.encode()).hexdigest(): text for text in self.files(slug).values()}
+        if rest.startswith("actions/variables/"):
+            value = found.variables.get(rest.rpartition("/")[2])
+            return {"value": value} if value else None
         if (answer := _of_deploys(found, rest)) is not None:
             return answer
         if rest == "commits/main":
-            return {"sha": found.commit, "commit": {"message": f"{found.subject}\n\nWhy."}}
+            return {"sha": found.commit, "commit": {"message": _message(found.subject)}}
         if rest.startswith("git/trees/"):
             return {"truncated": found.truncated, "tree": [{"path": ".github", "type": "tree", "sha": "t"},
                              *({"path": p, "type": "blob", "sha": hashlib.sha1(text.encode()).hexdigest()}
@@ -113,6 +116,12 @@ class GitHub:
         self.dispatched.append((repository, file, ref, inputs))
 
 
+def _message(subject: str) -> str:
+    """A commit's message; one called "#48 Title" is GitHub's own of a merge."""
+    number, _, title = subject.partition(" ")
+    return f"Merge pull request {number} from {OWNER}/a-branch\n\n{title}" if number.startswith("#") else f"{subject}\n\nWhy."
+
+
 def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
     """GitHub's answers about what was deployed: `history` is main's commits and their first lines, newest
     first, each a merge of the one before; `records` the deployments with their state."""
@@ -124,7 +133,7 @@ def _of_deploys(found: SimpleNamespace, rest: str) -> Any:
         state = next(r["state"] for r in found.records if str(r["id"]) == path.split("/")[1])
         return [{"id": 1, "state": "in_progress"}, *([{"id": 2, "state": state}] if state != "in_progress" else [])]
     if path.startswith("commits/") and path.rpartition("/")[2] in shas:
-        return {"sha": path.rpartition("/")[2], "commit": {"message": f"{dict(found.history)[path.rpartition('/')[2]]}\n\nWhy."}}
+        return {"sha": path.rpartition("/")[2], "commit": {"message": _message(dict(found.history)[path.rpartition("/")[2]])}}
     if path == "contents":
         return [{"name": "k8s", "sha": found.trees.get(query.removeprefix("ref="), "t0")}]
     if path.startswith("compare/"):
@@ -505,6 +514,57 @@ def can_go_back(world: SimpleNamespace, name: str, datatable: list[list[str]]) -
 def second_unit(world: SimpleNamespace, name: str, unit: str) -> None:
     found = _of(world, name)
     found.workflows["deploy.yml"] = found.workflows["deploy.yml"].replace(f"deploys: k8s {name}", f"deploys: |\n        k8s {name}\n        k8s {unit}")
+
+
+@given(parsers.parse('"{name}" deploys a second unit "{unit}" while "{variable}" is on'))
+def switched_unit(world: SimpleNamespace, name: str, unit: str, variable: str) -> None:
+    second_unit(world, name, f"{unit} {variable}")
+
+
+@given(parsers.re(r'the variable "(?P<variable>[A-Z_]+)" of "(?P<name>[^"]+)" is "(?P<value>[^"]*)"'))
+def variable_is(world: SimpleNamespace, variable: str, name: str, value: str) -> None:
+    _of(world, name).variables[variable] = value
+
+
+@given(parsers.parse('"{name}" is a service of the state too'))
+def named_too(world: SimpleNamespace, name: str) -> None:
+    _name(world, name)
+
+
+@given(parsers.parse("the engine has open: {what}"))
+@when(parsers.parse("the engine has open: {what}"))
+def engine_has_open(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    opened = [dict(zip(("kind", "id"), one.split())) for one in what.split(", ")]
+    monkeypatch.setattr("convergence.page.busy.view", lambda *flows: {"open": opened})
+
+
+@when(parsers.parse('the console asks about "{job}" with "{values}"'))
+def asks_about(world: SimpleNamespace, job: str, values: str) -> None:
+    given_values = dict(pair.split("=", 1) for pair in values.split(", "))
+    answer = _asks(world, "POST", f"/{job}/question", json={"values": given_values})
+    assert "question" in answer, answer
+    world.asked = (job, {"values": given_values, "seen": answer["seen"]}, answer["question"])
+
+
+@when("the person says yes")
+def says_yes(world: SimpleNamespace) -> None:
+    job, sent, _ = world.asked
+    _begun(world, _asks(world, "POST", f"/{job}/start", json=sent))
+
+
+@then(parsers.parse('it asks "{title}"'))
+def it_asks(world: SimpleNamespace, title: str) -> None:
+    assert world.asked[2]["title"] == title
+
+
+@then(parsers.parse('it says "{words}"'))
+def it_says(world: SimpleNamespace, words: str) -> None:
+    assert words in " ".join(world.asked[2]["lines"])
+
+
+@then(parsers.parse('it does not say "{words}"'))
+def says_not(world: SimpleNamespace, words: str) -> None:
+    assert words not in " ".join(world.asked[2]["lines"])
 
 
 @given(parsers.parse('"{name}" merged {count:d} more'))
