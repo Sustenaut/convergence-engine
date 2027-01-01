@@ -21,10 +21,12 @@ from urllib.parse import quote
 
 from pubdeploy import records
 
+from .times import OPEN, Attempt, Times, Went, of
+
 RECORD = "main"  # the environment k8s-deploy.yml records in, where its caller names no other
-KEPT = 30  # how many of a unit's newest records are read
+READ = 100  # how many of a unit's newest records are read, for a going back that many deploys came after
+KEPT = 30  # how many of those count for more than a going back
 OFFERED = 5
-OPEN = ("in_progress", "queued", "pending")  # the states a deploy can still leave
 SUBJECT = 60  # characters of what a commit is called
 MERGE = re.compile(r"Merge pull request (#\d+) from \S+\s+(\S.*)")
 
@@ -49,11 +51,14 @@ class Ran:
     brings: str = ""  # while held: what deploying main again would bring, such as "14 merges"
     versions: tuple[Version, ...] = ()  # to go back to, newest first
     deploys: dict[str, list[tuple[records.Deploy, str]]] = field(default_factory=dict)  # by unit, with how each ended
+    deployed: Times = field(default_factory=Times)  # how long its ordinary deploys took
+    returned: Times = field(default_factory=Times)  # and its goings back
 
 
 class Reader:
     """`get` asks GitHub for a path. What never changes is asked once: how a deploy ended, a commit's
-    name and directories, and how two commits stand to each other."""
+    name and directories, and how two commits stand to each other. A deploy that failed may still end well,
+    by its failed jobs run again, so only a success is kept."""
 
     def __init__(self, get: Callable[[str], Any]):
         self.get = get
@@ -66,9 +71,9 @@ class Reader:
         holds = []
         for _directory, unit in lines:
             found = records.read(self.get(f"/repos/{slug}/deployments?environment={RECORD}&task={quote(f'deploy:{unit}')}"
-                                          f"&per_page={KEPT}"))
+                                          f"&per_page={READ}"))
             if found.deploys:
-                deploys[unit] = [(d, self._ended(slug, d.id)) for d in found.deploys]
+                deploys[unit] = [(d, self._went(slug, d.id).state) for n, d in enumerate(found.deploys) if n < KEPT or d.asked]
                 holds += [found.held] if found.held else []
         if not deploys:
             return Ran()
@@ -77,9 +82,11 @@ class Reader:
         known = all(each[0][1] == "success" and each[0][0].commit == newest[0].commit for each in deploys.values())
         directories = sorted({directory for directory, unit in lines if unit in deploys})
         held = max(holds, key=lambda d: d.id, default=None)
+        deployed, returned = of(((d, self._went(slug, d.id)) for each in deploys.values() for d, _ in each),
+                                lambda run, attempt: self._attempt(slug, run, attempt))
         return Ran(self._version(slug, newest[0]), state, known, self._version(slug, held) if held else None,
                    self._brings(slug, held.commit, main) if held else "",
-                   tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "")), deploys)
+                   tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "")), deploys, deployed, returned)
 
     def _versions(self, slug: str, deploys: dict[str, list[tuple[records.Deploy, str]]], directories: list[str],
                   after: str, now: str) -> list[Version]:
@@ -114,12 +121,24 @@ class Reader:
             self.known[path] = of(self.get(path))
         return self.known[path]
 
-    def _ended(self, slug: str, deployment: int) -> str:
+    def _went(self, slug: str, deployment: int) -> Went:
         path = f"/repos/{slug}/deployments/{deployment}/statuses?per_page=100"
-        ended = self._once(path, records.ended)
-        if ended in OPEN:
+
+        def read(found: Any) -> Went:
+            began = [str(s["created_at"]) for s in found or [] if s["state"] == "in_progress"]
+            return Went(records.ended(found), min(began, default=""), max((str(s["created_at"]) for s in found or []), default=""))
+        went: Went = self._once(path, read)
+        if went.state != "success":
             self.known.pop(path, None)
-        return str(ended)
+        return went
+
+    def _attempt(self, slug: str, run: int, attempt: int) -> Attempt | None:
+        path = f"/repos/{slug}/actions/runs/{run}/attempts/{attempt}"
+        found: Attempt | None = self._once(path, lambda a: a and Attempt(
+            str(a["run_started_at"]), str(a["updated_at"]) if a["status"] == "completed" else ""))
+        if found and not found.ended:
+            self.known.pop(path, None)
+        return found
 
     def _version(self, slug: str, deploy: records.Deploy) -> Version:
         subject = self._once(f"/repos/{slug}/commits/{deploy.commit}",

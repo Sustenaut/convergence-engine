@@ -10,7 +10,9 @@ them). For the person whose token the console's server passes on; page.py's gate
 A unit's `jobs` are {id, values, blocked}: what to start, with what, and why it can't be started
 now. Its `backup` is when its database's backup was last tried (drills.py), or null for a unit with no
 such database. A service's `runs` is what its units run and whether they are held at a version they went
-back to (ran.py), or null where its deploys can't go back. Names and states only, never a value.
+back to (ran.py), or null where its deploys can't go back. Its `times`, in the list too, are how long
+its `deploys` and its `returns` took (times.py): how many are counted, their median and the longest in
+seconds, and how many failed; null where nothing says so. Names and states only, never a value.
 """
 
 from __future__ import annotations
@@ -77,13 +79,14 @@ def _runs(ran: Ran) -> dict[str, Any]:
     return {"now": shown(ran.now), "state": state, "known": ran.known, "last": shown(last), "held": shown(ran.held), "brings": ran.brings}
 
 
-def _counted(service: Any) -> dict[str, Any]:
+def _counted(service: Any, ran: Ran | None) -> dict[str, Any]:
     """A service in the list: its units, and how many needs of each are in which state."""
     walked = {d["service"]["unit"]: d for d in (service.last.documents if service.last else [])}
     units = [{"unit": unit, "counts": walked[unit]["summary"] if unit in walked else {},
               "at": walked[unit]["walk"]["started_at"] if unit in walked else ""}
              for unit in [*walked, *(u for u in service.units if u not in walked)]]
-    return {"repository": service.repository, "units": units, "failure": service.failure, "tried_at": service.tried_at}
+    return {"repository": service.repository, "units": units, "failure": service.failure, "tried_at": service.tried_at,
+            "times": {"deploys": ran.deployed.shown(), "returns": ran.returned.shown()} if ran else None}
 
 
 def add(app: FastAPI, engine: Any, journals: Any, approvals: Any, service: Callable[[str, str], Any],
@@ -93,16 +96,21 @@ def add(app: FastAPI, engine: Any, journals: Any, approvals: Any, service: Calla
     def answer(body: dict[str, Any]) -> JSONResponse:
         return JSONResponse(body, headers=headers)
 
+    def ran_of(repository: str) -> Ran | None:
+        """What was read of its deploys, None where they can't go back."""
+        seen = repository_jobs.repositories.seen.get(repository) if repository_jobs is not None else None
+        return seen.ran if seen is not None and seen.rolls is not None else None
+
     @app.get(PREFIX)
     def listed() -> JSONResponse:
-        return answer({"services": [_counted(s) for s in engine.status.services.values()],
+        return answer({"services": [_counted(s, ran_of(s.repository)) for s in engine.status.services.values()],
                        "problem": engine.status.problem})
 
     @app.get(f"{PREFIX}/{{owner}}/{{name}}")
     def one(owner: str, name: str) -> JSONResponse:
         s = service(owner, name)
-        seen = repository_jobs.repositories.seen.get(s.repository) if repository_jobs is not None else None
-        return answer({**_counted(s), "runs": _runs(seen.ran) if seen is not None and seen.rolls is not None else None, "walked": [
+        ran = ran_of(s.repository)
+        return answer({**_counted(s, ran), "runs": _runs(ran) if ran else None, "walked": [
             {"unit": d["service"]["unit"], "walk": _walk(d), "needs": _needs(d), "jobs": _jobs(approvals, s.repository, d),
              "backup": drills.of(s.repository, d["service"]["unit"], d["needs"]) if drills is not None else None}
             for d in (s.last.documents if s.last else [])]})

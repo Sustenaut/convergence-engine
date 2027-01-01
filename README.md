@@ -445,6 +445,11 @@ again" and says how many merges it brings. All of it is read again as a start is
 one ended is what the records say and not the run, because a run that gave way to a newer one ends
 well too. `GET /console/services/OWNER/NAME` says in `runs` what runs, and what it is held at.
 
+How long the deploys and the goings back took is worked out from the same records (`times.py`), for the
+half of a service's recovery time that is for restoring it: from the start of the run's attempt to its last
+unit's success, and how much of that went by before the first rollout began. The newest ten of each count,
+and `times` of a service has their median and the longest. A record says its run since pubdeploy 0.23.1.
+
 Each walk tells observability whether the unit is held: `hold:deploy` of type `deploy.hold`, `drift` with
 the version as its name while it is and `ready` while it isn't, nothing when the records couldn't be read.
 Its rule `deploy_held` says it to people once a hold is a day old.
