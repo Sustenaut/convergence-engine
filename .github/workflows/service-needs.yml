@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   service-needs:
-    uses: Sustenaut/pubrules/.github/workflows/service-needs.yml@5f9e2ea0df9c740f37e1d19f14f1cf8b93706c36 # v0.85.0
+    uses: Sustenaut/pubrules/.github/workflows/service-needs.yml@60f858334cba0d981cc70ac57aa987df1523aa1e # v0.86.0
     with: {"unit": "${{ inputs.unit }}", "kind": "${{ inputs.action }}"}
     permissions:
       contents: read

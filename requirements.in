@@ -10,9 +10,9 @@ pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/rele
 pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.23.1/pubdeploy-0.23.1-py3-none-any.whl#sha256=cc99b700d5307ad884fe777acbad3db9f182ecc8be5fe42cef484d828f4df110
 # pubrules: the jobs each repository's packages declare (pubrules.api.repository_jobs, repositories.py).
 # The nightly moves it with the pubrules the repository runs.
-pubrules==0.85.0
+pubrules==0.86.0
 # pubfleet: the fleet-runs schema, slots and due times (pubfleet.fleet_runs) the fleet runs loop reads.
-pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.19.1/pubfleet-0.19.1-py3-none-any.whl#sha256=4c45a5c393dcb6d7288ff9cfc57dcf54d86640e49a625e0838ce9fc058a12218
+pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.19.2/pubfleet-0.19.2-py3-none-any.whl#sha256=69186247cceeee7a670e6470e15d3f8a93d19b4c7c729b3c671357ac1b62a157
 # The lines of a deploy workflow (repositories.py).
 pyyaml==6.0.3
 fastapi==0.142.2
