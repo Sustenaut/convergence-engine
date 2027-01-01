@@ -13,10 +13,10 @@ requires-python = ">=3.11"
 authors = [{ name = "David Schryer", email = "schryer@gmail.com" }]
 dependencies = [
   "pubint[github-app,storage-sink] @ https://github.com/Sustenaut/integrations/releases/download/v0.30.0/pubint-0.30.0-py3-none-any.whl#sha256=7fdcff0bda91a0fbcb436dda55517f8cddf51ec85701d1f95cd2836709421435",
-  "pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.23.0/pubdeploy-0.23.0-py3-none-any.whl#sha256=4627ad408b2b68d0936a1be6ffb829a100dd2d4f40d5012221175b0698de400e",
+  "pubdeploy @ https://github.com/Sustenaut/pubdeploy/releases/download/v0.23.1/pubdeploy-0.23.1-py3-none-any.whl#sha256=cc99b700d5307ad884fe777acbad3db9f182ecc8be5fe42cef484d828f4df110",
   "pubrules==0.78.0",
   "pyyaml",
-  "pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.19.1/pubfleet-0.19.1-py3-none-any.whl#sha256=4c45a5c393dcb6d7288ff9cfc57dcf54d86640e49a625e0838ce9fc058a12218",
+  "pubfleet @ https://github.com/Sustenaut/pubfleet/releases/download/v0.19.2/pubfleet-0.19.2-py3-none-any.whl#sha256=69186247cceeee7a670e6470e15d3f8a93d19b4c7c729b3c671357ac1b62a157",
   "fastapi",
   "uvicorn",
 ]
