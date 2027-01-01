@@ -60,7 +60,8 @@ VERSION_UPDATES: dict[str, Any] = {
                       "pubrules-python.mk", "pubrules-ruff.toml", "rust-toolchain.toml", "tests/install-lock",
                       "tests/requirements-pubrules.txt", ".github/dependabot.yml", ".github/dependency-review-licenses.txt",
                       ".github/workflows/ci.yml", ".github/workflows/wheel.yml", ".github/workflows/crates.yml",
-                      ".github/workflows/service-needs.yml", ".github/workflows/make-public.yml"],
+                      ".github/workflows/service-needs.yml", ".github/workflows/make-public.yml",
+                      ".github/workflows/third-party.yml"],
     # Files sync reads, so `sync --check` doesn't judge them: only what it changes there itself.
     "a-little-with-pubrules": ["pubrules.json", "tests/requirements.txt", ".gitignore"],
 }

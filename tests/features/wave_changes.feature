@@ -124,6 +124,8 @@ Feature: What a version update may change, between two tiers of a release wave
         | AGENTS.md                           | changed  | nothing else     | not taken: "AGENTS.md is nothing an update may touch"               |
         | AGENTS.md                           | changed  | pubrules too     | taken, having moved nothing                                         |
         | .github/workflows/crates.yml        | new      | pubrules too     | taken, having moved nothing                                         |
+        | .github/workflows/third-party.yml   | new      | pubrules too     | taken, having moved nothing                                         |
+        | .github/workflows/third-party.yml   | new      | nothing else     | not taken: ".github/workflows/third-party.yml is new"               |
 
     Scenario Outline: A new change row <where> is <answer>
       Given an update where "corpus/publets/x/unreleased/1.json" is new
