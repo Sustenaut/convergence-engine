@@ -127,6 +127,29 @@ Feature: What a version update may change, between two tiers of a release wave
         | .github/workflows/third-party.yml   | new      | pubrules too     | taken, having moved nothing                                         |
         | .github/workflows/third-party.yml   | new      | nothing else     | not taken: ".github/workflows/third-party.yml is new"               |
 
+    Scenario Outline: In <repository>, pubrules' report on third-party updates as <file>, <how>, is <answer>
+      Given an update where "<file>" is <how>
+      And the update is of "<repository>"
+      And the wave released pubrules too
+      When the engine checks it
+      Then it is <answer>
+
+      Examples:
+        | repository         | file                                   | how     | answer                                                              |
+        | Sustenaut/own      | .github/workflows/third-party.yml      | new     | taken, having moved nothing                                         |
+        | Sustenaut/own      | .github/workflows/third-party.yml      | changed | taken, having moved nothing                                         |
+        | Sustenaut/own      | .github/workflows/outside-packages.yml | new     | not taken: ".github/workflows/outside-packages.yml is new"          |
+        | Sustenaut/pubfleet | .github/workflows/outside-packages.yml | new     | taken, having moved nothing                                         |
+        | Sustenaut/pubfleet | .github/workflows/outside-packages.yml | changed | taken, having moved nothing                                         |
+        | Sustenaut/pubfleet | .github/workflows/third-party.yml      | new     | not taken: ".github/workflows/third-party.yml is new"               |
+
+    Scenario: In pubfleet the lines of the workflow the others call are read
+      Given an update of ".github/workflows/third-party.yml" from "run: one" to "run: two"
+      And the update is of "Sustenaut/pubfleet"
+      And the wave released pubrules too
+      When the engine checks it
+      Then it is not taken: ".github/workflows/third-party.yml changed in more than its versions"
+
     Scenario Outline: A new change row <where> is <answer>
       Given an update where "corpus/publets/x/unreleased/1.json" is new
       And it has a new "<file>" too
