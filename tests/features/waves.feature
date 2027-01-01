@@ -377,6 +377,12 @@ Feature: The night's releases in waves, one approval per wave
     Then the answer is 200
     And the wave is "done"
 
+  Scenario: The journal's events are read side by side, and count in their order
+    Given the wave was approved by "Schryer"
+    And storage answers for a file only once a second one is asked for
+    When the engine restarts
+    Then the wave is "approved" by "Schryer"
+
   Scenario: A wave older than a day is not brought back
     Given the plan job posted the wave of pubrel and pubfleet
     And 25 hours passed
