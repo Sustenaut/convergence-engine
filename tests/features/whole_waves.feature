@@ -102,6 +102,11 @@ Feature: Everything that is due, tier after tier, on one approval
       When I ask for the question
       Then the start is refused with "Nothing is due"
 
+    Scenario: With packages that wait for each other, it says so, not that nothing is due
+      Given base needs middle too, and apart needs base
+      When I ask for the question
+      Then the start is refused with "3 packages are due, but none can go first: base and middle wait for each other."
+
     Scenario: Of two starts at the same moment, one is taken
       Given I started the wave
       When a second start with the same list comes in at the same moment
