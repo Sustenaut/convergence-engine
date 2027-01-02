@@ -1,0 +1,23 @@
+# Builds the engine's image on each push to main, beside CI, and checks it, so that deploy.yml
+# only has to take it. It deploys nothing. It gives the same image and check as deploy.yml
+# (`pubrules sync --check` says where they differ).
+name: image
+
+on:
+  push: { branches: [main] }
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    uses: Sustenaut/pubdeploy/.github/workflows/k8s-image.yml@df057c7e588661a95a56fd6d40acd90864733705 # v0.24.0
+    with:
+      image: ghcr.io/sustenaut/convergence-engine
+      # It starts as its own user, has its tools and dependencies, and serves nothing
+      # without its settings.
+      check: |
+        docker run --rm "$IMAGE" sh -c 'test "$(id -u)" = 1000'
+        docker run --rm "$IMAGE" sh -c 'dig -v && gcloud --version && kubectl version --client && kustomize version && gh --version && bws --version && uv --version && git --version'
+        docker run --rm "$IMAGE" python -c 'import integrations.clients.github_app_token, integrations.storage_sink, convergence.main as m; assert m.app is None'
