@@ -586,6 +586,19 @@ def unreadable(ww: WaveWorld, monkeypatch) -> None:
     monkeypatch.setattr(ww.rel.base.storage, "head_log", refuse)
 
 
+@given("storage answers for a file only once a second one is asked for")
+def side_by_side(ww: WaveWorld, monkeypatch) -> None:
+    asked, second, answer = [], threading.Event(), ww.rel.base.storage.get_file
+
+    def get_file(id: str, name: str) -> bytes:  # noqa: A002
+        asked.append(id)
+        if len(asked) > 1:
+            second.set()
+        assert second.wait(5), "the next file is only asked for once this one is here"
+        return answer(id, name)
+    monkeypatch.setattr(ww.rel.base.storage, "get_file", get_file)
+
+
 @then("the engine's log says earlier waves are forgotten")
 def log_forgotten(ww: WaveWorld) -> None:
     assert any("earlier waves are forgotten" in line for line in ww.rel.lines)

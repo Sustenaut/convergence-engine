@@ -49,6 +49,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -57,6 +58,7 @@ from .tokens import token_reason
 
 HEAD = "convergence.approvals"
 SCHEMA = "convergence-approval/1"
+AT_ONCE = 16  # how many of a head's events are asked for at a time
 KINDS = ("fulfil", "gate", "check")
 OPEN = ("planning", "awaiting", "approved", "running")
 ENDED = ("declined", "expired", "done", "failed", "stopped")  # stopped: a live run a person stopped
@@ -120,14 +122,17 @@ class Ledger:
         self.last = stored["id"]
 
     def history(self, limit: int) -> list[dict[str, Any]]:
-        """The head's events, newest first, at most `limit` of them: none for a head with no event yet."""
+        """The head's events, newest first, at most `limit` of them: none for a head with no event yet.
+        Each is a file of its own, so they are asked for side by side: the engine answers nobody until
+        its start has read hundreds of them."""
         try:
             log = self.storage.head_log(self.head)
         except Exception as e:  # noqa: BLE001 - a new head has no event yet; any other refusal is the caller's
             if type(e).__name__ == "NotFound":
                 return []
             raise
-        return [json.loads(self.storage.get_file(str(e["hash"]), self.name)) for e in log[:limit]]
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            return [json.loads(data) for data in pool.map(lambda e: self.storage.get_file(str(e["hash"]), self.name), log[:limit])]
 
 
 def plan_key(plan: list[dict[str, str]]) -> str:

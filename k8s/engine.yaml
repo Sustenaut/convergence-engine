@@ -162,7 +162,10 @@ spec:
             httpGet:
               path: /healthz
               port: http
-            periodSeconds: 30
+            # Often, since nobody is served after a deploy until the first look that finds it up;
+            # taken out of service only after 90 seconds without a good answer.
+            periodSeconds: 5
+            failureThreshold: 18
           # Not a liveness probe: a slow round is the engine working, and its health
           # says when rounds stop ending, which observability notices from its calls.
           resources:
