@@ -52,11 +52,11 @@ def commit(name: str) -> str:
     return hashlib.sha1(name.encode()).hexdigest()
 
 
-def seen_of(name: str) -> SimpleNamespace:
+def seen_of(name: str, needed: dict[str, str] = NEEDS) -> SimpleNamespace:
     """A repository as repositories.py has it after a look."""
     rows = {f"corpus/publets/pkg/unreleased/{n}.json": json.dumps(dict(zip(("category", "change"), w.split(": "), strict=True)))
             for n, w in enumerate(WAITS[name])}
-    needs = f'dependencies = ["{NEEDS[name]}>=0.1"]\n' if name in NEEDS else ""
+    needs = f'dependencies = ["{needed[name]}>=0.1"]\n' if name in needed else ""
     files = {"release.json": json.dumps({"name": name, "package": "pkg", "corpus": "corpus"}),
              "pyproject.toml": f'[project]\nname = "{name}"\n{needs}', **rows}
     return SimpleNamespace(releases=packages.read(f"Sustenaut/{name}", set(files), files.__getitem__), commit=commit(name),
@@ -291,7 +291,13 @@ def _refuses(w: Whole) -> None:
     w.wholes.ledger.append = refuse
 
 
-TROUBLE = {"another package became due": _late, "main of apart moved": _moved, "nothing is due any more": _none,
+def _circle(w: Whole) -> None:
+    needed = {**NEEDS, "base": "middle", "apart": "base"}
+    w.repositories.seen = {f"Sustenaut/{n}": seen_of(n, needed) for n in NAMES}
+
+
+TROUBLE = {"base needs middle too, and apart needs base": _circle, "another package became due": _late,
+           "main of apart moved": _moved, "nothing is due any more": _none,
            "a repository can't be read": _unread, "the nightly is running": _nightly,
            "someone started the nightly on GitHub": lambda w: w.fleet.shown.update({"fleet-nightly.yml": "queued"}),
            "GitHub doesn't show its runs": lambda w: w.fleet.shown.update({"fleet-nightly.yml": "silent"}),
