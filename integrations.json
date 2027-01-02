@@ -25,6 +25,8 @@
       "paths": [
         ".github/workflows/deploy.yml",
         ".github/workflows/image.yml",
+        "k8s/engine.yaml",
+        "src/convergence/config.py",
         "src/convergence/tokens.py"
       ],
       "mode": "required"

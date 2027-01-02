@@ -32,6 +32,12 @@ Feature: A person's Fulfil
     Then the result's "tokens" is "["ghs_1"]"
     And the result's "asked.0" is "{"permissions": {"contents": "write"}, "repositories": ["pubrel"]}"
 
+  Scenario: A release tag's token may write contents in one repository, and nothing else
+    Given GitHub's token mint
+    When the release token for pubrel is asked for
+    Then the result's "tokens" is "[{"token": "ghs_1", "expires_at": "2026-01-01T01:00:00Z"}]"
+    And the result's "asked.0" is "{"permissions": {"contents": "write"}, "repositories": ["pubrel"]}"
+
   Scenario: A release's approvals token may read Actions in one repository, and nothing else
     Given GitHub's token mint
     When the approvals token for pubrel is asked for

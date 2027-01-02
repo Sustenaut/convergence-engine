@@ -29,6 +29,7 @@ They show what the walks found and change nothing, but for the buttons named her
     POST /requests                            a caller's request (a bearer token, no sign-in)
     GET /requests/ID                          its state, for the caller that asked
     POST /audit-commits                       an audit report committed to its labelled PR (audits.py)
+    POST /release-tokens                      the release App's token for a repository's tag (release_tokens.py)
     POST /releases                            a release a squad member approved, verified (releases.py)
     GET /releases/ID                          its state, for the run that asked
     GET /releases/ID/key                      the approver's KMS key, for the release's cut Job (signing.py)
@@ -60,7 +61,7 @@ no cookie counts there, so there is no form or Origin to check. That token never
 (auth's AccessClaimMapper): there, a controller is who the access config names as one, while the
 realm still gives them every role this engine asks for.
 
-/console/, /requests, POST /audit-commits, /releases (a cut Job's /key, /sign and /cut too), and
+/console/, /requests, POST /audit-commits, POST /release-tokens, /releases (a cut Job's /key, /sign and /cut too), and
 a run's executor's paths (GET /runs/ID/executor, POST /runs/ID/events), are the places the proxy
 lets through without the sign-in (k8s/oauth2-proxy.yaml): they read no X-Forwarded-* header, only
 a bearer token (callers.py's, or the run's own).
@@ -341,7 +342,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
                waves: Any = None, repository_jobs: Any = None, consents: Any = None,
                settings: Any = None, standing: Any = None, drills: Any = None, live: Any = None,
-               wholes: Any = None, switches: Any = None, network: Any = None) -> FastAPI:
+               wholes: Any = None, switches: Any = None, network: Any = None, release_tokens: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -1071,6 +1072,18 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         except Refused as e:
             return refusal(e)
         return JSONResponse(outcome, status_code=201 if outcome["state"] == "committed" else 200, headers=HEADERS)
+
+    @app.post("/release-tokens")
+    async def release_token(request: Request) -> JSONResponse:
+        """A token for one repository's release tag, for pubrel's release workflow
+        (release_tokens.py): its run's bearer token, and no sign-in."""
+        try:
+            if release_tokens is None:
+                raise Refused(503, "no-release-tokens")
+            given = release_tokens.give(requester_of(request))
+        except Refused as e:
+            return refusal(e)
+        return JSONResponse(given, status_code=201, headers=HEADERS)
 
     @app.post("/releases")
     async def release(request: Request) -> JSONResponse:
