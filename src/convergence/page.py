@@ -38,6 +38,7 @@ They show what the walks found and change nothing, but for the buttons named her
     /console/operations                       what runs or lately ended (operations.py), for the console
     /console/access and below                 every /access path above, as JSON, for the console's Access
     /console/jobs and below                   every job a person can start, and its runs (catalogue.py), for its Jobs
+    /console/network/code                     the cublet explorer's code graph (network.py), for its Network area
     /healthz                                  open: has a round ended lately
     /busy                                     open: what a restart would break now (busy.py), for the engine's deploy
 
@@ -53,7 +54,8 @@ signed-in browser press a button.
 
 /console/ is for the console's server (console.sustenaut.eu), which passes on the signed-in
 person's own access token, given to its client `console` for this site. The token's access claim
-must hold the role `convergence`, but for /console/access, open to the whole team as /access is;
+must hold the role `convergence`, but for /console/access and /console/network/code, open to the
+whole team as /access is;
 no cookie counts there, so there is no form or Origin to check. That token never says `controller`
 (auth's AccessClaimMapper): there, a controller is who the access config names as one, while the
 realm still gives them every role this engine asks for.
@@ -134,7 +136,7 @@ ROLE = "convergence"
 CONSOLE = "/console/"  # what the console's server asks, with the signed-in person's token
 # What every signed-in team member may open: the access page, its proposals, and what it loads.
 OPEN = re.compile(r"^/(access(/.*)?|static/[^/]+|theme/.+|healthz|busy)$")
-CONSOLE_OPEN = re.compile(r"^/console/access(/.*)?$")  # the access page's data, for the console
+CONSOLE_OPEN = re.compile(r"^/console/(access(/.*)?|network/code)$")  # access's data and the code graph, for the console
 BODY_BYTES = 16384
 TIER_BYTES = 16 * BODY_BYTES  # a whole wave's tier says why each other package of the list waits
 
@@ -339,7 +341,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
                signing: Any = None, cuts: Any = None, fleet_runs: Any = None, freezes: Any = None,
                waves: Any = None, repository_jobs: Any = None, consents: Any = None,
                settings: Any = None, standing: Any = None, drills: Any = None, live: Any = None,
-               wholes: Any = None, switches: Any = None) -> FastAPI:
+               wholes: Any = None, switches: Any = None, network: Any = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -539,6 +541,28 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         ran = engine.clones.runner(["git", "rev-parse", "HEAD"], engine.clones.path(repository),
                                    engine.clones.base_env, 30)
         return ran.stdout.strip() if ran.code == 0 else ""
+
+    code_levels: list[Any] = [network] if network is not None else []
+
+    def code_level() -> Any:
+        """network.py's Code, made at the first ask, so it reads once a minute whoever asks."""
+        if not code_levels:
+            from .network import Code  # noqa: PLC0415
+            code_levels.append(Code(engine.clones, engine.github_token, engine.settings.states[0].split("/")[0]))
+        return code_levels[0]
+
+    @app.get("/console/network/code")
+    def network_code(request: Request) -> Response:
+        """The cublet explorer's code level (network.py): the graph and kinds files of the private
+        cubletgraph-data, for the console's Network area. Open to the whole team, as /access is;
+        an ETag of the commit read, so a page asking again gets 304 until the files change."""
+        seen = code_level().read()
+        if "problem" in seen:
+            return JSONResponse(seen, status_code=503, headers=HEADERS)
+        tag = f'"{seen["commit"]}"' if seen["commit"] else ""
+        if tag and request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers={**HEADERS, "ETag": tag})
+        return JSONResponse(seen, headers={**HEADERS, **({"ETag": tag} if tag else {})})
 
     @app.get("/access")
     @app.get("/console/access")

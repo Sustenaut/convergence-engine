@@ -29,7 +29,7 @@ from convergence.walker import Walk
 from .fakes import Storage, journal
 from .world import Keys, client_of
 
-scenarios("../features/access.feature", "../features/console-access.feature", "../features/changes.feature", "../features/people.feature")
+scenarios("../features/access.feature", "../features/console-access.feature", "../features/console-network.feature", "../features/changes.feature", "../features/people.feature")
 
 SITE = "https://convergence.example"
 STATE = "Sustenaut/release-state"
@@ -960,3 +960,57 @@ def freeze_releases(world: World) -> None:
 @then("a freeze still holds the change lock")
 def freeze_still_holds(world: World) -> None:
     assert world.changes.hold is not None and world.changes.hold["id"] == "f1"
+
+
+NETWORK = "Sustenaut/cubletgraph-data"
+
+
+def _network_clone(world: World) -> Path:
+    return world.engine.clones.path(NETWORK)
+
+
+@given(parsers.parse('cubletgraph-data holds a graph file with 2 nodes at the commit "{commit}"'))
+def network_files(world: World, commit: str) -> None:
+    graph = {"format": 1, "layer": "code", "nodes": [
+        {"id": "code:package/alpha", "kind": "package", "label": "alpha"},
+        {"id": "code:package/beta", "kind": "package", "label": "beta"}], "links": []}
+    kinds = {"format": 1, "layer": "code", "hosts": ["github.com"], "kinds": {}}
+    folder = _network_clone(world) / "graph"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "code.graph.json").write_text(json.dumps(graph))
+    (folder / "code.kinds.json").write_text(json.dumps(kinds))
+    calls: list[list[str]] = []
+    world.network_calls = calls
+
+    def runner(argv: list[str], cwd: Path, env: Any, timeout: float) -> Ran:
+        calls.append(argv)
+        return Ran(0, commit + "\n" if argv[:2] == ["git", "rev-parse"] else "", "")
+    world.engine.clones.runner = runner
+
+
+@given(parsers.parse("its graph file says {text}"))
+def network_file_says(world: World, text: str) -> None:
+    (_network_clone(world) / "graph" / "code.graph.json").write_text(text)
+
+
+@given("cubletgraph-data holds no graph files")
+def network_empty(world: World) -> None:
+    _network_clone(world).mkdir(parents=True, exist_ok=True)
+
+
+@given("cubletgraph-data can't be cloned")
+def network_refused(world: World) -> None:
+    world.engine.clones.runner = lambda argv, cwd, env, timeout: (
+        Ran(128, "", "fatal: repository not found\n") if argv[1] in ("clone", "fetch") else Ran(0, "", ""))
+
+
+@when(parsers.parse('I GET "{path}" twice, the second time with the commit it answered'))
+def get_twice_with_tag(pubtest_ctx, http_client, path: str) -> None:
+    send(pubtest_ctx, http_client, "GET", path)
+    carry_header(pubtest_ctx, "If-None-Match", pubtest_ctx.answer.headers["etag"])
+    send(pubtest_ctx, http_client, "GET", path)
+
+
+@then(parsers.parse("cubletgraph-data was cloned or fetched {times:d} time"))
+def network_fetched(world: World, times: int) -> None:
+    assert sum(1 for argv in world.network_calls if argv[1] in ("clone", "fetch")) == times
