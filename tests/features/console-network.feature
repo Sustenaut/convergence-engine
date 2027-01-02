@@ -25,14 +25,14 @@ Feature: The code graph, asked for by the console
     And the console asks for anna@example.org, holding no role
     When I GET "/console/network/code"
     Then the answer is 503
-    And the data's "problem" is "Sustenaut/cubletgraph-data has no graph files yet: its nightly job has not written them"
+    And the data's "refused" is "Sustenaut/cubletgraph-data has no graph files yet: its nightly job has not written them"
 
   Scenario: A clone that fails says which repository, and nothing of the token
     Given cubletgraph-data can't be cloned
     And the console asks for anna@example.org, holding no role
     When I GET "/console/network/code"
     Then the answer is 503
-    And the data's "problem" is "Sustenaut/cubletgraph-data could not be read"
+    And the data's "refused" is "Sustenaut/cubletgraph-data could not be read"
 
   Scenario Outline: Graph files that aren't JSON objects are not passed on: <text>
     Given cubletgraph-data holds a graph file with 2 nodes at the commit "abc123"
@@ -40,7 +40,7 @@ Feature: The code graph, asked for by the console
     And the console asks for anna@example.org, holding no role
     When I GET "/console/network/code"
     Then the answer is 503
-    And the data's "problem" is "<problem>"
+    And the data's "refused" is "<problem>"
 
     Examples:
       | text      | problem                                                 |

@@ -558,7 +558,7 @@ def create_app(engine: Engine, journals: Journals, approvals: Approvals, callers
         an ETag of the commit read, so a page asking again gets 304 until the files change."""
         seen = code_level().read()
         if "problem" in seen:
-            return JSONResponse(seen, status_code=503, headers=HEADERS)
+            return JSONResponse({"refused": seen["problem"]}, status_code=503, headers=HEADERS)
         tag = f'"{seen["commit"]}"' if seen["commit"] else ""
         if tag and request.headers.get("if-none-match") == tag:
             return Response(status_code=304, headers={**HEADERS, "ETag": tag})
