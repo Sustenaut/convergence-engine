@@ -38,12 +38,18 @@ Feature: The services, and the engine's settings
     And the setting CONVERGENCE_BITWARDEN_TOKEN_FILE is "/var/run/secrets/bitwarden/read-token"
     And the setting CONVERGENCE_EVERY_MINUTES is "15"
     And the setting CONVERGENCE_APPROVALS_CLIENT_ID is "Iv1.app"
+    And the setting CONVERGENCE_RELEASE_APP_ID is "12"
+    And the setting CONVERGENCE_RELEASE_APP_INSTALLATION_ID is "34"
     When the settings are read
     Then the result's "states" is "["Sustenaut/release-state", "schryer/release-state-schryer"]"
     And the result's "every_seconds" is "900"
     And the result's "bitwarden_token" is "/var/run/secrets/bitwarden/read-token"
     And the result's "approvals_client_id" is "Iv1.app"
     And the result's "approvals_secret" is "/var/run/secrets/console-approvals/client-secret"
+    And the result's "release_app_id" is "12"
+    And the result's "release_app_installation" is "34"
+    And the result's "release_app_slug" is "sustenaut-release"
+    And the result's "release_app_key" is "/var/run/secrets/release-app/app-key"
 
   Scenario Outline: Settings that are wrong are refused
     Given the setting <name> is "<value>"

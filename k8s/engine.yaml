@@ -112,6 +112,12 @@ spec:
             # the console (consents.py). Its secret is the Secret console-approvals.
             - name: CONVERGENCE_APPROVALS_CLIENT_ID
               value: Iv23linkgGMV2TfkBSOF
+            # The App "Sustenaut release", whose tokens make release tags (release_tokens.py). Its key
+            # is the Secret release-app; neither id is a secret.
+            - name: CONVERGENCE_RELEASE_APP_ID
+              value: "5529889"
+            - name: CONVERGENCE_RELEASE_APP_INSTALLATION_ID
+              value: "176622313"
           envFrom:
             - configMapRef:
                 name: settings
@@ -131,6 +137,9 @@ spec:
               readOnly: true
             - name: console-approvals
               mountPath: /var/run/secrets/console-approvals
+              readOnly: true
+            - name: release-app
+              mountPath: /var/run/secrets/release-app
               readOnly: true
             - name: bitwarden
               mountPath: /var/run/secrets/bitwarden
@@ -199,6 +208,11 @@ spec:
         - name: console-approvals
           secret:
             secretName: console-approvals
+            optional: true
+        # The key of the App that makes release tags (release_tokens.py).
+        - name: release-app
+          secret:
+            secretName: release-app
             optional: true
         - name: bitwarden
           secret:

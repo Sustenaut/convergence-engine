@@ -159,6 +159,17 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
     reads = GitHubReads(caller, tokens.read)
     audits = AuditCommits(Workflows(reads), reads, tokens.audit, Ledger(plane, head=AUDITS, name="audit-commit.json"))
     audits.start()
+    release_tokens = None
+    if s.release_app_id and s.release_app_installation:
+        from .release_tokens import HEAD as RELEASE_TOKENS, ReleaseTokens
+
+        def release_token(repository: str) -> dict[str, str]:
+            """The release App's token. Its key is read for each, so a new one needs no restart."""
+            return Tokens(caller, s.release_app_id, read_secret(s.release_app_key),
+                          s.release_app_installation).release(repository)
+        release_tokens = ReleaseTokens(reads, release_token, Ledger(plane, head=RELEASE_TOKENS, name="release-token.json"),
+                                       s.release_app_slug)
+        release_tokens.start()
     from .releases import HEAD as RELEASES, Releases
     # Releases: a squad member's approval in GitHub, verified (the cut comes with its Job).
     releases = Releases(Workflows(reads), reads, tokens.approvals, tokens.members,
@@ -260,7 +271,7 @@ def build():  # pragma: no cover - the pod's wiring, with real files and the net
                       releases=releases, signing=signing, cuts=cuts, fleet_runs=fleet_runs,
                       freezes=freezes, waves=waves, repository_jobs=repository_jobs, consents=consents,
                       settings=setting, standing=standing, drills=drills, live=live, wholes=wholes,
-                      switches=switches)
+                      switches=switches, release_tokens=release_tokens)
 
 
 app = build() if os.environ.get("CONVERGENCE_SERVE") else None

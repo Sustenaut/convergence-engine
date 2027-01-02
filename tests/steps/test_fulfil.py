@@ -41,7 +41,7 @@ class Caller:
             def json(self):
                 if self.said is None:
                     raise ValueError("no JSON")
-                return {"token": f"ghs_{n}"} if self.ok else self.said
+                return {"token": f"ghs_{n}", "expires_at": "2026-01-01T01:00:00Z"} if self.ok else self.said
         return Answer()
 
 
@@ -115,6 +115,11 @@ def status_token(ctx) -> None:
 @when("the audit token for pubrel is asked for")
 def audit_token(ctx) -> None:
     ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).audit("pubrel")]))
+
+
+@when("the release token for pubrel is asked for")
+def release_token(ctx) -> None:
+    ctx.attempt(lambda: _minted(ctx, [_tokens(ctx).release("pubrel")]))
 
 
 @when("the approvals token for pubrel is asked for")

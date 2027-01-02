@@ -3,7 +3,8 @@ the write permissions the needs use, for a person's Fulfil alone; and one for an
 proposal, which may push a branch and open a pull request in one repository and nothing else;
 one for a commit status on one repository (the nightly upgrade check's); one for a fleet run's
 workflow_dispatch on one repository; one for an audit
-report's commit on one repository; and, for a release's checks, one that reads a run's
+report's commit on one repository; one for a release's tag on one repository (the release App's,
+release_tokens.py); and, for a release's checks, one that reads a run's
 approvals on one repository and one that reads team memberships.
 
 GitHub mints an installation token limited to the permissions the request names, so
@@ -40,6 +41,9 @@ STATUS = {"statuses": "write"}
 # What an audit commit needs (audits.py): one file written to a labelled pull request's branch.
 # Minted for that commit and that repository alone, never given to a Job, and not kept.
 AUDIT = {"contents": "write"}
+# What a release's tag needs (release_tokens.py): minted with the release App's own key, for the
+# release job of that repository alone, which is given it.
+RELEASE = {"contents": "write"}
 # What a release's checks read (releases.py): a run's approvals, on that one repository; and the
 # release squad's membership, in the organization. Each minted for that release, never given to a
 # Job, and not kept.
@@ -86,6 +90,9 @@ class Tokens:
         self._lock = threading.Lock()
 
     def _mint(self, permissions: dict[str, str], repositories: list[str] | None = None) -> str:
+        return self._minted(permissions, repositories)["token"]
+
+    def _minted(self, permissions: dict[str, str], repositories: list[str] | None = None) -> dict[str, Any]:
         from integrations.calls import Refused, Request
         body = json.dumps({"permissions": permissions, **({"repositories": repositories} if repositories else {})}).encode()
         response = self.caller.call(PLUGIN, "mint-in-app", Request(
@@ -95,7 +102,7 @@ class Tokens:
             body))
         if not response.ok:
             raise Refused(PLUGIN, "mint-in-app", answer(response))
-        return response.json()["token"]
+        return response.json()
 
     def read(self) -> str:
         """The rounds' token: the read permissions alone, reused until well before it expires."""
@@ -123,6 +130,11 @@ class Tokens:
         """An audit commit's token: contents write on that repository (its name) alone, minted
         for that commit."""
         return self._mint(AUDIT, [repository])
+
+    def release(self, repository: str) -> dict[str, str]:
+        """A release tag's token, and when it ends: contents write on that repository (its name) alone."""
+        minted = self._minted(RELEASE, [repository])
+        return {"token": minted["token"], "expires_at": minted["expires_at"]}
 
     def dispatch(self, repository: str) -> str:
         """A fleet run's token: actions write on that repository (its name) alone, minted for one

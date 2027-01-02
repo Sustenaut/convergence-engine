@@ -59,6 +59,12 @@ class Settings:
     # file of its client secret. Without both, the console offers no approval.
     approvals_client_id: str = ""
     approvals_secret: Path = Path("/var/run/secrets/console-approvals/client-secret")
+    # The App "Sustenaut release", whose tokens make release tags (release_tokens.py): its id and its
+    # installation's, its name in an address, and the file of its key. Without the ids nothing is given.
+    release_app_id: str = ""
+    release_app_installation: str = ""
+    release_app_slug: str = "sustenaut-release"
+    release_app_key: Path = Path("/var/run/secrets/release-app/app-key")
     # Live runs (runs.py): how often the run page polls, and the image the executor walks in.
     run_poll_ms: int = 2000
     image: str = ""
@@ -128,7 +134,11 @@ def settings(env: Mapping[str, str]) -> Settings:
         run_poll_ms=int(env.get("CONVERGENCE_RUN_POLL_MS", "2000")), image=env.get("CONVERGENCE_IMAGE", ""),
         executor=executor, walk_secrets=walk_secrets,
         approvals_client_id=env.get("CONVERGENCE_APPROVALS_CLIENT_ID", ""),
-        approvals_secret=Path(env.get("CONVERGENCE_APPROVALS_SECRET_FILE", Settings.approvals_secret)))
+        approvals_secret=Path(env.get("CONVERGENCE_APPROVALS_SECRET_FILE", Settings.approvals_secret)),
+        release_app_id=env.get("CONVERGENCE_RELEASE_APP_ID", ""),
+        release_app_installation=env.get("CONVERGENCE_RELEASE_APP_INSTALLATION_ID", ""),
+        release_app_slug=env.get("CONVERGENCE_RELEASE_APP_SLUG", Settings.release_app_slug),
+        release_app_key=Path(env.get("CONVERGENCE_RELEASE_APP_KEY_FILE", Settings.release_app_key)))
 
 
 VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")

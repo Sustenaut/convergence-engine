@@ -180,6 +180,14 @@
       },
       {
         "type": "bitwarden.secret",
+        "name": "github-release-key",
+        "secret": {
+          "name": "release-app",
+          "key": "app-key"
+        }
+      },
+      {
+        "type": "bitwarden.secret",
         "name": "convergence-app-id",
         "secret": {
           "name": "convergence-github-app",
