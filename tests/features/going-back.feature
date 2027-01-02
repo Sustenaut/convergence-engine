@@ -187,8 +187,8 @@ Feature: A service goes back to an earlier version, and is held there
       Then GitHub started "deploy.yml" of "Sustenaut/shop" on "main" with '{"commit": "eeeeeeee", "digest": "sha256:e"}'
       And the run is "Take shop back to eeeeeee (another image, e)", "asked": "GitHub was asked to start it"
       When "shop" was deployed like this, oldest first
-        | commit   | digest   | state   | says |
-        | eeeeeeee | sha256:e | success | hold |
+        | commit   | digest   | state   | says            |
+        | eeeeeeee | sha256:e | success | hold this image |
       And GitHub's run of it ended "success"
       Then the run is "Take shop back to eeeeeee (another image, e)", "done": "Done"
       And the service "shop" says of what it runs '{"now": "eeeeeeee e", "state": "done", "known": true, "last": "eeeeeeee e", "held": "eeeeeeee e", "brings": ""}'

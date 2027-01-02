@@ -615,7 +615,7 @@ def manifests(world: SimpleNamespace, name: str, commit: str) -> None:
 def was_deployed(world: SimpleNamespace, name: str, datatable: list[list[str]]) -> None:
     records = world.github.repositories[f"{OWNER}/{name}"].records
     for commit, digest, state, says, *unit in datatable[1:]:
-        said = {"hold": {"hold": True}, "": {}}.get(says) if says in ("hold", "") else {"ends": int(says.removeprefix("ends "))}
+        said = {"hold": {"hold": True}, "hold this image": {"hold": True, "chosen": True}, "": {}}.get(says) if not says.startswith("ends") else {"ends": int(says.removeprefix("ends "))}
         number = len(records) + 1
         records.insert(0, {"id": number, "task": f"deploy:{unit[0] if unit else name}", "state": state,
                            "created_at": f"2026-12-26T21:{number:02d}:00Z", "payload": {"commit": commit, "digest": digest, **said}})

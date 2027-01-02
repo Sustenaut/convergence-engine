@@ -44,7 +44,7 @@ class Version:
     subject: str  # what it is called (called)
     at: str  # when it was last deployed
     image: str = ""  # its digest, where that tells it from what the commit ran last; else ""
-    ran: str = ""  # the digest it runs or is held at, where its commit has more than one; else "", and for one to go back to
+    ran: str = ""  # the digest it runs, or is held at because a person chose it, where its commit has more than one; else "", and for one to go back to
 
     @property
     def value(self) -> str:
@@ -112,7 +112,7 @@ class Reader:
             return replace(self._version(slug, deploy), ran=deploy.digest if several else "")
         deployed, returned = of(((d, self._went(slug, d.id)) for each in deploys.values() for d, _ in each),
                                 lambda run, attempt: self._attempt(slug, run, attempt))
-        return Ran(shown(newest[0]), state, known, held and (shown(held) if held.digest == newest[0].digest else self._version(slug, held)),
+        return Ran(shown(newest[0]), state, known, held and (shown(held) if held.chosen else self._version(slug, held)),
                    self._brings(slug, held.commit, main) if held else "",
                    tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "", images)), deploys, deployed, returned)
 
