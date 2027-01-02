@@ -38,7 +38,7 @@ from .dispatches import LOST, OPEN, Dispatches, epoch, iso_of
 from .freezes import Refused
 from .packages import AREA
 from .repositories import Seen
-from .ran import outcome
+from .ran import briefly, outcome
 from .requested import unit_name
 from .wave_updates import ENGINE
 
@@ -149,7 +149,7 @@ class RepositoryJobs(Dispatches):
         if asked["values"] == "releases":
             return [{"value": version, "label": version} for version in seen.versions]
         if asked["values"] == "ran":
-            return [{"value": version.commit, "label": version.label(), "at": version.at} for version in seen.ran.versions]
+            return [{"value": version.value, "label": version.label(), "at": version.at} for version in seen.ran.versions]
         if asked["values"] == "main":
             subject = seen.subject if len(seen.subject) <= SUBJECT else f"{seen.subject[:SUBJECT - 1]}…"
             brings = f" (brings {seen.ran.brings})" if seen.ran.brings and _ends(job) else ""
@@ -199,6 +199,10 @@ class RepositoryJobs(Dispatches):
                    "inputs": {asked["name"]: "true" if asked["values"] == "yes" else values[asked["name"]]
                               for asked in job["inputs"] if asked["values"] != "main"},
                    "by": by, "at": iso_of(now), "github_run": 0, "url": ""}
+            for asked in job["inputs"]:
+                if asked["values"] == "ran":  # its image is an input of its own, sent only where it was chosen
+                    commit, _, image = values[asked["name"]].partition("@")
+                    row["inputs"].update({asked["name"]: commit, **({"digest": image} if image else {})})
             if _ends(job) or _back(job):  # "" is the end of a hold, and a commit is what was gone back to
                 row["proof"] = {"commit": next((values[asked["name"]] for asked in job["inputs"] if asked["values"] == "ran"), "")}
             self._dispatch(row, seen.branch)
@@ -218,8 +222,8 @@ class RepositoryJobs(Dispatches):
             given = values[asked["name"]]
             if asked["values"] == "releases" and not self.repositories.released(slug, given):
                 return f"{name} has no release {given}"
-            if asked["values"] == "ran" and given not in [version.commit for version in seen.ran.versions]:
-                return f"{_name(slug, job)} can't go back to {given[:7]} now. Look at the versions again."
+            if asked["values"] == "ran" and given not in [version.value for version in seen.ran.versions]:
+                return f"{_name(slug, job)} can't go back to {briefly(given)} now. Look at the versions again."
             if asked["values"] == "main":
                 now, _ = self.repositories.head(slug, seen.branch)
                 if now != given:
@@ -315,7 +319,7 @@ def _filled(said: str, slug: str, job: dict[str, Any], values: dict[str, Any]) -
     said = _of(said).replace("{repository}", _name(slug, job))
     for asked in _asked(job):
         given = values[asked["name"]]
-        said = said.replace(f"{{{asked['name']}}}", given[:7] if asked["values"] in ("main", "ran") else given)
+        said = said.replace(f"{{{asked['name']}}}", given[:7] if asked["values"] == "main" else briefly(given) if asked["values"] == "ran" else given)
     return said
 
 

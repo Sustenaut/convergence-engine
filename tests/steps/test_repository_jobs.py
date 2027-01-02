@@ -515,6 +515,12 @@ def can_go_back(world: SimpleNamespace, name: str, datatable: list[list[str]]) -
     found.commit, found.subject = found.history[0]
 
 
+@given(parsers.parse('the workflow of "{name}" can be told an image'))
+def takes_an_image(world: SimpleNamespace, name: str) -> None:
+    found = _of(world, name)
+    found.workflows["deploy.yml"] = found.workflows["deploy.yml"].replace("{ commit:", "{ digest: { type: string, default: '' }, commit:", 1)
+
+
 @given(parsers.parse('"{name}" deploys a second unit "{unit}"'))
 def second_unit(world: SimpleNamespace, name: str, unit: str) -> None:
     found = _of(world, name)
@@ -609,7 +615,7 @@ def manifests(world: SimpleNamespace, name: str, commit: str) -> None:
 def was_deployed(world: SimpleNamespace, name: str, datatable: list[list[str]]) -> None:
     records = world.github.repositories[f"{OWNER}/{name}"].records
     for commit, digest, state, says, *unit in datatable[1:]:
-        said = {"hold": {"hold": True}, "": {}}.get(says) if says in ("hold", "") else {"ends": int(says.removeprefix("ends "))}
+        said = {"hold": {"hold": True}, "hold this image": {"hold": True, "chosen": True}, "": {}}.get(says) if not says.startswith("ends") else {"ends": int(says.removeprefix("ends "))}
         number = len(records) + 1
         records.insert(0, {"id": number, "task": f"deploy:{unit[0] if unit else name}", "state": state,
                            "created_at": f"2026-12-26T21:{number:02d}:00Z", "payload": {"commit": commit, "digest": digest, **said}})
@@ -679,7 +685,7 @@ def walked(world: SimpleNamespace, name: str) -> None:
 @then(parsers.parse("the service \"{name}\" says of what it runs '{said}'"))
 def runs_what(world: SimpleNamespace, name: str, said: str) -> None:
     runs = _asks(world, "GET", f"/console/services/{OWNER}/{name}")["runs"]
-    shown = runs and {key: value["commit"] if isinstance(value, dict) else value for key, value in runs.items()}
+    shown = runs and {key: value["commit"] + (f" {value['image']}" if value["image"] else "") if isinstance(value, dict) else value for key, value in runs.items()}
     assert shown == json.loads(said)
 
 
