@@ -22,13 +22,13 @@ RELEASES = "https://github.com/Sustenaut/{}/releases/download"
 WORDS = {"{line}": "\n", "{c1}": "1" * 40, "{c2}": "2" * 40, "{pubrel}": TAGS["pubrel"], "{pubbase-c}": TAGS["pubbase"],
          "{pubbase}": RELEASES.format("pubbase"), "{old}": "sha256=" + "e" * 64, "{new}": "sha256=" + "f" * 64,
          "{c64}": "c" * 64, "{d64}": "d" * 64}
-API = "/repos/Sustenaut/own"
 
 
 class Update:
     """One merged pull request, as GitHub gives it: changed by the steps, then read by the check."""
 
     def __init__(self) -> None:
+        self.repository = "Sustenaut/own"
         self.versions = {"Sustenaut/pubbase": "0.3.0", "Sustenaut/pubrel": "0.12.0"}
         self.head = HEAD
         self.files: list[dict] = []
@@ -50,11 +50,12 @@ class Update:
 
     def get(self, path: str):
         tag = {"sha": "7" * 40, "type": "tag"}  # pubbase's tags are annotated
-        return {f"{API}/commits/{MERGE}": self.merge, f"{API}/pulls/7": self.pull, f"{API}/compare/{LAST}...{HEAD}": self.compared,
+        api = f"/repos/{self.repository}"
+        return {f"{api}/commits/{MERGE}": self.merge, f"{api}/pulls/7": self.pull, f"{api}/compare/{LAST}...{HEAD}": self.compared,
                 "/repos/sustenaut/pubrel/git/ref/tags/v0.12.0": {"object": {"type": "commit", "sha": TAGS["pubrel"]}},
                 "/repos/sustenaut/pubbase/git/ref/tags/v0.3.0": {"object": tag},
                 f"/repos/sustenaut/pubbase/git/tags/{'7' * 40}": {"object": {"type": "commit", "sha": TAGS["pubbase"]}},
-                **{f"{API}/contents/{key}": found for key, found in self.contents.items()}}.get(path)
+                **{f"{api}/contents/{key}": found for key, found in self.contents.items()}}.get(path)
 
 
 def seen(name: str) -> SimpleNamespace:
@@ -121,6 +122,11 @@ def of_lines(u: Update, file: str, before: str, after: str) -> None:
 @given(parsers.re(r'an update where "(?P<file>[^"]+)" is (?P<how>new|changed|removed)$'))
 def of_file(u: Update, file: str, how: str) -> None:
     u.file(file, {"new": "added", "changed": "modified", "removed": "removed"}[how])
+
+
+@given(parsers.parse('the update is of "{repository}"'))
+def of_repository(u: Update, repository: str) -> None:
+    u.repository = repository
 
 
 @given(parsers.parse('it has a new "{file}" too'))
@@ -255,7 +261,7 @@ def of_config(u: Update, what: str) -> None:
 @when("the engine checks it")
 def checks(u: Update) -> None:
     try:
-        u.change = checker(u, VERSION_UPDATES, u.versions, NAMES)().accepted("Sustenaut/own", LAST, u.head, MERGE, "7")
+        u.change = checker(u, VERSION_UPDATES, u.versions, NAMES)().accepted(u.repository, LAST, u.head, MERGE, "7")
     except Unfit as e:
         u.why = str(e)
 

@@ -61,6 +61,9 @@ VERSION_UPDATES: dict[str, Any] = {
                       "tests/requirements-pubrules.txt", ".github/dependabot.yml", ".github/dependency-review-licenses.txt",
                       ".github/workflows/ci.yml", ".github/workflows/wheel.yml", ".github/workflows/crates.yml",
                       ".github/workflows/service-needs.yml", ".github/workflows/make-public.yml"],
+    # The workflow that calls pubfleet's report on third-party updates, which sync owns too. In pubfleet,
+    # third-party.yml is what the others call: sync has no say in it, so its lines are read as any other's.
+    "report-with-pubrules": {"": ".github/workflows/third-party.yml", "sustenaut/pubfleet": ".github/workflows/outside-packages.yml"},
     # Files sync reads, so `sync --check` doesn't judge them: only what it changes there itself.
     "a-little-with-pubrules": ["pubrules.json", "tests/requirements.txt", ".gitignore"],
 }
@@ -179,7 +182,8 @@ class Check:
                 raise Unfit(f"{folder} got more than one new row")
             self.rows.add(folder)
             return
-        if self._has(PUBRULES) and matches(path, may["with-pubrules"]) or \
+        report = may["report-with-pubrules"]
+        if self._has(PUBRULES) and (matches(path, may["with-pubrules"]) or path == report.get(repository.lower(), report[""])) or \
                 self._has(INTEGRATIONS) and matches(path, may["with-integrations"]):
             return
         if status == "added":
