@@ -1,7 +1,7 @@
-# Builds the engine's image once CI passes on a merge to main, and sends k8s/ to the shared k3s
-# server over SSH and the tailnet, with pubdeploy's k8s-deploy.yml, where the deploy key can
-# only run sustenaut-deploy. It deploys only once DEPLOY_CONVERGENCE is "on", which the deploy
-# walk sets once every need before it is ready.
+# Takes the engine's image that image.yml built (or builds it, where that failed) once CI passes
+# on a merge to main, and sends k8s/ to the shared k3s server over SSH and the tailnet, with
+# pubdeploy's k8s-deploy.yml, where the deploy key can only run sustenaut-deploy. It deploys only
+# once DEPLOY_CONVERGENCE is "on", which the deploy walk sets once every need before it is ready.
 #
 # Just before the pod is replaced, scripts/wait-until-quiet.sh asks the engine what is open (GET
 # /busy) and holds the deploy while a restart would break a wave, a release, a run or a freeze's

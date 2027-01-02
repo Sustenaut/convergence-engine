@@ -5,6 +5,7 @@
       "plugin": "bitwarden.secrets",
       "paths": [
         ".github/workflows/deploy.yml",
+        ".github/workflows/image.yml",
         ".github/workflows/executor-image.yml",
         "pubrules.json",
         "src/convergence/walker.py"
@@ -23,6 +24,7 @@
       "plugin": "github.app-token",
       "paths": [
         ".github/workflows/deploy.yml",
+        ".github/workflows/image.yml",
         "src/convergence/tokens.py"
       ],
       "mode": "required"
@@ -42,6 +44,7 @@
       "plugin": "github.ghcr",
       "paths": [
         ".github/workflows/deploy.yml",
+        ".github/workflows/image.yml",
         ".github/workflows/executor-image.yml",
         ".github/workflows/release-image.yml",
         "Dockerfile",
@@ -64,6 +67,7 @@
       "plugin": "github.repo-ops",
       "paths": [
         ".github/workflows/deploy.yml",
+        ".github/workflows/image.yml",
         ".github/workflows/executor-image.yml",
         ".github/workflows/release-image.yml",
         "src/convergence/jobs.py",
@@ -77,6 +81,7 @@
       "plugin": "google.cloud",
       "paths": [
         ".github/workflows/deploy.yml",
+        ".github/workflows/image.yml",
         "k8s/heartbeat-credential.yaml",
         "k8s/release-credential.yaml",
         "src/convergence/engine.py",
