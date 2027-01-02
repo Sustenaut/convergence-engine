@@ -439,6 +439,11 @@ that every unit ran well (a unit whose variable isn't `on` doesn't count), that 
 before the deploy block's `go_back`. When the newest deploy failed nobody knows what runs, and the
 last version known to work is offered first.
 
+One commit can have several images, because the nightly patches them. Going back to a commit takes
+the image it ran last. Another image of it, such as the one before last night's patch, is offered as
+a version of its own where the deploy workflow also takes `digest`, and the start names it only then:
+k8s-deploy.yml never replaces an image a person named with a patched one.
+
 Going back starts though a deploy is running, since that is when it is needed, and holds the service:
 merges are not deployed. While it is held, "Deploy main again" takes the place of "Deploy a service
 again" and says how many merges it brings. All of it is read again as a start is pressed. How either

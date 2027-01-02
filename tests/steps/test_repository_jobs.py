@@ -515,6 +515,12 @@ def can_go_back(world: SimpleNamespace, name: str, datatable: list[list[str]]) -
     found.commit, found.subject = found.history[0]
 
 
+@given(parsers.parse('the workflow of "{name}" can be told an image'))
+def takes_an_image(world: SimpleNamespace, name: str) -> None:
+    found = _of(world, name)
+    found.workflows["deploy.yml"] = found.workflows["deploy.yml"].replace("{ commit:", "{ digest: { type: string, default: '' }, commit:", 1)
+
+
 @given(parsers.parse('"{name}" deploys a second unit "{unit}"'))
 def second_unit(world: SimpleNamespace, name: str, unit: str) -> None:
     found = _of(world, name)
@@ -679,7 +685,7 @@ def walked(world: SimpleNamespace, name: str) -> None:
 @then(parsers.parse("the service \"{name}\" says of what it runs '{said}'"))
 def runs_what(world: SimpleNamespace, name: str, said: str) -> None:
     runs = _asks(world, "GET", f"/console/services/{OWNER}/{name}")["runs"]
-    shown = runs and {key: value["commit"] if isinstance(value, dict) else value for key, value in runs.items()}
+    shown = runs and {key: value["commit"] + (f" {value['image']}" if value["image"] else "") if isinstance(value, dict) else value for key, value in runs.items()}
     assert shown == json.loads(said)
 
 

@@ -5,7 +5,14 @@ A look (repositories.py's, every five minutes, and one at a start) reads the new
 each unit the deploy workflow names, and how each ended: that is asked once for a deploy that ended,
 and again only while it is open. A unit whose variable isn't `on` is not deployed, and not read.
 
-A version to go back to is a commit every unit ran well. The ones offered are OFFERED different
+A version to go back to is a commit every unit ran well, with the image it ran there last. A commit
+has more than one image once it was built again, such as by the nightly patching: another image that
+every unit ran is a version of its own, where the workflow can be told an image (`digest`). Going
+back names the image only then, because one that a person chose is never replaced by a patched one.
+OFFERED of those are offered beside the others, so that a service patched every night doesn't hide
+the commits before.
+
+The versions offered are OFFERED different
 ones: a version whose images and manifests are those of what runs now, or of a newer one offered,
 is the same thing again. When the newest deploy did not end well, nobody knows what runs, and the
 last version known to work is offered too, first. None from before the deploy block's `go_back`.
@@ -15,7 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote
 
@@ -36,9 +43,26 @@ class Version:
     commit: str
     subject: str  # what it is called (called)
     at: str  # when it was last deployed
+    image: str = ""  # its digest, where that tells it from what the commit ran last; else ""
+    ran: str = ""  # the digest it runs or is held at, where its commit has more than one; else "", and for one to go back to
+
+    @property
+    def value(self) -> str:
+        """What names it in a start: its commit, with `@` and the image where that is asked for."""
+        return f"{self.commit}@{self.image}" if self.image else self.commit
 
     def label(self) -> str:
-        return f"{self.commit[:7]} {self.subject}"
+        return briefly(self.value, f" {self.subject}")
+
+
+def briefly(value: str, subject: str = "") -> str:
+    """A version's value, as a question says it."""
+    commit, _, image = value.partition("@")
+    return f"{commit[:7]}{subject}{f' (another image, {short(image)})' if image else ''}"
+
+
+def short(digest: str) -> str:
+    return digest.rpartition(":")[2][:7]
 
 
 @dataclass(frozen=True)
@@ -64,9 +88,9 @@ class Reader:
         self.get = get
         self.known: dict[str, Any] = {}
 
-    def read(self, slug: str, lines: list[tuple[str, str]], after: str, main: str) -> Ran:
+    def read(self, slug: str, lines: list[tuple[str, str]], after: str, main: str, images: bool = False) -> Ran:
         """`lines` are the (directory, unit) the workflow deploys, `after` the commit nobody goes
-        back beyond, or "", and `main` the commit main is at."""
+        back beyond, or "", `main` the commit main is at, and `images` whether it can be told an image."""
         deploys: dict[str, list[tuple[records.Deploy, str]]] = {}
         holds = []
         for _directory, unit in lines:
@@ -82,36 +106,43 @@ class Reader:
         known = all(each[0][1] == "success" and each[0][0].commit == newest[0].commit for each in deploys.values())
         directories = sorted({directory for directory, unit in lines if unit in deploys})
         held = max(holds, key=lambda d: d.id, default=None)
+
+        def shown(deploy: records.Deploy) -> Version:
+            several = any(len({d.digest for d, _ in each if d.commit == deploy.commit}) > 1 for each in deploys.values())
+            return replace(self._version(slug, deploy), ran=deploy.digest if several else "")
         deployed, returned = of(((d, self._went(slug, d.id)) for each in deploys.values() for d, _ in each),
                                 lambda run, attempt: self._attempt(slug, run, attempt))
-        return Ran(self._version(slug, newest[0]), state, known, self._version(slug, held) if held else None,
+        return Ran(shown(newest[0]), state, known, shown(held) if held else None,
                    self._brings(slug, held.commit, main) if held else "",
-                   tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "")), deploys, deployed, returned)
+                   tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "", images)), deploys, deployed, returned)
 
     def _versions(self, slug: str, deploys: dict[str, list[tuple[records.Deploy, str]]], directories: list[str],
-                  after: str, now: str) -> list[Version]:
-        worked: list[dict[str, records.Deploy]] = []  # each unit's commits that ran well, by their newest deploy
+                  after: str, now: str, images: bool) -> list[Version]:
+        last: list[dict[str, str]] = []  # each unit's commits that ran well, and the image each ran last
+        worked: list[dict[tuple[str, str], records.Deploy]] = []  # and all their images, by their newest deploy
         for each in deploys.values():
-            mine: dict[str, records.Deploy] = {}
-            for deploy, ended in each:
-                if ended == "success":
-                    mine.setdefault(deploy.commit, deploy)
-            worked.append(mine)
+            well = [deploy for deploy, ended in each if ended == "success"]
+            last.append({deploy.commit: deploy.digest for deploy in reversed(well)})
+            worked.append({(deploy.commit, deploy.digest): deploy for deploy in reversed(well)})
 
-        def same(commit: str) -> tuple[str, ...]:
-            return (*(mine[commit].digest for mine in worked), *self._trees(slug, commit, directories))
+        def same(commit: str, ran: list[str]) -> tuple[str, ...]:
+            return (*ran, *self._trees(slug, commit, directories))
 
         found: list[Version] = []
-        had = {same(now)} if now else set()
-        for commit, deploy in worked[0].items():
-            if commit == now or not all(commit in mine for mine in worked):
+        offered = [0, 0]  # the commits, and the other images
+        had = {same(now, [mine[now] for mine in last])} if now else set()
+        for deploy in sorted(worked[0].values(), key=lambda d: d.id, reverse=True):
+            commit, image = deploy.commit, "" if deploy.digest == last[0][deploy.commit] else deploy.digest
+            if image and not (images and all((commit, image) in mine for mine in worked)) or not all(commit in mine for mine in last):
                 continue
-            if (what := same(commit)) in had or (after and not self._since(slug, after, commit)):
+            if offered[bool(image)] == OFFERED:
+                continue
+            what = same(commit, [image or mine[commit] for mine in last])
+            if what in had or (after and not self._since(slug, after, commit)):
                 continue
             had.add(what)
-            found.append(self._version(slug, deploy))
-            if len(found) == OFFERED:
-                break
+            offered[bool(image)] += 1
+            found.append(replace(self._version(slug, deploy), image=image))
         return found
 
     # --- What is asked once
@@ -169,7 +200,7 @@ class Reader:
             count, at = 0, main
             while at in listed:
                 count, at = count + 1, listed[at][0]["sha"]
-            return f"{count} merge{'' if count == 1 else 's'}"
+            return f"{count} merge{'' if count == 1 else 's'}" if count else ""  # held at an earlier image of main's commit
         return str(self._once(f"/repos/{slug}/compare/{commit}...{main}", counted))
 
 
@@ -179,12 +210,13 @@ def called(message: str) -> str:
     return f"{merge[1]} {merge[2]}" if merge else message.partition("\n")[0]
 
 
-def outcome(ran: Ran, commit: str, since: str) -> str:
-    """How going back to `commit`, or with "" ending the hold, went by the records made since it was
+def outcome(ran: Ran, value: str, since: str) -> str:
+    """How going back to a version (its `value`), or with "" ending the hold, went by the records made since it was
     asked for: `success`, `failure`, `open`, or `none` where nothing was recorded. All units have to."""
     said = []
+    commit, _, image = value.partition("@")
     for each in ran.deploys.values():
         mine = [ended for deploy, ended in each if deploy.at >= since
-                and (deploy.asked and deploy.commit == commit if commit else deploy.ends)]
+                and (deploy.asked and deploy.commit == commit and image in ("", deploy.digest) if commit else deploy.ends)]
         said.append("none" if not mine else "open" if mine[0] in OPEN else "success" if mine[0] == "success" else "failure")
     return next((word for word in ("failure", "open", "none") if word in said), "success" if said else "none")

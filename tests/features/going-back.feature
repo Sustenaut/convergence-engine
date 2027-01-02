@@ -168,6 +168,100 @@ Feature: A service goes back to an earlier version, and is held there
       When the engine looks again
       Then the service "tool" says of what it runs 'null'
 
+  Rule: A commit has more than one image once it was patched, and the one it ran last needs no naming
+
+    Scenario: What runs was patched: the image before is a version to go back to
+      Given the workflow of "shop" can be told an image
+      And "shop" was deployed like this, oldest first
+        | commit   | digest     | state   | says |
+        | cccccccc | sha256:c   | success |      |
+        | cccccccc | sha256:cc  | success |      |
+        | eeeeeeee | sha256:e   | success |      |
+        | eeeeeeee | sha256:ee  | success |      |
+      And "shop" has a unit that was walked
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "eeeeeee Sell more (another image, e), ccccccc Open late, ccccccc Open late (another image, c)" for "commit"
+      And the service "shop" says of what it runs '{"now": "eeeeeeee ee", "state": "done", "known": true, "last": "eeeeeeee ee", "held": null, "brings": ""}'
+      When the console starts "repository.go-back" with "repository=Sustenaut/shop shop, commit=eeeeeeee@sha256:e"
+      Then GitHub started "deploy.yml" of "Sustenaut/shop" on "main" with '{"commit": "eeeeeeee", "digest": "sha256:e"}'
+      And the run is "Take shop back to eeeeeee (another image, e)", "asked": "GitHub was asked to start it"
+      When "shop" was deployed like this, oldest first
+        | commit   | digest   | state   | says |
+        | eeeeeeee | sha256:e | success | hold |
+      And GitHub's run of it ended "success"
+      Then the run is "Take shop back to eeeeeee (another image, e)", "done": "Done"
+      And the service "shop" says of what it runs '{"now": "eeeeeeee e", "state": "done", "known": true, "last": "eeeeeeee e", "held": "eeeeeeee e", "brings": ""}'
+      When the console lists the jobs of repositories
+      Then "repository.go-back" offers "eeeeeee Sell more (another image, ee), ccccccc Open late, ccccccc Open late (another image, c)" for "commit"
+
+    Scenario: The image a commit ran last is not named, so that it can still be patched
+      Given the workflow of "shop" can be told an image
+      And "shop" was deployed like this, oldest first
+        | commit   | digest    | state   | says |
+        | cccccccc | sha256:c  | success |      |
+        | cccccccc | sha256:cc | success |      |
+        | eeeeeeee | sha256:e  | success |      |
+      And the engine has looked at the repositories
+      When the console starts "repository.go-back" with "repository=Sustenaut/shop shop, commit=cccccccc"
+      Then GitHub started "deploy.yml" of "Sustenaut/shop" on "main" with '{"commit": "cccccccc"}'
+
+    Scenario: Another image than was asked for was deployed
+      Given the workflow of "shop" can be told an image
+      And "shop" was deployed like this, oldest first
+        | commit   | digest    | state   | says |
+        | eeeeeeee | sha256:e  | success |      |
+        | eeeeeeee | sha256:ee | success |      |
+      And the engine has looked at the repositories
+      When the console starts "repository.go-back" with "repository=Sustenaut/shop shop, commit=eeeeeeee@sha256:e"
+      And "shop" was deployed like this, oldest first
+        | commit   | digest    | state   | says |
+        | eeeeeeee | sha256:ee | success | hold |
+      And GitHub's run of it ended "success"
+      Then the run is "Take shop back to eeeeeee (another image, e)", "failed": "Failed"
+
+    Scenario: A workflow that can't be told an image goes back by the commit alone
+      Given "shop" was deployed like this, oldest first
+        | commit   | digest    | state   | says |
+        | cccccccc | sha256:c  | success |      |
+        | cccccccc | sha256:cc | success |      |
+        | eeeeeeee | sha256:e  | success |      |
+        | eeeeeeee | sha256:ee | success |      |
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "ccccccc Open late" for "commit"
+
+    Scenario: Of two units, only an image both ran
+      Given the workflow of "shop" can be told an image
+      And "shop" deploys a second unit "till"
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says | unit |
+        | eeeeeeee | e1     | success |      | shop |
+        | eeeeeeee | e1     | success |      | till |
+        | eeeeeeee | e2     | success |      | shop |
+        | eeeeeeee | e2     | failure |      | till |
+        | eeeeeeee | e3     | success |      | shop |
+        | eeeeeeee | e3     | success |      | till |
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "eeeeeee Sell more (another image, e1)" for "commit"
+
+    Scenario: Many patched images don't hide the commits before
+      Given the workflow of "shop" can be told an image
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | cccccccc | c      | success |      |
+        | eeeeeeee | e1     | success |      |
+        | eeeeeeee | e2     | success |      |
+        | eeeeeeee | e3     | success |      |
+        | eeeeeeee | e4     | success |      |
+        | eeeeeeee | e5     | success |      |
+        | eeeeeeee | e6     | success |      |
+        | eeeeeeee | e7     | success |      |
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "eeeeeee Sell more (another image, e6), eeeeeee Sell more (another image, e5), eeeeeee Sell more (another image, e4), eeeeeee Sell more (another image, e3), eeeeeee Sell more (another image, e2), ccccccc Open late" for "commit"
+
   Rule: While it is held, main is what is offered
 
     Background:

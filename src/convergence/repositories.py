@@ -59,6 +59,7 @@ class Rolls:
     workflow: str
     lines: list[tuple[str, str, str]]  # each unit's directory, the unit, and the variable that must be `on` for it, or ""
     after: str  # nobody goes back to before this commit; "" where any may be
+    images: bool = False  # it can be told which image of a commit: it takes the input `digest`
 
 
 @dataclass(frozen=True)
@@ -176,7 +177,7 @@ class Repositories:
         if rolls is None:
             return Ran()
         lines = [(directory, unit) for directory, unit, variable in rolls.lines if not variable or self._on(slug, variable)]
-        return self.reader.read(slug, lines, rolls.after, main)
+        return self.reader.read(slug, lines, rolls.after, main, rolls.images)
 
     def _on(self, slug: str, variable: str) -> bool:
         """Whether a unit's variable is `on`: k8s-deploy.yml leaves the unit out while it isn't."""
@@ -283,7 +284,7 @@ class Repositories:
             return {**held, "broken": True, "said": ["pubrules.json is not JSON"]}
         jobs, said = repository_jobs(config, workflows)
         back = next((job["workflow"] for job in jobs if any(asked["values"] == "ran" for asked in job["inputs"])), "")
-        rolls = Rolls(back, _lines(workflows[back]), (config["deploy"].get("go_back") or {}).get("after", "")) if back else None
+        rolls = Rolls(back, _lines(workflows[back]), (config["deploy"].get("go_back") or {}).get("after", ""), _takes(workflows[back], "digest")) if back else None
         return {**held, "jobs": jobs, "said": said, "config": config, "rolls": rolls}
 
     def _text(self, slug: str, blob: str) -> str:
@@ -304,6 +305,11 @@ class Repositories:
                 self.log(f"convergence: repositories: {type(e).__name__}: {e}")
             if stop.wait(every):
                 return
+
+
+def _takes(workflow: str, name: str) -> bool:
+    """Whether a start by hand has an input of that name, of a workflow that has some."""
+    return name in yaml.safe_load(workflow)[True]["workflow_dispatch"]["inputs"]  # YAML reads the key `on` as true
 
 
 def _lines(workflow: str) -> list[tuple[str, str, str]]:

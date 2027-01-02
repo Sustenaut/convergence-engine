@@ -36,6 +36,8 @@ on:
         type: boolean
         default: false
       commit: { description: "Go back to this commit (all 40 characters), which ran before, over whatever is open. Merges are not deployed from then on.", type: string, default: '' }
+      digest: { description: "With commit: the image, as sha256:... Without it, the one that ran last. An image named here is never replaced by a patched one.", type: string, default: '' }
+      patch: { description: The nightly sets this. The digest is a patched image of what runs now., type: boolean, default: false }
       end_hold: { description: Deploy main again after going back, type: boolean, default: false }
 
 permissions:
@@ -51,6 +53,8 @@ jobs:
       image: ghcr.io/sustenaut/convergence-engine
       deploys: k8s convergence DEPLOY_CONVERGENCE
       commit: ${{ inputs.commit || '' }}
+      digest: ${{ inputs.digest || '' }}
+      patch: ${{ inputs.patch || false }}
       end-hold: ${{ inputs.end_hold || false }}
       # Its CI is ci.yml, where k8s-deploy's default waits for a workflow named main.
       require: ci ?integrations
