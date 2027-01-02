@@ -170,7 +170,13 @@ def due_now(repositories: Any) -> tuple[list[dict[str, Any]], str]:
     seen, releases, said = _looked(repositories)
     if said:
         return [], " ".join(said)
-    taken, _ = forecast(releases)
+    taken, after = forecast(releases)
+    if after and not taken:  # with nothing that can go first, an empty list would read as nothing due
+        names = {slug: releases[slug].packages[0].name for slug in after}
+        ring = sorted(name for slug, name in names.items()
+                      if any(names[other] in after[slug] and name in after[other] for other in after if other != slug))
+        return [], (f"{len(after)} packages are due, but none can go first: {', '.join(ring[:-1])} and {ring[-1]} "
+                    "wait for each other.")
     rows = []
     for slug in sorted(taken, key=lambda slug: (taken[slug], slug)):
         package, look = releases[slug].packages[0], seen[slug]
