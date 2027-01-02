@@ -43,6 +43,8 @@ PUBRULES = "pubrules"
 INTEGRATIONS = "integrations"
 PUBREL = "pubrel"
 CUT_OFF = 300  # files: GitHub's comparison shows no more
+# What is not a sentence here is a list of paths: pubrules' whole-wave run shows each to whoever approves, and
+# refuses the wave's list when a field is anything else.
 VERSION_UPDATES: dict[str, Any] = {
     "name": "version updates",
     "does": "moves a package that waits to the versions this wave has just released",
@@ -63,7 +65,8 @@ VERSION_UPDATES: dict[str, Any] = {
                       ".github/workflows/service-needs.yml", ".github/workflows/make-public.yml"],
     # The workflow that calls pubfleet's report on third-party updates, which sync owns too. In pubfleet,
     # third-party.yml is what the others call: sync has no say in it, so its lines are read as any other's.
-    "report-with-pubrules": {"": ".github/workflows/third-party.yml", "sustenaut/pubfleet": ".github/workflows/outside-packages.yml"},
+    "report-with-pubrules": [".github/workflows/third-party.yml"],
+    "report-with-pubrules-in-pubfleet": [".github/workflows/outside-packages.yml"],
     # Files sync reads, so `sync --check` doesn't judge them: only what it changes there itself.
     "a-little-with-pubrules": ["pubrules.json", "tests/requirements.txt", ".gitignore"],
 }
@@ -182,8 +185,8 @@ class Check:
                 raise Unfit(f"{folder} got more than one new row")
             self.rows.add(folder)
             return
-        report = may["report-with-pubrules"]
-        if self._has(PUBRULES) and (matches(path, may["with-pubrules"]) or path == report.get(repository.lower(), report[""])) or \
+        report = may["report-with-pubrules" + ("-in-pubfleet" if repository.lower() == "sustenaut/pubfleet" else "")]
+        if self._has(PUBRULES) and (matches(path, may["with-pubrules"]) or path in report) or \
                 self._has(INTEGRATIONS) and matches(path, may["with-integrations"]):
             return
         if status == "added":

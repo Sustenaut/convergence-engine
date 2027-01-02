@@ -23,6 +23,11 @@ Feature: Version updates between the tiers of a release wave
       When the run looks at the list
       Then its SHA-256 is of the list and the processes together
 
+    Scenario: pubrules shows whoever approves the list everything an update may touch
+      Given I started the wave
+      When the run looks at the list
+      Then pubrules shows the list, with every file an update may touch
+
   Rule: One run updates everything that waited for what is out
 
     Scenario: It is started when the next tier begins, and the tier waits for it

@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from types import SimpleNamespace
 
+from pubrules import whole_wave
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from convergence.runner_cuts import canonical
@@ -16,6 +18,7 @@ from convergence.whole_waves import HEAD
 from . import test_whole_waves
 from .test_waves import CONTROLPLANE, WaveWorld, release_json
 from .test_whole_waves import TIER, Whole, approve, approved_run, commit, row, start
+from .world import SITE
 
 globals().update({name: value for name, value in vars(test_whole_waves).items() if name.startswith("pytestbdd_")})
 
@@ -290,6 +293,18 @@ def sha_of_both(w: Updated) -> None:
     rows = [{k: p[k] for k in ("repository", "package", "sha", "size")} for p in found["packages"]]
     assert found["processes"] == PROCESSES
     assert found["sha256"] == hashlib.sha256(canonical({"packages": rows, "processes": PROCESSES}).encode()).hexdigest()
+
+
+@then("pubrules shows the list, with every file an update may touch")
+def shown_by_pubrules(w: Updated) -> None:
+    http = SimpleNamespace(clock=lambda: 0.0, sleep=lambda _: None, token=lambda _: "a token", send=lambda *_: (200, w.answer.content))
+    found = w.answer.json()
+    code, _, said = whole_wave.listing(http, SITE, found["id"], found["sha256"], 0)
+    assert code == 0, said
+    for process in PROCESSES:
+        for paths in (v for v in process.values() if isinstance(v, list)):
+            assert all(f"`{path}`" in said for path in paths)
+    assert ".github/workflows/third-party.yml" in said
 
 
 @then(parsers.re("the run is told to (?P<what>wait|go on)$"))
