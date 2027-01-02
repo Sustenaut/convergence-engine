@@ -112,7 +112,7 @@ class Reader:
             return replace(self._version(slug, deploy), ran=deploy.digest if several else "")
         deployed, returned = of(((d, self._went(slug, d.id)) for each in deploys.values() for d, _ in each),
                                 lambda run, attempt: self._attempt(slug, run, attempt))
-        return Ran(shown(newest[0]), state, known, shown(held) if held else None,
+        return Ran(shown(newest[0]), state, known, held and (shown(held) if held.digest == newest[0].digest else self._version(slug, held)),
                    self._brings(slug, held.commit, main) if held else "",
                    tuple(self._versions(slug, deploys, directories, after, newest[0].commit if known else "", images)), deploys, deployed, returned)
 
@@ -128,17 +128,25 @@ class Reader:
         def same(commit: str, ran: list[str]) -> tuple[str, ...]:
             return (*ran, *self._trees(slug, commit, directories))
 
+        candidates: list[tuple[records.Deploy, str]] = []  # a deploy of each, and the image to name
+        for deploy in sorted(worked[0].values(), key=lambda d: d.id, reverse=True):
+            if not all(deploy.commit in mine for mine in last):
+                continue
+            if deploy.digest == last[0][deploy.commit]:
+                candidates.append((deploy, ""))
+            # The units can have run different ones last, as when a patch took on one of them alone.
+            if images and any(mine[deploy.commit] != deploy.digest for mine in last) and all(
+                    (deploy.commit, deploy.digest) in mine for mine in worked):
+                candidates.append((deploy, deploy.digest))
+
         found: list[Version] = []
         offered = [0, 0]  # the commits, and the other images
         had = {same(now, [mine[now] for mine in last])} if now else set()
-        for deploy in sorted(worked[0].values(), key=lambda d: d.id, reverse=True):
-            commit, image = deploy.commit, "" if deploy.digest == last[0][deploy.commit] else deploy.digest
-            if image and not (images and all((commit, image) in mine for mine in worked)) or not all(commit in mine for mine in last):
-                continue
+        for deploy, image in candidates:
             if offered[bool(image)] == OFFERED:
                 continue
-            what = same(commit, [image or mine[commit] for mine in last])
-            if what in had or (after and not self._since(slug, after, commit)):
+            what = same(deploy.commit, [image or mine[deploy.commit] for mine in last])
+            if what in had or (after and not self._since(slug, after, deploy.commit)):
                 continue
             had.add(what)
             offered[bool(image)] += 1

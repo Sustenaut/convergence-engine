@@ -11,7 +11,8 @@
 #
 # With "commit" it goes back to a version that ran before, from the image that is kept, and asks
 # nothing first: whatever is open breaks, which the console says before a person starts it. A held
-# deploy sees that at its next look and ends. Merges are not deployed until a run with "end_hold".
+# deploy sees that at its next look and ends. A patched image ("patch") names a commit too, and waits
+# like a merge. Merges are not deployed until a run with "end_hold".
 #
 # CALL_LOG_METRIC_SECONDS (the engine's heartbeat metric; unset or empty: none) and
 # CALL_LOG_DEADLINE_SECONDS (the call log's deadline; unset or empty: a file every two
@@ -68,7 +69,7 @@ jobs:
       # sent; whether main has moved on is looked at after it, so a held deploy never sends an
       # older commit over a newer one.
       render: |
-        DEPLOY_ANYWAY='${{ inputs.anyway || inputs.commit != '' }}' ../scripts/wait-until-quiet.sh https://convergence.sustenaut.eu
+        DEPLOY_ANYWAY='${{ inputs.anyway || (inputs.commit != '' && !inputs.patch) }}' ../scripts/wait-until-quiet.sh https://convergence.sustenaut.eu
         var() { jq -r --arg name "$1" '.[$name] // ""' <<<"$VARS"; }
         kustomize edit add configmap settings \
           --from-literal="CALL_LOG_METRIC_SECONDS=$(var CALL_LOG_METRIC_SECONDS)" \

@@ -246,6 +246,34 @@ Feature: A service goes back to an earlier version, and is held there
       And the console lists the jobs of repositories
       Then "repository.go-back" offers "eeeeeee Sell more (another image, e1)" for "commit"
 
+    Scenario Outline: A patch took on <one>, and was put back on the other
+      Given the workflow of "shop" can be told an image
+      And "shop" deploys a second unit "till"
+      And "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says | unit    |
+        | eeeeeeee | e1     | success |      | <one>   |
+        | eeeeeeee | e1     | success |      | <other> |
+        | eeeeeeee | e2     | success |      | <one>   |
+        | eeeeeeee | e2     | failure |      | <other> |
+        | eeeeeeee | e1     | success |      | <other> |
+      When the engine looks again
+      And the console lists the jobs of repositories
+      Then "repository.go-back" offers "eeeeeee Sell more (another image, e1)" for "commit"
+
+      Examples:
+        | one  | other |
+        | shop | till  |
+        | till | shop  |
+
+    Scenario: It was patched while it is held: what it went back to is said without an image
+      Given "shop" was deployed like this, oldest first
+        | commit   | digest | state   | says |
+        | cccccccc | c      | success | hold |
+        | cccccccc | cc     | success |      |
+      And "shop" has a unit that was walked
+      When the engine looks again
+      Then the service "shop" says of what it runs '{"now": "cccccccc cc", "state": "done", "known": true, "last": "cccccccc cc", "held": "cccccccc", "brings": "2 merges"}'
+
     Scenario: Many patched images don't hide the commits before
       Given the workflow of "shop" can be told an image
       And "shop" was deployed like this, oldest first

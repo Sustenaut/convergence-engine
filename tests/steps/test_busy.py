@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -229,13 +230,24 @@ def read_workflow(ctx: Any) -> dict[Any, Any]:
 def render_waits(workflow: dict[Any, Any]) -> None:
     host = yaml.safe_load((ROOT / "k8s" / "ingress.yaml").read_text())["spec"]["rules"][0]["host"]
     assert workflow["jobs"]["deploy"]["with"]["render"].splitlines()[0] == \
-        f"DEPLOY_ANYWAY='${{{{ inputs.anyway || inputs.commit != '' }}}}' ../scripts/wait-until-quiet.sh https://{host}"
+        f"DEPLOY_ANYWAY='${{{{ inputs.anyway || (inputs.commit != '' && !inputs.patch) }}}}' ../scripts/wait-until-quiet.sh https://{host}"
 
 
 @then('"anyway" is an input of a run by hand, off unless chosen')
 def anyway_input(workflow: dict[Any, Any]) -> None:
     given_ = workflow[True]["workflow_dispatch"]["inputs"]["anyway"]  # YAML 1.1 reads the key `on` as true
     assert (given_["type"], given_["default"]) == ("boolean", False)
+
+
+@then(parsers.re(r'a run with (?P<given>.+) asks (?P<what>nothing|first)'))
+def asks_first(workflow: dict[Any, Any], given: str, what: str) -> None:
+    """Works GitHub's expression out with the inputs that are given, the others at what they start as."""
+    inputs = {name: each["default"] for name, each in workflow[True]["workflow_dispatch"]["inputs"].items()}
+    inputs |= {name: name not in ("commit", "digest") or "a" * 40 for name in given.split(", ") if name != "none"}
+    found = re.search(r"DEPLOY_ANYWAY='\$\{\{ (.+?) \}\}'", workflow["jobs"]["deploy"]["with"]["render"])
+    assert found
+    said = re.sub(r"!(?!=)", " not ", found[1].replace("&&", " and ").replace("||", " or "))
+    assert eval(said, {"inputs": SimpleNamespace(**inputs)}) is (what == "nothing")  # noqa: S307 - the repository's own text
 
 
 @then("going back asks nothing, and the hold ends only when a run says so")

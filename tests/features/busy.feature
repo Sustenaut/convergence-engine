@@ -114,3 +114,15 @@ Feature: The engine's deploy waits while a restart would break something
     Then its render step starts with the wait, on the ingress's host
     And "anyway" is an input of a run by hand, off unless chosen
     And going back asks nothing, and the hold ends only when a run says so
+
+  Scenario Outline: A run with <given> asks <what>
+    When I read the deploy workflow
+    Then a run with <given> asks <what>
+
+    Examples: A patched image names a commit too, and is not worth breaking a wave for
+      | given                 | what    |
+      | none                  | first   |
+      | anyway                | nothing |
+      | commit                | nothing |
+      | commit, digest        | nothing |
+      | commit, digest, patch | first   |
